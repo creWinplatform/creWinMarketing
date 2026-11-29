@@ -8,6 +8,8 @@ import { operatorFunnel, operatorReadiness, probeGemini } from '@/lib/platform/o
 import { probeGoogle, probeMeta, serverSetup } from '@/lib/platform/server-setup';
 import { goLiveChecklist, setChecklistItem } from '@/lib/platform/go-live-checklist';
 import { agentModule } from '@/lib/agent-bridge';
+import { operatorResetPassword } from '@/lib/platform/account';
+import { MarketingStoreError } from '@/lib/platform/marketing-store';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -48,6 +50,11 @@ export async function POST(request: NextRequest) {
   if (body.action === 'probe' && body.id === 'gemini') return NextResponse.json(await probeGemini(), { headers });
   if (body.action === 'probe' && body.id === 'google') return NextResponse.json(await probeGoogle(), { headers });
   if (body.action === 'probe' && body.id === 'meta') return NextResponse.json(await probeMeta(), { headers });
+  // A forgotten password: a one-time temporary password for the user (shown only in this answer, never stored).
+  if (body.action === 'reset-password') {
+    try { return NextResponse.json(await operatorResetPassword(platformDatabase(), access.subject, (body as { identifier?: unknown }).identifier), { headers }); }
+    catch (error) { return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'İşlem tamamlanamadı.' }, { status: error instanceof MarketingStoreError ? error.status : 500, headers }); }
+  }
   if (body.action === 'checklist') {
     try { return NextResponse.json(setChecklistItem(checklistFile(), body.id, body.done, access.subject), { headers }); }
     catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Geçersiz işlem.' }, { status: 400, headers }); }

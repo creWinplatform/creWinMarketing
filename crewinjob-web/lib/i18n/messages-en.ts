@@ -1954,4 +1954,7 @@ export const MESSAGES_EN: Record<string, string> = {
   "Bu işletmenin web sitesi yok; uygunluk gerekçesini siz yazın.": "This business has no website; write the reason it fits yourself.",
   "Bu onay metni henüz hukukça onaylanmadı.": "This consent text has not been approved by legal yet.",
   "Teklifte doldurulmamış şablon alanları var (ör. Önerimiz, Kapsam, Başarı ölçütleri). Düzenleyip kaydettikten sonra paylaşın.": "The proposal still has unfilled template fields (e.g. Our proposal, Scope, Success measures). Edit and save it before sharing.",
+  "Bu kullanıcı bulunamadı.": "This user was not found.",
+  "Bu kullanıcı devre dışı; önce etkinleştirin.": "This user is deactivated; activate them first.",
+  "Kullanıcı adını veya e-posta adresini yazın.": "Enter the username or email address.",
 };

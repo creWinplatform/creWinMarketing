@@ -57,6 +57,24 @@ export async function invalidateAccountAccess(db:Db,userId:string){
   });
 }
 
+// Operator only (the team running Ryzevo): a user who forgot the password and cannot use email recovery gets a new,
+// random temporary password, shown once to the operator; every open session of that user ends. The user changes it
+// in Account settings after signing in. Never for the deployment's own administrator account.
+export async function operatorResetPassword(db:Db,actor:string,identifier:unknown){
+  const value=typeof identifier==='string'?identifier.trim():'';
+  if(value.length<2||value.length>254)throw new MarketingStoreError('Kullanıcı adını veya e-posta adresini yazın.');
+  const user=await db.prepare("SELECT u.id,u.username,u.active FROM platform_users u LEFT JOIN platform_account_emails e ON e.user_id=u.id WHERE u.kind='platform' AND (LOWER(u.username)=? OR LOWER(e.email)=?)").get(value.toLowerCase(),value.toLowerCase()) as {id:string;username:string;active:number}|undefined;
+  if(!user)throw new MarketingStoreError('Bu kullanıcı bulunamadı.',404);
+  if(!Number(user.active))throw new MarketingStoreError('Bu kullanıcı devre dışı; önce etkinleştirin.',409);
+  const temporary=randomBytes(15).toString('base64url');
+  await db.transaction(async ()=>{
+    await db.prepare('UPDATE platform_users SET password_hash=? WHERE id=?').run(passwordHash(temporary),user.id);
+    await invalidateAccountAccess(db,user.id);
+    await db.prepare("INSERT INTO platform_audit(actor_id,organization_id,project_id,operation,created_at) VALUES(?,'operator','accounts','account.password_reset_by_operator',?)").run(actor,new Date().toISOString());
+  });
+  return {username:user.username,temporaryPassword:temporary};
+}
+
 export class PlatformAccounts {
   private repository: PlatformRepository;
   constructor(private db: Db) {
