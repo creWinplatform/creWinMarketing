@@ -325,8 +325,12 @@ export class ProspectFinder {
     const added = await this.db.transaction(async () => {
       const existing = await this.db.prepare('SELECT website FROM platform_prospects WHERE organization_id=? AND project_id=?').all(...this.args()) as { website: string }[];
       const seen = new Set(existing.map(row => host(row.website))), listed = new Set(existing.map(row => row.website)); let room = Math.max(0, 200 - existing.length), count = 0, noSite = 0; const ids: string[] = [];
+      // With the box ticked, at least half of a search's places go to businesses without a website (if there are
+      // that many new ones); whatever one side does not use, the other may.
+      const noSiteNew = includeNoSite ? listings.filter(listing => !siteOrigin(listing.website) && listing.name && listing.ref && !listed.has(`nosite:${createHash('sha256').update(`maps:${listing.ref}`).digest('hex').slice(0, 32)}`)).length : 0;
+      const siteLimit = FINDER_LIMITS.perSearch - Math.min(noSiteNew, Math.ceil(FINDER_LIMITS.perSearch / 2));
       for (const item of withSite) {
-        if (count >= FINDER_LIMITS.perSearch || room <= 0) break;
+        if (count >= siteLimit || room <= 0) break;
         const key = host(item.origin); if (!key || seen.has(key) || suppressed.has(key)) continue; seen.add(key);
         const id = `prospect_${randomUUID()}`;
         await this.db.prepare('INSERT INTO platform_prospects(id,organization_id,project_id,company,website,sector,country,reason,contact_role,reason_source,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id, ...this.args(), item.name, item.origin, (item.category || sectorText).slice(0, 80), country, '', '', null, this.scope.subject, now, now);

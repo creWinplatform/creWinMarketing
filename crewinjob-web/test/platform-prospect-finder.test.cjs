@@ -16,6 +16,8 @@ const sites=(pages=>async url=>{const key=url.replace(/\/$/,'');const page=pages
 function http(mode={}){const calls=[];const fn=async(url,init)=>{calls.push({url,init,body:init.body});
   if(url.startsWith('https://nominatim.openstreetmap.org/'))return {status:200,text:JSON.stringify([{osm_type:'relation',osm_id:1276548,lat:'40.99',lon:'29.03',name:'Kadıköy',address:{country:'Türkiye'}}])};
   if(url.startsWith('https://api.dataforseo.com/')){if(mode.mapsFail)return {status:500,text:'{}'};
+    // Many results: 40 with a site and 20 without, for how a search's places are shared.
+    if(mode.many)return {status:200,text:JSON.stringify({status_code:20000,tasks:[{status_code:20000,result:[{items:[...Array.from({length:40},(_,i)=>({type:'maps_search',title:`Siteli ${i}`,url:`https://siteli-${i}.example/`,category:'Diş hekimi',place_id:`ChIJs${i}`})),...Array.from({length:20},(_,i)=>({type:'maps_search',title:`Sitesiz ${i}`,url:null,phone:'+90 216 555 00 00',category:'Diş hekimi',place_id:`ChIJn${i}`}))]}]}]})};
     return {status:200,text:JSON.stringify({status_code:20000,tasks:[{status_code:20000,result:[{items:[
       {type:'maps_search',title:'Gülüş Diş Kliniği',url:'https://gulusdis.example/',phone:'+90 216 555 11 22',address:'Bağdat Cd. 1, Kadıköy',address_info:{city:'Kadıköy'},category:'Diş hekimi',rating:{value:4.8,votes_count:212},place_id:'ChIJ1'},
       {type:'maps_search',title:'Sitesiz Diş',url:null,phone:'+90 216 555 00 00',address:'Moda',address_info:{city:'Kadıköy'},category:'Diş hekimi',rating:{value:4.1,votes_count:9},place_id:'ChIJ2'},
@@ -78,6 +80,12 @@ test('Google Maps search needs the provider, the owner’s acceptance of the ter
   await assert.rejects(new ProjectProspects(f.db,f.scope).check({id:noSite.id}),error=>error.status===409);
   assert.equal((await finder(f,h,editor).discover({city:'Kadıköy',sector:'Diş kliniği',source:'maps',includeNoSite:true})).added,0,'never twice');
   for(const item of (await new ProjectProspects(f.db,f.scope).read()).prospects.filter(item=>item.website.startsWith('nosite:')))await new ProjectProspects(f.db,f.scope).remove({id:item.id});
+  // With many results, at least half of a search's 30 places go to businesses without a website.
+  const many=await finder(f,http({many:true}),editor).discover({city:'Fenerbahçe',sector:'Diş kliniği',source:'maps',includeNoSite:true});
+  assert.equal(many.added,30);assert.equal(many.addedNoSite,15);
+  const rest=await finder(f,http({many:true}),editor).discover({city:'Fenerbahçe',sector:'Diş kliniği',source:'maps',includeNoSite:true});
+  assert.equal(rest.addedNoSite,5,'the five left');assert.equal(rest.added,30,'the sites fill the places the others do not use');
+  for(const item of (await new ProjectProspects(f.db,f.scope).read()).prospects.filter(item=>/^(Siteli|Sitesiz) /.test(item.company)))await new ProjectProspects(f.db,f.scope).remove({id:item.id});
   await assert.rejects(finder(f,http({mapsFail:true})).discover({city:'Moda',sector:'Diş kliniği',source:'maps'}),error=>error.status===502,'a new search (not cached) that fails at the provider');
   assert.equal(plain(await finder(f,h).read()).searches[0].status,'failed');
   const viewer=await f.member('viewer');await assert.rejects(finder(f,h,viewer).discover({city:'Kadıköy',sector:'Diş kliniği',source:'osm'}),error=>error.status===403);

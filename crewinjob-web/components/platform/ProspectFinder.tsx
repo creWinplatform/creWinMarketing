@@ -61,7 +61,8 @@ export function ProspectFinderPanel({ tr, data, busy, post, preset = null, onCle
 }
 
 // The score, the signals, published contact addresses and the mini analysis link on one prospect card.
-export function ProspectInsightBlock({ tr, id, insight, canWrite, busy, post }: { tr: boolean; id: string; insight: ProspectInsight; canWrite: boolean; busy: string; post: FinderPost }) {
+// noSite: a business without a website; what it shows comes from its Google Maps listing, not from a site.
+export function ProspectInsightBlock({ tr, id, insight, canWrite, busy, post, noSite = false }: { tr: boolean; id: string; insight: ProspectInsight; canWrite: boolean; busy: string; post: FinderPost; noSite?: boolean }) {
   const t = (a: string, b: string) => tr ? a : b, idx = tr ? 0 : 1;
   const [link, setLink] = useState(''), [copied, setCopied] = useState('');
   const day = (value: string) => new Date(value).toLocaleDateString(tr ? 'tr-TR' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -76,9 +77,9 @@ export function ProspectInsightBlock({ tr, id, insight, canWrite, busy, post }: 
       {insight.source !== 'manual' && <span className="coach-muted"><MapPin size={12} aria-hidden="true" /> {insight.source === 'maps' ? 'Google' : 'OSM'}{insight.city ? ` · ${insight.city}` : ''}{insight.category ? ` · ${insight.category}` : ''}</span>}
       {insight.rating !== null && <span className="coach-muted"><Star size={12} aria-hidden="true" /> {insight.rating.toLocaleString(tr ? 'tr-TR' : 'en-GB')}{insight.reviews !== null ? ` (${insight.reviews})` : ''}</span>}
     </div>
-    {insight.signals && <details className="prospect-signal-details"><summary>{t(`Sitede görülenler: ${insight.signals.filter(item => item.present).length} var, ${insight.signals.filter(item => item.present === false).length} yok`, `Seen on the site: ${insight.signals.filter(item => item.present).length} present, ${insight.signals.filter(item => item.present === false).length} missing`)}</summary>
+    {insight.signals && <details className="prospect-signal-details"><summary>{noSite ? t('Google Haritalar kaydında görülenler', 'Seen on the Google Maps listing') : t(`Sitede görülenler: ${insight.signals.filter(item => item.present).length} var, ${insight.signals.filter(item => item.present === false).length} yok`, `Seen on the site: ${insight.signals.filter(item => item.present).length} present, ${insight.signals.filter(item => item.present === false).length} missing`)}</summary>
       <ul className="prospect-signals" aria-label={t('Sitede görülenler', 'Seen on the site')}>{insight.signals.filter(item => item.present !== null).map(item => <li key={item.key} className={item.present ? 'is-yes' : 'is-no'} title={item.evidence || undefined}>{item.present ? '✓' : '✗'} {SIGNALS[item.key].label[idx]}</li>)}</ul></details>}
-    {insight.scannedAt && <p className="coach-muted">{t(`Site taraması: ${day(insight.scannedAt)}`, `Site scan: ${day(insight.scannedAt)}`)}</p>}
+    {insight.scannedAt && <p className="coach-muted">{noSite ? t(`Google Haritalar kaydı: ${day(insight.scannedAt)}`, `Google Maps listing: ${day(insight.scannedAt)}`) : t(`Site taraması: ${day(insight.scannedAt)}`, `Site scan: ${day(insight.scannedAt)}`)}</p>}
     {(insight.triggers.hiring || insight.triggers.newBusiness || insight.triggers.siteChangedAt) && <ul className="prospect-triggers" aria-label={t('Fırsat anları', 'Moments to act')}>
       {insight.triggers.hiring && <li>{t('İşe alım yapıyor', 'Hiring')}</li>}
       {insight.triggers.newBusiness && <li>{t('Yeni işletme olabilir (az yorum)', 'Maybe a new business (few reviews)')}</li>}

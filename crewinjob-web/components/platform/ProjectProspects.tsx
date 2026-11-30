@@ -87,7 +87,7 @@ export default function ProjectProspects({lang}:{lang:Locale}){
     </div>}</div>
     {item.check.status==='ok'?<div className="prospect-evidence"><p><strong>{tr?'Kanıt: ':'Evidence: '}</strong>“{item.check.evidence||item.check.pageTitle||'—'}”</p><p className="coach-muted">{tr?'Kaynak':'Source'}: <a href={item.check.sourceUrl!} target="_blank" rel="noreferrer">{item.check.sourceUrl}</a> · {tr?'kontrol':'checked'} {date(item.check.checkedAt!)}</p></div>
       :item.check.status==='unreachable'?<p className="coach-muted">{tr?`Web sitesi okunamadı (${date(item.check.checkedAt!)}). Kanıt olmadan onaylanamaz.`:`The website couldn’t be read (${date(item.check.checkedAt!)}). It can’t be approved without evidence.`}</p>:<p className="coach-muted">{tr?'Henüz kontrol edilmedi.':'Not checked yet.'}</p>}
-    {finder?.insights[item.id]&&<ProspectInsightBlock tr={tr} id={item.id} insight={finder.insights[item.id]} canWrite={data.canWrite} busy={busy} post={finderPost}/>}
+    {finder?.insights[item.id]&&<ProspectInsightBlock tr={tr} id={item.id} insight={finder.insights[item.id]} canWrite={data.canWrite} busy={busy} post={finderPost} noSite={isNoSite(item.website)}/>}
     {sources&&item.state!=='rejected'&&!isNoSite(item.website)&&<ProspectPeopleTools tr={tr} id={item.id} data={sources} busy={busy} post={sourcesPost} onPicked={contactId=>pickRecipient(item.id,contactId)}/>}
     {sales&&item.state==='approved'&&<ProspectSalesBlock tr={tr} prospect={{id:item.id,company:item.company,contactRole:item.contactRole}} contacts={finder?.insights[item.id]?.contacts||[]} sales={sales} busy={busy} post={salesPost} preferredContactId={picked[item.id]}/>}
     {edit?.id===item.id?<form className="prospect-form" onSubmit={event=>void save(event)}>
