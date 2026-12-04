@@ -77,3 +77,15 @@ test('Google Ads: sign-in first, then the account is read with the developer tok
   delete process.env.PLATFORM_GOOGLE_ADS_DEVELOPER_TOKEN;assert.equal((await ads(f,'google',h).read()).providerReady,false);
   const viewer=await f.member('viewer');await assert.rejects(ads(f,'google',h,viewer).pause({id:item.id}),error=>error.status===403);
 }));
+test('Google Ads: a local Search plan targets a radius around its point instead of countries; other providers refuse local targeting',run(async f=>{
+  const h=http();
+  await new ProjectMarketingStore(f.db,f.scope).saveConnection({provider:'google_ads',integrationId:'1234567890',accountName:'Google Ads',accessToken:'ya29.fixture-old',refreshToken:'1//fixture-refresh',googleOAuth:true,expiresAt:Date.now()-1000},KEY);
+  await ads(f,'google',h).connect({});await ads(f,'google',h).setPolicy({dailyCapMinor:5000,monthlyCapMinor:60000,expectedRevision:0});
+  await assert.rejects(async ()=>await ads(f,'google',h).savePlan(plan({targeting:{near:{lat:40.98,lng:29.02,km:5},ageMin:25}})),/yaş aralığı/,'no age on Search');
+  await assert.rejects(async ()=>await ads(f,'google',h).savePlan(plan({objective:'OUTCOME_APP_PROMOTION',targeting:{near:{lat:40.98,lng:29.02,km:5}}})),error=>error.status===409||/Uygulama|mağaza/.test(error.message));
+  let item=(await ads(f,'google',h).savePlan(plan({targeting:{near:{lat:40.98712,lng:29.02541,km:5}}}))).plans[0];
+  item=(await ads(f,'google',h).approve({id:item.id,expectedRevision:item.revision})).plans[0];item=(await ads(f,'google',h).create({id:item.id})).plans[0];assert.equal(item.state,'created');
+  const criteria=h.calls.find(c=>c.key.endsWith('/campaignCriteria:mutate')).body.operations;
+  assert.deepEqual(plain(criteria),[{create:{campaign:'customers/1234567890/campaigns/888',proximity:{geoPoint:{latitudeInMicroDegrees:40987120,longitudeInMicroDegrees:29025410},radius:5,radiusUnits:'KILOMETERS'}}}]);
+  assert.ok(!h.calls.some(c=>c.body?.query?.includes('FROM geo_target_constant')),'no country lookup for a local plan');
+}));

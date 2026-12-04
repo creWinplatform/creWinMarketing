@@ -1957,4 +1957,13 @@ export const MESSAGES_EN: Record<string, string> = {
   "Bu kullanıcı bulunamadı.": "This user was not found.",
   "Bu kullanıcı devre dışı; önce etkinleştirin.": "This user is deactivated; activate them first.",
   "Kullanıcı adını veya e-posta adresini yazın.": "Enter the username or email address.",
+  "AI reklam metni önerisi bu sağlayıcı için yok.": "AI ad text suggestions are not available for this provider.",
+  "AI yanıtı kullanılabilir metin içermedi. Tekrar deneyin veya metni kendiniz yazın.": "The AI reply had no usable text. Try again or write the text yourself.",
+  "En küçük yaş en büyük yaştan büyük olamaz.": "The minimum age cannot be greater than the maximum age.",
+  "Google Arama planlarında yaş aralığı seçilmez; arama, aranan kelimeye göre hedeflenir.": "Google Search plans have no age range; search is targeted by what people search for.",
+  "Merkez konum geçersiz. Google Haritalar bağlantısını veya “enlem, boylam” değerini girin.": "The centre location is not valid. Enter a Google Maps link or “latitude, longitude”.",
+  "Özel reklam kategorisindeki planlarda konum ve yaş daraltılamaz.": "Plans in a special ad category cannot narrow location or age.",
+  "Yarıçap {0}–{1} km arasında tam sayı olmalı.": "The radius must be a whole number from {0} to {1} km.",
+  "Yaş {0}–{1} arasında olmalı.": "Age must be between {0} and {1}.",
+  "Yerel hedefleme yalnız Meta planlarında ve Google Arama (site trafiği) planlarında kullanılabilir.": "Local targeting is available only on Meta plans and Google Search (site traffic) plans.",
 };

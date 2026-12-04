@@ -98,6 +98,7 @@ test('budget suggestion: from the plan’s own figures, inside the caps; applyin
   const g=graph(),meta=scope=>new AdOptimizer(f.db,scope||f.scope,KEY,g);
   const id=await metaPlan(f,g,{spend:11500,impressions:5000,clicks:80});
   let hint=await meta().budgetSuggestion({id});assert.equal(hint.change,'increase');assert.equal(hint.currentMinor,2000);assert.equal(hint.suggestedMinor,2400);assert.equal(hint.applyEnabled,false);
+  assert.deepEqual(plain(hint.figures),{days:6,plannedMinor:12000,spendMinor:11500,impressions:5000,clicks:80,ctr:0.016,cpcMinor:144},'the figures behind the hint');
   await f.db.prepare('UPDATE platform_ad_plans SET clicks=10 WHERE id=?').run(id);hint=await meta().budgetSuggestion({id});assert.equal(hint.change,'decrease');assert.equal(hint.suggestedMinor,1600);assert.match(hint.reasons[0],/Tıklanma oranı düşük/);
   await f.db.prepare('UPDATE platform_ad_plans SET clicks=80,spend_minor=3000 WHERE id=?').run(id);hint=await meta().budgetSuggestion({id});assert.equal(hint.change,'keep');assert.match(hint.reasons[0],/yarısından azı/);
   await f.db.prepare('UPDATE platform_ad_plans SET spend_minor=11500 WHERE id=?').run(id);
@@ -127,4 +128,15 @@ test('budget on Google: the campaign budget is checked with validateOnly, then c
   await google(f,h).applyBudget({id:item.id,dailyBudgetMinor:3000,acknowledged:true});
   const budget=h.calls.filter(call=>call.path.endsWith('/campaignBudgets:mutate')).slice(-2).map(call=>plain(call.body));
   assert.deepEqual(budget.map(body=>body.validateOnly),[true,false]);assert.deepEqual(budget[1].operations[0],{update:{resourceName:'customers/1234567890/campaignBudgets/777',amountMicros:'30000000'},updateMask:'amount_micros'});
+}));
+
+test('Meta ad texts: the AI suggests headline and text options within the limits; it saves nothing and keeps the content rules',run(async f=>{
+  const g=graph(),meta=new AdOptimizer(f.db,f.scope,KEY,g),id=await metaPlan(f,g,{spend:0,impressions:0,clicks:0});let prompt='';
+  const result=await meta.draftCreativeTexts({id},async text=>{prompt=text;return JSON.stringify({options:[{headline:'Bahar trafiği burada',primaryText:'Sitemizde bahar seçkisini inceleyin ve size uygun olanı bugün seçin.'},{headline:'Bu başlık kırk karakterden çok daha uzun olduğu için atılır',primaryText:'Kısa ama yeterli bir metin burada duruyor.'},{headline:'Kısa',primaryText:'Az'}]});});
+  assert.deepEqual(plain(result.options),[{headline:'Bahar trafiği burada',primaryText:'Sitemizde bahar seçkisini inceleyin ve size uygun olanı bugün seçin.'}],'too long or too short options are dropped');
+  assert.match(prompt,/https:\/\/example\.com\/spring/);assert.match(prompt,/at most 35 characters/);assert.match(prompt,/never repeat it/);
+  assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM platform_ad_creatives').get()).n,0,'nothing is saved');
+  await assert.rejects(meta.draftCreativeTexts({id},async()=>JSON.stringify({options:[{headline:'En iyi fırsat',primaryText:'Yüzde elli indirim garantili, hemen tıklayın ve kaçırmayın lütfen.'}]})),error=>error.status===422);
+  await assert.rejects(meta.draftCreativeTexts({id}),error=>error.status===503,'no AI configured');
+  await assert.rejects(new AdOptimizer(f.db,f.scope,KEY,undefined,'google').draftCreativeTexts({id},async()=>'{}'),error=>error.status===409,'Meta only');
 }));

@@ -82,3 +82,18 @@ test('schema44 is additive and repeatable',coachRun(async f=>{
   await f.db.backup(file);let db=openPlatformDatabase(file);require('./schema-fixture.cjs').removeAdSchema(db);assert.equal(db.prepare('SELECT MAX(version) n FROM platform_migrations').get().n,43);db.close();
   db=openPlatformDatabase(file);assert.equal(db.prepare('SELECT MAX(version) n FROM platform_migrations').get().n,87);assert.equal(db.pragma('foreign_key_check').length,0);db.close();
 }));
+test('a local plan reaches a circle around its point and an age range; the targeting is part of the approval',coachRun(async f=>{
+  const g=graph();await ready(f,g);const near={lat:40.98712,lng:29.02541,km:6},local=(extra={})=>plan({startDate:day(0),targeting:{near,ageMin:25,ageMax:55},...extra});
+  for(const [extra,pattern] of [[{targeting:{near:{...near,km:0}}},/Yarıçap/],[{targeting:{near:{...near,km:120}}},/Yarıçap/],[{targeting:{near:{lat:95,lng:29,km:5}}},/Merkez/],[{targeting:{ageMin:15}},/Yaş/],[{targeting:{ageMin:50,ageMax:30}},/yaştan/],[{specialCategory:'HOUSING',targeting:{near}},/Özel reklam/]])
+    await assert.rejects(async ()=>await ads(f,g).savePlan(local(extra)),pattern,JSON.stringify(extra));
+  let item=(await ads(f,g).savePlan(local())).plans[0];
+  assert.deepEqual(plain(item.targeting),{near,ageMin:25,ageMax:55});assert.deepEqual(plain(item.countries),['TR','DE']);
+  const approved=(await ads(f,g).approve({id:item.id,expectedRevision:item.revision})).plans[0];
+  item=(await ads(f,g).savePlan({...local({targeting:{near:{...near,km:8},ageMin:25,ageMax:55}}),id:item.id,expectedRevision:approved.revision})).plans[0];assert.equal(item.approved,false,'a wider circle needs a new approval');
+  item=(await ads(f,g).approve({id:item.id,expectedRevision:item.revision})).plans[0];item=(await ads(f,g).create({id:item.id})).plans[0];assert.equal(item.state,'created');
+  const targeting=JSON.parse(g.calls.find(call=>call.method==='POST'&&call.path.endsWith('/adsets')).params.targeting);
+  assert.deepEqual(targeting,{geo_locations:{custom_locations:[{latitude:40.98712,longitude:29.02541,radius:8,distance_unit:'kilometer'}]},age_min:25,age_max:55});
+  // Plans without local targeting keep their country list (and their digest) as before.
+  const plainPlan=(await ads(f,g).savePlan(plan({name:'Country plan'}))).plans.find(row=>row.name==='Country plan');assert.equal(plainPlan.targeting,null);
+  assert.equal(f.db.prepare('SELECT countries_json FROM platform_ad_plans WHERE id=?').get(plainPlan.id).countries_json,'["TR","DE"]');
+}));

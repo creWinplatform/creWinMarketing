@@ -82,6 +82,10 @@ test('AI suggestions keep only valid choices that name a page read; the page tex
  assert.deepEqual(plain(spelled.evidence),{offer:{page:0},customer:{page:0},market:{page:1},sales:{page:1}});assert.equal(spelled.answers.price,undefined);
  assert.match(intakePrompt([],'Sadece tanıtım','en'),/<team_note>\nSadece tanıtım\n<\/team_note>/);
  assert.deepEqual(plain(parseIntake(JSON.stringify({offer:'x',evidence:{offer:'team_note'}}),1,true).evidence),{offer:{page:null}});
+ // A stated ad budget and the channels in use are read too; invented channels and "none" are dropped.
+ const stated=parseIntake(JSON.stringify({budget:'mid',current:['whatsapp','telefon','none','website'],sales:'local',evidence:{budget:'team_note',current:'team_note',sales:'team_note'}}),0,true);
+ assert.deepEqual(plain(stated.answers),{sales:'local',budget:'mid',current:['website','whatsapp']});
+ assert.deepEqual(plain(parseIntake(JSON.stringify({budget:'huge',evidence:{budget:'team_note'}}),0,true).answers),{});
  assert.match(intakePrompt([pageFacts(HOME,'https://defter.example/')],'','tr'),/Meta description: Defter Pro/,'the site’s own description is not called the team note');
 }));
 

@@ -8,7 +8,7 @@ import type { CoachLearningGroup, CoachLearningSnapshot, CoachTrackItem } from '
 import { briefChangeLines } from './coach-changes';
 import Msg from '@/components/Msg';
 
-const channelNames:Record<string,[string,string]>={x:['X','X'],telegram:['Telegram','Telegram'],linkedin:['LinkedIn','LinkedIn'],instagram:['Instagram','Instagram'],facebook:['Facebook','Facebook'],twitter:['X','X'],email:['E-posta','Email'],blog:['Blog','Blog'],tiktok:['TikTok','TikTok'],seo:['Arama (SEO/blog)','Search (SEO/blog)']};
+const channelNames:Record<string,[string,string]>={x:['X','X'],telegram:['Telegram','Telegram'],linkedin:['LinkedIn','LinkedIn'],instagram:['Instagram','Instagram'],facebook:['Facebook','Facebook'],twitter:['X','X'],email:['E-posta','Email'],blog:['Blog','Blog'],tiktok:['TikTok','TikTok'],seo:['Arama (SEO/blog)','Search (SEO/blog)'],whatsapp:['WhatsApp','WhatsApp'],ads:['Ücretli reklam','Paid ads']};
 const kinds={approve:['Onaylandı','Approved'],adjust:['Plan ayarlandı','Plan adjusted'],positioning:['Konumlandırma güncellendi','Positioning updated'],refresh:['Aylık yenileme','Monthly renewal']} as const;
 const sources:Record<string,[string,string]>={manual:['Manuel kayıt','Manual record'],ga4:['Google Analytics','Google Analytics'],search_console:['Search Console','Search Console'],product_event:['Ürün olayları','Product events']};
 

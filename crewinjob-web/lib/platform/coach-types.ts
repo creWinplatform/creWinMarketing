@@ -33,7 +33,7 @@ export type CoachAnswers={
 // "Start from your website": answers suggested from the project's public pages or a short description. Nothing is
 // stored; the team reviews the filled form and runs the diagnosis as usual. page: index into pages (0 = home page),
 // null = from the description.
-export type CoachIntakeField='goal'|'offer'|'customer'|'market'|'price'|'sales'|'current';
+export type CoachIntakeField='goal'|'offer'|'customer'|'market'|'price'|'sales'|'current'|'budget';
 export type CoachIntakeNote='robots_blocked'|'site_unreadable'|'ai_failed'|'ai_unavailable';
 export type CoachIntake={
   mode:'ai'|'template';pages:{url:string;title:string}[];

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback,useEffect,useState,type FormEvent } from 'react';
-import { ImagePlus,Check,Send,Trash2,Pencil } from 'lucide-react';
+import { ImagePlus,Check,Send,Trash2,Pencil,Sparkles,Loader2 } from 'lucide-react';
 import { projectRequest } from '@/lib/platform/client';
 import type { AdCreativeView,TikTokAdSetupView } from '@/lib/platform/ad-types';
 import Msg from '@/components/Msg';
@@ -19,6 +19,11 @@ export default function AdCreatives({planId,provider,tr}:{planId:string;provider
   const post=async(body:Record<string,unknown>,message?:string)=>{if(busy)return false;setBusy(true);setError('');setNotice('');
     try{setData(await projectRequest<List>('/api/platform/ad-creatives',{method:'POST',body:JSON.stringify({...body,provider,planId}),signal:AbortSignal.timeout(65000)}));if(message)setNotice(message);return true;}
     catch(reason){setError(reason instanceof Error?reason.message:t('İstek tamamlanamadı.','Request failed.'));return false;}finally{setBusy(false);}};
+  // AI suggestions for the headline and ad text (Meta); a suggestion only fills the form, saving and approval stay with the team.
+  const [ideas,setIdeas]=useState<{headline:string;primaryText:string}[]>([]),[drafting,setDrafting]=useState(false);
+  const suggest=async()=>{setDrafting(true);setError('');
+    try{const result=await projectRequest<{options:{headline:string;primaryText:string}[]}>('/api/platform/ads/optimize',{method:'POST',body:JSON.stringify({action:'draft-creative-texts',provider:'meta',id:planId}),signal:AbortSignal.timeout(65000)});setIdeas(result.options);}
+    catch(reason){setError(reason instanceof Error?reason.message:t('İstek tamamlanamadı.','Request failed.'));}finally{setDrafting(false);}};
   const save=(event:FormEvent)=>{event.preventDefault();if(!form)return;void post({action:'save',...(form.id?{id:form.id,expectedRevision:form.revision}:{}),...(form.image?{image:form.image}:{}),headline:form.headline,primaryText:form.primaryText,cta:form.cta,pageId:form.pageId,videoUrl:form.videoUrl.trim()},t('Görsel taslağı kaydedildi. Göndermek için onay gerekir.','Image draft saved. Sending it needs approval.')).then(ok=>{if(ok)setForm(null);});};
   const state=(item:AdCreativeView)=>({draft:t('Taslak','Draft'),approved:t('Onaylı','Approved'),uploading:t('Yükleniyor','Uploading'),uploaded:provider==='meta'?t('Meta’da duraklatılmış reklam','Paused ad on Meta'):item.adRef?t('TikTok’ta durdurulmuş reklam','Disabled ad on TikTok'):t('TikTok kütüphanesinde','In the TikTok library'),failed:t('Yüklenemedi','Failed')})[item.state];
   return <div className="ads-creatives">
@@ -60,6 +65,8 @@ export default function AdCreatives({planId,provider,tr}:{planId:string;provider
           <label>{t('Görsel (JPEG, PNG veya WebP; en/boy 0,5–1,91)','Image (JPEG, PNG or WebP; ratio 0.5–1.91)')}<input type="file" accept="image/jpeg,image/png,image/webp" required={!form.id} onChange={event=>{const file=event.target.files?.[0];if(!file)return;if(file.size>5*1024*1024){setError(t('Görsel en fazla 5 MB olabilir.','The image can be at most 5 MB.'));return;}void readFile(file).then(data=>setForm(value=>value&&{...value,image:{data,mime:file.type},preview:URL.createObjectURL(file)}));}}/></label>
           {form.preview&&<img className="ads-creative-preview" src={form.preview} alt="" width={160}/>}
           <label>{t('Video adresi (isteğe bağlı; görsel kapak olur)','Video address (optional; the image becomes its cover)')}<input type="url" placeholder="https://…/video.mp4" value={form.videoUrl} onChange={event=>setForm({...form,videoUrl:event.target.value})}/><small className="coach-muted">{t('Kendi sunucunuzdaki MP4 veya MOV (en çok 300 MB, yönlendirmesiz). Sağlayıcı videoyu bu adresten alır.','An MP4 or MOV on your own server (up to 300 MB, no redirect). The provider fetches the video from this address.')}</small></label>
+          {provider==='meta'&&<div className="ads-ai-ideas"><button type="button" className="studio-text-button" disabled={drafting} onClick={()=>void suggest()}>{drafting?<Loader2 size={14} className="animate-spin"/>:<Sparkles size={14}/>}{t('AI ile başlık ve metin öner','Suggest headline and text with AI')}</button>
+            {ideas.length>0&&<ul className="coach-muted">{ideas.map(idea=><li key={idea.headline+idea.primaryText}><button type="button" className="studio-text-button" onClick={()=>setForm(value=>value&&{...value,headline:idea.headline,primaryText:idea.primaryText})}>{t('Kullan','Use')}</button> <strong>{idea.headline}</strong> — {idea.primaryText}</li>)}</ul>}</div>}
           <label>{t('Başlık (isteğe bağlı)','Headline (optional)')}<input maxLength={40} value={form.headline} onChange={event=>setForm({...form,headline:event.target.value})}/></label>
           <label>{t('Reklam metni','Ad text')}<textarea rows={3} maxLength={provider==='tiktok'?100:500} required={provider==='meta'} value={form.primaryText} onChange={event=>setForm({...form,primaryText:event.target.value})}/></label>
           <label>{t('Eylem düğmesi','Call to action')}<select value={form.cta} onChange={event=>setForm({...form,cta:event.target.value})}>{data.ctas.map(item=><option key={item} value={item}>{CTA[item]?.[idx]||item}</option>)}</select></label>

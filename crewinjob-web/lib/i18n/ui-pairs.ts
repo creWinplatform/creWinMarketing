@@ -297,6 +297,7 @@ export const UI_PAIRS: Record<string, string> = {
   "Logo küçültüldükten sonra da 400 KB’ı aşıyor. Daha sade bir dosya seçin.": "The logo is still over 400 KB after resizing. Choose a simpler file.",
   "Logo okunamadı.": "The logo could not be read.",
   "Marka kiti kaydedildi. Yeni tasarımlar bu ayarları kullanır.": "Brand kit saved. New designs use these settings.",
+  "Merkez konum okunamadı. Google Haritalar’da işletmenizi açıp adres çubuğundaki bağlantıyı yapıştırın veya “41.0, 29.0” biçiminde enlem, boylam yazın. Kısa (maps.app.goo.gl) bağlantılar okunamaz.": "The centre could not be read. Open your business in Google Maps and paste the link from the address bar, or type “41.0, 29.0” as latitude, longitude. Short (maps.app.goo.gl) links cannot be read.",
   "Mesaj": "Message",
   "Mesajı LinkedIn’den kendiniz gönderin; Ryzevo göndermez.": "Send it yourself on LinkedIn; Ryzevo does not send it.",
   "Mesajlaşma kaynakları yükleniyor…": "Loading messaging sources…",

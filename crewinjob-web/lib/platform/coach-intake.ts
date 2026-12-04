@@ -8,7 +8,7 @@ import { ProjectOperations } from './operations';
 import { parseCoachJson, recordAiUsage } from './coach-ai';
 import { GrowthCoach, type CoachGenerator } from './coach';
 import { ProjectOperations as Operations } from './operations';
-import { COACH_CURRENT, COACH_GOALS, COACH_INTAKE_LIMITS as LIMITS, COACH_MARKETS, COACH_PRICES, COACH_SALES, type CoachIntake, type CoachIntakeField, type CoachIntakeNote } from './coach-types';
+import { COACH_BUDGETS, COACH_CURRENT, COACH_GOALS, COACH_INTAKE_LIMITS as LIMITS, COACH_MARKETS, COACH_PRICES, COACH_SALES, type CoachIntake, type CoachIntakeField, type CoachIntakeNote } from './coach-types';
 
 // "Start from your website": reads the project's public home page and up to three key pages (robots.txt respected),
 // suggests diagnosis answers from fixed signals, and, when AI is configured, from the page text treated as data.
@@ -119,7 +119,7 @@ export function intakePrompt(pages: Facts[], description: string, language: 'tr'
     'Use only what the material states. If a field is not clear, return null for it. No numbers, percentages, guarantees or claims that are not in the material.',
     `Write text fields in ${language === 'tr' ? 'Turkish' : 'English'}, at most 200 characters, plain and specific.`,
     'Also suggest how the brand sounds, from the wording of the pages only: "voice": {"traits": string|null (three plain adjectives, comma separated), "address": "formal"|"informal"|"mixed"|null (formal = the reader is addressed as "siz"/formally), "useWords": string|null (up to five phrases the site itself uses often, comma separated)}.',
-    'Return JSON only: {"offer": string|null (what they sell, one sentence as told to a customer), "customer": string|null (who buys it: role, business type or life situation), "market": "b2b"|"b2c"|"both"|null, "price": "free"|"low"|"mid"|"high"|null (high = needs a conversation or quote), "sales": "online"|"sales"|"local"|null (online = self-serve, sales = through a conversation or demo, local = in person), "goal": "leads"|"social"|"retention"|"seo"|"mobile"|null, "evidence": {"offer": the number of the <page> it came from as an integer (e.g. 0), or "team_note" when it came from the team note, or null, "customer": ..., "market": ..., "price": ..., "sales": ..., "goal": ...}}',
+    'Return JSON only: {"offer": string|null (what they sell, one sentence as told to a customer), "customer": string|null (who buys it: role, business type or life situation), "market": "b2b"|"b2c"|"both"|null, "price": "free"|"low"|"mid"|"high"|null (high = needs a conversation or quote), "sales": "online"|"sales"|"local"|null (online = self-serve, sales = through a conversation or demo, local = served in person at their place, such as a clinic, salon, shop or restaurant, even when appointments are booked by phone or message), "goal": "leads"|"social"|"retention"|"seo"|"mobile"|null, "current": an array of the channels the material says they already use, from "website","linkedin","instagram","facebook","twitter","email","seo","whatsapp","ads", or null, "budget": "none"|"small"|"mid"|"high"|null (their monthly paid-ads budget, only when the material states it: none = they say they have none, small = a trial amount, mid = enough for one steady campaign, high = several campaigns at once), "evidence": {"offer": the number of the <page> it came from as an integer (e.g. 0), or "team_note" when it came from the team note, or null, "customer": ..., "market": ..., "price": ..., "sales": ..., "goal": ..., "current": ..., "budget": ...}}',
     blocks,
     description ? `<team_note>\n${description}\n</team_note>` : '',
   ].filter(Boolean).join('\n\n');
@@ -138,7 +138,9 @@ export function parseIntake(output: string, pages: number, hasDescription: boole
   };
   const keep = <K extends CoachIntakeField>(field: K, value: Answers[K]) => { const from = source(field); if (from) { (answers as Record<string, unknown>)[field] = value; evidence[field] = from; } };
   for (const field of ['offer', 'customer'] as const) { const value = raw[field]; if (typeof value === 'string' && value.trim() && !BANNED.test(value) && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)) keep(field, clip(value.trim().replace(/\s+/g, ' '), 300)); }
-  for (const [field, list] of [['market', COACH_MARKETS], ['price', COACH_PRICES], ['sales', COACH_SALES], ['goal', COACH_GOALS]] as const) if ((list as readonly unknown[]).includes(raw[field])) keep(field, raw[field] as never);
+  for (const [field, list] of [['market', COACH_MARKETS], ['price', COACH_PRICES], ['sales', COACH_SALES], ['goal', COACH_GOALS], ['budget', COACH_BUDGETS]] as const) if ((list as readonly unknown[]).includes(raw[field])) keep(field, raw[field] as never);
+  // Channels the material names; "none" is the team's own choice, never suggested.
+  if (Array.isArray(raw.current)) { const named = COACH_CURRENT.filter(item => item !== 'none' && (raw.current as unknown[]).includes(item)); if (named.length) keep('current', named); }
   // The voice is a start for the team's own form, so only clean short texts and a valid address survive.
   const rawVoice = raw.voice && typeof raw.voice === 'object' && !Array.isArray(raw.voice) ? raw.voice as Record<string, unknown> : {}, voice: Voice = {};
   const short = (value: unknown, max: number) => typeof value === 'string' && value.trim() && value.length <= max * 2 && !BANNED.test(value) && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value) ? clip(value.trim().replace(/\s+/g, ' '), max) : undefined;
@@ -224,7 +226,9 @@ export class CoachIntakeService {
         const output = await generator(intakePrompt(pages, description, language)), text = typeof output === 'string' ? output : output.text;
         const ai = parseIntake(text, pages.length, Boolean(description));
         // Fixed signals keep the channel list; the model fills what the page text says.
-        result = { answers: { ...rules.answers, ...ai.answers }, evidence: { ...rules.evidence, ...ai.evidence }, voice: { ...rules.voice, ...ai.voice } }; used = 'ai';
+        // Channels found on the site and channels the AI read are both kept.
+        const current = rules.answers.current || ai.answers.current ? COACH_CURRENT.filter(item => rules.answers.current?.includes(item) || ai.answers.current?.includes(item)) : undefined;
+        result = { answers: { ...rules.answers, ...ai.answers, ...(current ? { current } : {}) }, evidence: { ...rules.evidence, ...ai.evidence }, voice: { ...rules.voice, ...ai.voice } }; used = 'ai';
         await this.db.transaction(async () => { await operations.completeAi(reservation); if (typeof output !== 'string' && output.usage) await recordAiUsage(this.db, this.scope, reservation, output.usage); }); completed = true;
       } catch {
         if (!completed) { try { await operations.refundAi(reservation); } catch { console.error('platform_usage_release_failed'); } }

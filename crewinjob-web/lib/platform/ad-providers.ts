@@ -1,6 +1,7 @@
 import 'server-only';
 import { createPrivateKey, createSign } from 'node:crypto';
 import { MarketingStoreError } from './marketing-store';
+import type { AdTargeting } from './ad-types';
 
 // Google Ads and LinkedIn ads clients for the ad manager. Fixed hosts, the token only in the Authorization header, and
 // every object is created PAUSED. Creatives (ads, keywords) are added by the team in each provider's own tool.
@@ -15,6 +16,15 @@ export const adHttp:AdHttp=async({method,url,headers,body})=>{
   return {status:response.status,header:name=>response.headers.get(name),payload};
 };
 export type ProviderAccount={name:string;currency:string;status:string|null;timezone:string|null};
+// countries_json holds the plan's country list, or for a locally targeted plan {countries,near,ageMin,ageMax}; both are
+// part of the approved digest. Every reader goes through here.
+export function planGeo(value:string):{countries:string[];targeting:AdTargeting|null}{
+  const raw=JSON.parse(value) as unknown;
+  if(Array.isArray(raw))return {countries:raw.map(String),targeting:null};
+  const item=raw&&typeof raw==='object'?raw as Record<string,unknown>:{},near=item.near&&typeof item.near==='object'?item.near as Record<string,unknown>:null;
+  const number=(field:unknown)=>typeof field==='number'&&Number.isFinite(field)?field:null;
+  return {countries:Array.isArray(item.countries)?item.countries.map(String):[],targeting:{near:near&&number(near.lat)!==null&&number(near.lng)!==null&&number(near.km)!==null?{lat:near.lat as number,lng:near.lng as number,km:near.km as number}:null,ageMin:number(item.ageMin),ageMax:number(item.ageMax)}};
+}
 export type ProviderPlan={app_json?:string|null;id:string;name:string;objective:'OUTCOME_AWARENESS'|'OUTCOME_TRAFFIC'|'OUTCOME_APP_PROMOTION';daily_budget_minor:number;currency:string;start_date:string;end_date:string;countries_json:string;link_url:string;provider_campaign_id:string|null;provider_adset_id:string|null};
 export type ProviderSpend={spendMinor:number;impressions:number|null;clicks:number|null};
 // Spend per UTC day as the provider reports it, for the mobile report's CPI/ROAS (installs are matched by day).
@@ -70,20 +80,22 @@ export class GoogleAdsClient{
   async create(plan:ProviderPlan,minorUnit:number){
     if(plan.objective==='OUTCOME_APP_PROMOTION')return this.createApp(plan,minorUnit);
     if(plan.objective!=='OUTCOME_TRAFFIC')throw fail('Google Ads için site trafiği (Arama ağı) veya uygulama yükleme (App kampanyası) planları desteklenir.',409);
-    const countries=JSON.parse(plan.countries_json) as string[],geo=(await this.search(`SELECT geo_target_constant.resource_name, geo_target_constant.country_code FROM geo_target_constant WHERE geo_target_constant.country_code IN (${countries.map(code=>`'${code}'`).join(',')}) AND geo_target_constant.target_type = 'Country' AND geo_target_constant.status = 'ENABLED'`)).map(row=>row.geoTargetConstant?.resourceName).filter((name):name is string=>typeof name==='string'&&GEO_RESOURCE.test(name));
-    if(geo.length!==countries.length)throw fail('Ülkelerden biri Google Ads konum listesinde bulunamadı.',409);
+    const {countries,targeting}=planGeo(plan.countries_json),near=targeting?.near||null,geo=near?[]:(await this.search(`SELECT geo_target_constant.resource_name, geo_target_constant.country_code FROM geo_target_constant WHERE geo_target_constant.country_code IN (${countries.map(code=>`'${code}'`).join(',')}) AND geo_target_constant.target_type = 'Country' AND geo_target_constant.status = 'ENABLED'`)).map(row=>row.geoTargetConstant?.resourceName).filter((name):name is string=>typeof name==='string'&&GEO_RESOURCE.test(name));
+    if(!near&&geo.length!==countries.length)throw fail('Ülkelerden biri Google Ads konum listesinde bulunamadı.',409);
     const budget=this.resource(await this.call('campaignBudgets:mutate',{operations:[{create:{name:`${plan.name} · ${plan.id.slice(-8)}`,amountMicros:String(Math.round(plan.daily_budget_minor/minorUnit*1_000_000)),deliveryMethod:'STANDARD',explicitlyShared:false}}]}),BUDGET_RESOURCE);
     const campaign=this.resource(await this.call('campaigns:mutate',{operations:[{create:{name:plan.name,status:'PAUSED',advertisingChannelType:'SEARCH',campaignBudget:budget,targetSpend:{},
       networkSettings:{targetGoogleSearch:true,targetSearchNetwork:false,targetContentNetwork:false,targetPartnerSearchNetwork:false},startDateTime:`${plan.start_date} 00:00:00`,endDateTime:`${plan.end_date} 23:59:59`,containsEuPoliticalAdvertising:'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING'}}]}),CAMPAIGN_RESOURCE);
-    try{await this.call('campaignCriteria:mutate',{operations:geo.map(geoTargetConstant=>({create:{campaign,location:{geoTargetConstant}}}))});}
-    catch{return {campaignId:campaign,groupId:budget,partial:'Kampanya oluşturuldu ancak ülke hedefleri eklenemedi; kampanya Google Ads’te duraklatılmış duruyor.'};}
+    // A local plan targets the circle around its point instead of whole countries.
+    const criteria=near?[{create:{campaign,proximity:{geoPoint:{latitudeInMicroDegrees:Math.round(near.lat*1_000_000),longitudeInMicroDegrees:Math.round(near.lng*1_000_000)},radius:near.km,radiusUnits:'KILOMETERS'}}}]:geo.map(geoTargetConstant=>({create:{campaign,location:{geoTargetConstant}}}));
+    try{await this.call('campaignCriteria:mutate',{operations:criteria});}
+    catch{return {campaignId:campaign,groupId:budget,partial:near?'Kampanya oluşturuldu ancak konum hedefi eklenemedi; kampanya Google Ads’te duraklatılmış duruyor.':'Kampanya oluşturuldu ancak ülke hedefleri eklenemedi; kampanya Google Ads’te duraklatılmış duruyor.'};}
     return {campaignId:campaign,groupId:budget,partial:null};
   }
   // An App campaign (installs at a target cost per install) for the plan's app, its own budget and countries, PAUSED.
   // Its assets (texts, images, videos) are added by the team in Google Ads.
   private async createApp(plan:ProviderPlan,minorUnit:number){
     const app=planApp(plan);if(!app||!app.targetCostMinor)throw fail('Google App kampanyası için uygulama ve yükleme başına hedef maliyet gerekli.',409);
-    const countries=JSON.parse(plan.countries_json) as string[],geo=(await this.search(`SELECT geo_target_constant.resource_name, geo_target_constant.country_code FROM geo_target_constant WHERE geo_target_constant.country_code IN (${countries.map(code=>`'${code}'`).join(',')}) AND geo_target_constant.target_type = 'Country' AND geo_target_constant.status = 'ENABLED'`)).map(row=>row.geoTargetConstant?.resourceName).filter((name):name is string=>typeof name==='string'&&GEO_RESOURCE.test(name));
+    const countries=planGeo(plan.countries_json).countries,geo=(await this.search(`SELECT geo_target_constant.resource_name, geo_target_constant.country_code FROM geo_target_constant WHERE geo_target_constant.country_code IN (${countries.map(code=>`'${code}'`).join(',')}) AND geo_target_constant.target_type = 'Country' AND geo_target_constant.status = 'ENABLED'`)).map(row=>row.geoTargetConstant?.resourceName).filter((name):name is string=>typeof name==='string'&&GEO_RESOURCE.test(name));
     if(geo.length!==countries.length)throw fail('Ülkelerden biri Google Ads konum listesinde bulunamadı.',409);
     const budget=this.resource(await this.call('campaignBudgets:mutate',{operations:[{create:{name:`${plan.name} · ${plan.id.slice(-8)}`,amountMicros:String(Math.round(plan.daily_budget_minor/minorUnit*1_000_000)),deliveryMethod:'STANDARD',explicitlyShared:false}}]}),BUDGET_RESOURCE);
     const campaign=this.resource(await this.call('campaigns:mutate',{operations:[{create:{name:plan.name,status:'PAUSED',advertisingChannelType:'MULTI_CHANNEL',advertisingChannelSubType:'APP_CAMPAIGN',campaignBudget:budget,
@@ -134,7 +146,7 @@ export class LinkedInAdsClient{
   }
   private id(result:{header:(name:string)=>string|null}){const raw=(result.header('x-restli-id')||result.header('x-linkedin-id')||'').replace(/^urn:li:sponsored(Campaign|CampaignGroup):/,'');if(!LI_ID.test(raw))throw new Error('no id');return raw;}
   async create(plan:ProviderPlan,minorUnit:number,language:'tr'|'en'){
-    const countries=JSON.parse(plan.countries_json) as string[],geo=await this.geo(countries);
+    const countries=planGeo(plan.countries_json).countries,geo=await this.geo(countries);
     if(geo.some(item=>!item))throw fail('Ülkelerden biri LinkedIn konum listesinde bulunamadı.',409);
     const account=`urn:li:sponsoredAccount:${this.accountId}`,start=Date.parse(`${plan.start_date}T00:00:00Z`),end=Date.parse(`${plan.end_date}T23:59:59Z`)+1000;
     const group=this.id(await this.request('POST',`adAccounts/${this.accountId}/adCampaignGroups`,{account,name:plan.name,status:'PAUSED',runSchedule:{start,end}}));
@@ -255,7 +267,7 @@ export class AppleSearchAdsClient{
   async create(plan:ProviderPlan,minorUnit:number){
     const app=planApp(plan);if(plan.objective!=='OUTCOME_APP_PROMOTION'||app?.store!=='apple'||!/^\d{5,15}$/.test(app.appId))throw fail('Apple Search Ads yalnız App Store uygulaması için uygulama yükleme planı kabul eder.',409);
     const amount={amount:(plan.daily_budget_minor/minorUnit).toFixed(minorUnit===1?0:2),currency:plan.currency};
-    const data=(await this.request('POST','campaigns',{orgId:Number(this.orgId),name:plan.name,adamId:Number(app.appId),countriesOrRegions:JSON.parse(plan.countries_json),dailyBudgetAmount:amount,
+    const data=(await this.request('POST','campaigns',{orgId:Number(this.orgId),name:plan.name,adamId:Number(app.appId),countriesOrRegions:planGeo(plan.countries_json).countries,dailyBudgetAmount:amount,
       supplySources:['APPSTORE_SEARCH_RESULTS'],adChannelType:'SEARCH',billingEvent:'TAPS',startTime:`${plan.start_date}T00:00:00.000`,endTime:`${plan.end_date}T23:59:59.000`,status:'PAUSED'})).data as Record<string,unknown>|undefined;
     const id=String(data?.id||'');if(!AS_ID.test(id))throw new Error('no campaign');
     return {campaignId:id,groupId:id,partial:null};
