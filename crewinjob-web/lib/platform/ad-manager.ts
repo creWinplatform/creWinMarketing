@@ -7,7 +7,7 @@ import { PlatformRepository } from './repository';
 import { MarketingStoreError, type MarketingScope } from './marketing-store';
 import { decryptCredentials, encryptCredentials } from './credential-envelope';
 import { AD_LIMITS, AD_OBJECTIVES, AD_SPECIAL_CATEGORIES, type AdPlanState, type AdPlanView, type AdTargeting, type AdsSnapshot } from './ad-types';
-import { AD_CONNECTION, GoogleAdsClient, LinkedInAdsClient, TikTokAdsClient, AppleSearchAdsClient, appleSearchToken, normalizeAppleSearch, tiktokAdvertiserId, planApp, planGeo, type AppleSearchCredentials, type PlanApp, adHttp, googleAdsConfigured, googleCustomerId, linkedInAccountId, type AdHttp, type AdProvider, type ProviderPlan } from './ad-providers';
+import { AD_CONNECTION, GoogleAdsClient, LinkedInAdsClient, TikTokAdsClient, AppleSearchAdsClient, appleSearchToken, normalizeAppleSearch, tiktokAdvertiserId, planApp, planGeo, planMessaging, isWhatsAppLink, type AppleSearchCredentials, type PlanApp, adHttp, googleAdsConfigured, googleCustomerId, linkedInAccountId, type AdHttp, type AdProvider, type ProviderPlan } from './ad-providers';
 import { refreshGoogleCredentials } from './google-client';
 import type { StoredCredentials } from './credential-envelope';
 
@@ -164,7 +164,15 @@ export class ProjectAds{
     const targeting=this.targeting(raw.targeting,raw.objective,category);
     let link:URL;try{link=new URL(String(raw.linkUrl));}catch{throw new MarketingStoreError('Geçerli bir https hedef bağlantısı girin.');}
     if(link.protocol!=='https:'||link.username||link.password||link.href.length>1000)throw new MarketingStoreError('Geçerli bir https hedef bağlantısı girin.');
-    return {name,objective:raw.objective as typeof AD_OBJECTIVES[number],special_category:category as typeof AD_SPECIAL_CATEGORIES[number],daily_budget_minor:budget as number,currency,start_date:start,end_date:end,countries_json:JSON.stringify(targeting?{countries,...targeting}:countries),link_url:link.href,connection_id:connectionId,app_json:app?JSON.stringify(app):null};
+    // Click-to-WhatsApp (Meta traffic plans): the ad opens a chat with the number linked to the Facebook Page.
+    let whatsapp:{pageId:string}|null=null;
+    if(raw.destination==='whatsapp'){
+      if(this.provider!=='meta'||raw.objective!=='OUTCOME_TRAFFIC')throw new MarketingStoreError('WhatsApp sohbetine yönlendirme yalnız Meta site trafiği planlarında seçilebilir.',409);
+      const pageId=typeof raw.whatsappPageId==='string'?raw.whatsappPageId.trim():'';if(!/^\d{5,25}$/.test(pageId))throw new MarketingStoreError('WhatsApp numaranızın bağlı olduğu Facebook Sayfası kimliğini (yalnız rakam) girin.');
+      if(!isWhatsAppLink(link.href))throw new MarketingStoreError('WhatsApp sohbeti için hedef bağlantı https://wa.me/… biçiminde olmalı.');
+      whatsapp={pageId};
+    }
+    return {name,objective:raw.objective as typeof AD_OBJECTIVES[number],special_category:category as typeof AD_SPECIAL_CATEGORIES[number],daily_budget_minor:budget as number,currency,start_date:start,end_date:end,countries_json:JSON.stringify(targeting?{countries,...targeting}:countries),link_url:link.href,connection_id:connectionId,app_json:app?JSON.stringify(app):whatsapp?JSON.stringify({whatsapp}):null};
   }
   // Local targeting: a circle of 1–80 km around a point (Meta and Google Search) and an age range (Meta). Meta's special ad
   // categories do not allow narrow age or location targeting, so they keep whole countries.
@@ -217,7 +225,7 @@ export class ProjectAds{
   async planAccess(id:unknown){
     await this.authorize('manage');const row=await this.row(id);if(!row.provider_campaign_id)throw new MarketingStoreError('Plan reklam sağlayıcısında oluşturulmamış.',409);
     const {connection,credentials}=await this.credentials(row.connection_id);
-    return {plan:{id:row.id,name:row.name,objective:row.objective,link_url:row.link_url,provider_adset_id:row.provider_adset_id,provider_campaign_id:row.provider_campaign_id,app:planApp(row),approved:await this.approvedNow(row),currency:row.currency,daily_budget_minor:row.daily_budget_minor,start_date:row.start_date,end_date:row.end_date,countries:planGeo(row.countries_json).countries},adAccountId:credentials.adAccountId,token:this.provider==='meta'?credentials.accessToken:await this.token(connection,credentials)};
+    return {plan:{id:row.id,name:row.name,objective:row.objective,link_url:row.link_url,provider_adset_id:row.provider_adset_id,provider_campaign_id:row.provider_campaign_id,app:planApp(row),whatsapp:planMessaging(row),approved:await this.approvedNow(row),currency:row.currency,daily_budget_minor:row.daily_budget_minor,start_date:row.start_date,end_date:row.end_date,countries:planGeo(row.countries_json).countries},adAccountId:credentials.adAccountId,token:this.provider==='meta'?credentials.accessToken:await this.token(connection,credentials)};
   }
   protected async row(id:unknown){const row=typeof id==='string'?await this.db.prepare('SELECT * FROM platform_ad_plans WHERE id=? AND organization_id=? AND project_id=? AND provider=?').get(id,...this.args(),this.provider) as Plan|undefined:undefined;if(!row)throw new MarketingStoreError('Reklam planı bulunamadı.',404);return row;}
   protected async approvedNow(row:Plan){return row.approved_digest===row.digest&&Boolean(row.approved_by&&await this.repo.can(row.approved_by,...this.args(),'campaign.approve'));}
@@ -238,7 +246,7 @@ export class ProjectAds{
   async create(raw:Record<string,unknown>){
     await this.authorize('manage');const row=await this.row(raw.id);if(row.state!=='approved'||!await this.approvedNow(row))throw new MarketingStoreError('Plan onaylı ve onaydan sonra değişmemiş olmalı.',409);
     const {connection,credentials}=await this.credentials();if(connection.id!==row.connection_id)throw new MarketingStoreError('Plan başka bir reklam hesabına ait.',409);
-    await this.normalize({name:row.name,objective:row.objective,specialCategory:row.special_category,dailyBudgetMinor:row.daily_budget_minor,startDate:row.start_date,endDate:row.end_date,countries:planGeo(row.countries_json).countries,targeting:planGeo(row.countries_json).targeting,linkUrl:row.link_url,...(row.app_json?{app:planApp(row)}:{})},connection.id,credentials.currency);
+    await this.normalize({name:row.name,objective:row.objective,specialCategory:row.special_category,dailyBudgetMinor:row.daily_budget_minor,startDate:row.start_date,endDate:row.end_date,countries:planGeo(row.countries_json).countries,targeting:planGeo(row.countries_json).targeting,linkUrl:row.link_url,...(planApp(row)?{app:planApp(row)}:{}),...(planMessaging(row)?{destination:'whatsapp',whatsappPageId:planMessaging(row)!.pageId}:{})},connection.id,credentials.currency);
     // Claim the plan before any provider call: a second click or tab cannot create a second campaign.
     const claimed=await this.db.transaction(async ()=>{await this.authorize('manage');const current=await this.row(row.id);if(current.state!=='approved'||!await this.approvedNow(current)||current.digest!==row.digest)return 0;
       return (await this.db.prepare("UPDATE platform_ad_plans SET state='creating',updated_at=? WHERE id=? AND state='approved'").run(new Date().toISOString(),row.id)).changes;});
@@ -252,14 +260,16 @@ export class ProjectAds{
         await this.db.prepare("UPDATE platform_ad_plans SET state=?,provider_campaign_id=?,provider_adset_id=?,last_error=?,revision=revision+1,updated_at=? WHERE id=? AND state='creating'").run(error?'failed':'created',campaignId,groupId,error,now,row.id);
         await this.audit(error?'ads.plan.create_failed':'ads.plan.created');return await this.read();});
     }
-    const {countries,targeting}=planGeo(row.countries_json),special=row.special_category==='NONE'?[]:[row.special_category],app=planApp(row);
+    const {countries,targeting}=planGeo(row.countries_json),special=row.special_category==='NONE'?[]:[row.special_category],app=planApp(row),whatsapp=planMessaging(row);
     // A local plan reaches the circle around its point; the age range narrows either.
     const geo=targeting?.near?{custom_locations:[{latitude:targeting.near.lat,longitude:targeting.near.lng,radius:targeting.near.km,distance_unit:'kilometer'}]}:{countries};
     let campaignId='',adsetId='',error:string|null=null;
     try{
       const campaign=await this.graph('POST',`${credentials.adAccountId}/campaigns`,credentials.accessToken,{name:row.name,objective:row.objective,status:'PAUSED',special_ad_categories:JSON.stringify(special),...(special.length?{special_ad_category_country:JSON.stringify(countries)}:{}),is_adset_budget_sharing_enabled:'false'});
       campaignId=typeof campaign.id==='string'&&/^\d{1,25}$/.test(campaign.id)?campaign.id:'';if(!campaignId)throw new Error('no campaign');
-      const adset=await this.graph('POST',`${credentials.adAccountId}/adsets`,credentials.accessToken,{name:`${row.name} · Ad set`,campaign_id:campaignId,daily_budget:String(row.daily_budget_minor),billing_event:'IMPRESSIONS',optimization_goal:row.objective==='OUTCOME_TRAFFIC'?'LINK_CLICKS':row.objective==='OUTCOME_APP_PROMOTION'?'APP_INSTALLS':'REACH',bid_strategy:'LOWEST_COST_WITHOUT_CAP',...(row.objective==='OUTCOME_TRAFFIC'?{destination_type:'WEBSITE'}:{}),
+      const adset=await this.graph('POST',`${credentials.adAccountId}/adsets`,credentials.accessToken,{name:`${row.name} · Ad set`,campaign_id:campaignId,daily_budget:String(row.daily_budget_minor),billing_event:'IMPRESSIONS',optimization_goal:row.objective==='OUTCOME_TRAFFIC'?'LINK_CLICKS':row.objective==='OUTCOME_APP_PROMOTION'?'APP_INSTALLS':'REACH',bid_strategy:'LOWEST_COST_WITHOUT_CAP',...(row.objective==='OUTCOME_TRAFFIC'?{destination_type:whatsapp?'WHATSAPP':'WEBSITE'}:{}),
+        // Click-to-WhatsApp: the Page linked to the WhatsApp number.
+        ...(whatsapp?{promoted_object:JSON.stringify({page_id:whatsapp.pageId})}:{}),
         // App installs: the promoted app (Meta's app id and its store address).
         ...(row.objective==='OUTCOME_APP_PROMOTION'&&app?.metaApplicationId?{promoted_object:JSON.stringify({application_id:app.metaApplicationId,object_store_url:app.storeUrl})}:{}),
         start_time:`${row.start_date}T00:00:00+0000`,end_time:`${row.end_date}T23:59:59+0000`,targeting:JSON.stringify({geo_locations:geo,age_min:targeting?.ageMin??18,age_max:targeting?.ageMax??65}),status:'PAUSED'});
@@ -348,9 +358,18 @@ export class ProjectAds{
     const rows=await this.db.prepare("SELECT * FROM platform_ad_plans WHERE organization_id=? AND project_id=? AND provider=? ORDER BY CASE state WHEN 'active' THEN 0 WHEN 'created' THEN 1 WHEN 'paused' THEN 2 WHEN 'approved' THEN 3 WHEN 'draft' THEN 4 ELSE 5 END,updated_at DESC").all(...this.args(),this.provider) as Plan[];
     return {account,policy:policy?{currency:policy.currency,dailyCapMinor:policy.daily_cap_minor,monthlyCapMinor:policy.monthly_cap_minor,revision:policy.revision,updatedAt:policy.updated_at}:null,minorUnit:adMinorUnit(account?.currency||policy?.currency||'USD'),
       plans:await mapSeries(rows, async (row):Promise<AdPlanView>=>({id:row.id,name:row.name,objective:row.objective,specialCategory:row.special_category,dailyBudgetMinor:row.daily_budget_minor,currency:row.currency,startDate:row.start_date,endDate:row.end_date,days:days(row.start_date,row.end_date),totalMinor:row.daily_budget_minor*days(row.start_date,row.end_date),
-        countries:planGeo(row.countries_json).countries,targeting:planGeo(row.countries_json).targeting,linkUrl:row.link_url,app:planApp(row),state:row.state,approved:await this.approvedNow(row),approvedAt:row.approved_at,providerCampaignId:row.provider_campaign_id,lastError:row.last_error,spendMinor:row.spend_minor,impressions:row.impressions,clicks:row.clicks,spendCheckedAt:row.spend_checked_at,revision:row.revision,updatedAt:row.updated_at})),
+        countries:planGeo(row.countries_json).countries,targeting:planGeo(row.countries_json).targeting,linkUrl:row.link_url,app:planApp(row),whatsapp:planMessaging(row),state:row.state,approved:await this.approvedNow(row),approvedAt:row.approved_at,providerCampaignId:row.provider_campaign_id,lastError:row.last_error,spendMinor:row.spend_minor,impressions:row.impressions,clicks:row.clicks,spendCheckedAt:row.spend_checked_at,revision:row.revision,updatedAt:row.updated_at})),
       plannedActiveMinor:await this.plannedActive(),launchEnabled:adsLaunchEnabled(),canWrite:await this.can('content.write'),canManage:await this.manager(),canApprove:await this.can('campaign.approve'),
-      provider:this.provider,pendingVerification,providerReady:this.provider!=='google'||googleAdsConfigured(),apps:await this.apps()};
+      provider:this.provider,pendingVerification,providerReady:this.provider!=='google'||googleAdsConfigured(),apps:await this.apps(),results:await this.results()};
+  }
+  private async results():Promise<AdsSnapshot['results']>{
+    const plans=await this.db.prepare('SELECT currency,start_date,spend_minor FROM platform_ad_plans WHERE organization_id=? AND project_id=? AND spend_minor>0').all(...this.args()) as {currency:string;start_date:string;spend_minor:number}[];
+    if(!plans.length||new Set(plans.map(item=>item.currency)).size!==1)return null;
+    const since=plans.map(item=>item.start_date).sort()[0],spendMinor=plans.reduce((sum,item)=>sum+item.spend_minor,0),goals=(await this.repo.workspace(this.scope.subject,...this.args()))?.project.goals||[];
+    const latest=new Map<string,{value:number;observed_at:string}>();
+    for(const row of await this.db.prepare('SELECT goal_id,stage_index,value,observed_at FROM platform_metric_entries WHERE organization_id=? AND project_id=? AND observed_at>=? ORDER BY observed_at DESC,id').all(...this.args(),since) as {goal_id:string;stage_index:number;value:number;observed_at:string}[]){const key=`${row.goal_id}:${row.stage_index}`;if(!latest.has(key))latest.set(key,row);}
+    const list=goals.map(goal=>({id:goal.id,label:goal.label,stages:goal.stages.flatMap((label,index)=>{const row=latest.get(`${goal.id}:${index}`);return row?[{label,value:row.value,observedAt:row.observed_at,costMinor:row.value>0?Math.round(spendMinor/row.value):null}]:[];})})).filter(goal=>goal.stages.length);
+    return {currency:plans[0].currency,minorUnit:adMinorUnit(plans[0].currency),spendMinor,since,goals:list};
   }
   private async apps(){
     try{return (await this.db.prepare('SELECT id,config_json FROM platform_mobile_apps WHERE organization_id=? AND project_id=? ORDER BY created_at').all(...this.args()) as {id:string;config_json:string}[]).map(row=>{const config=JSON.parse(row.config_json) as Record<string,unknown>;return {id:row.id,name:String(config.name||''),appleId:String(config.appleId||''),packageName:String(config.packageName||'')};});}catch{return [];}

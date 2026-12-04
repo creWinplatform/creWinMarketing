@@ -40,3 +40,16 @@ test('an empty first-run deferral is replaced, a real choice never is',coachRun(
   const drafted=await f.coach.diagnose({answers:f.answers,language:'en',mode:'template',expectedRevision:(await f.coach.read()).revision});await f.coach.approve({brief:drafted.draft,expectedRevision:drafted.revision});
   owner=prefs(f).find(row=>row.user_id===f.scope.subject);assert.equal(JSON.parse(owner.preferences_json).intent,'seo');assert.equal(owner.revision,3);
 }));
+test('a brief with paid ads adds the ad account and a first approved plan to the path; neither step spends',coachRun(async f=>{
+  await f.setGoals();await f.approve();
+  let ids=plain((await compass(f).read()).steps.map(step=>step.id));assert.ok(!ids.includes('ad-account'),'no ads in the brief, no ad steps');
+  const row=f.db.prepare('SELECT brief_json FROM platform_growth_coach WHERE organization_id=? AND project_id=?').get(f.a.organizationId,f.a.projectId),brief=JSON.parse(row.brief_json);
+  brief.channels=[...brief.channels,{id:'ads',rationale:'The budget is the fastest route.'}];f.db.prepare('UPDATE platform_growth_coach SET brief_json=? WHERE organization_id=? AND project_id=?').run(JSON.stringify(brief),f.a.organizationId,f.a.projectId);
+  let steps=plain((await compass(f).read()).steps);ids=steps.map(step=>step.id);
+  assert.ok(ids.indexOf('ad-account')>=0&&ids.indexOf('ad-account')<ids.indexOf('ad-plan')&&ids.indexOf('ad-plan')<ids.indexOf('measurement'),'ad steps come before measuring');
+  assert.deepEqual(steps.filter(step=>step.id.startsWith('ad-')).map(step=>[step.state,step.href]),[['todo','/?tab=campaigns&campaignView=ads'],['todo','/?tab=campaigns&campaignView=ads']]);
+  // Connecting the account and setting caps (a disposable Meta Graph; no network) completes the first step only.
+  const graph=async(method,path)=>/^act_\d+$/.test(path)?{id:path,name:'QA ads',currency:'TRY',account_status:1}:{success:true},ads=new (load('ad-manager.ts').ProjectAds)(f.db,f.scope,KEY,graph);
+  await ads.connect({adAccountId:'123456',accessToken:'qa-meta-compass'});await ads.setPolicy({dailyCapMinor:40000,monthlyCapMinor:900000,expectedRevision:0});
+  steps=plain((await compass(f).read()).steps);assert.equal(steps.find(step=>step.id==='ad-account').state,'done');assert.equal(steps.find(step=>step.id==='ad-plan').state,'todo');
+}));

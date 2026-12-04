@@ -37,6 +37,7 @@ import ThemeToggle from '@/components/ThemeToggle';
 import { searchText } from '@/lib/platform/client';
 import { localeTag } from '@/lib/i18n/shared';
 import Msg from '@/components/Msg';
+import { realWebsite } from '@/lib/platform/site';
 const icons = {
   mobile: Smartphone,
   dashboard: LayoutDashboard,
@@ -373,7 +374,7 @@ export default function WorkspaceShell({
           </div>
         </header>
         <main ref={main} id="workspace-main" className="workspace-main" tabIndex={-1}>
-          <div className="workspace-page-context"><span><Globe2 size={14} />{new URL(workspace.project.website).hostname}</span><span>{workspace.project.productPack === 'crewin' ? (tr ? 'Crewin çalışma alanı' : 'Crewin workspace') : (tr ? 'Ryzevo çalışma alanı' : 'Ryzevo workspace')}</span></div>
+          <div className="workspace-page-context"><span><Globe2 size={14} />{realWebsite(workspace.project.website) ? new URL(workspace.project.website).hostname : (tr ? 'Web sitesi yok' : 'No website')}</span><span>{workspace.project.productPack === 'crewin' ? (tr ? 'Crewin çalışma alanı' : 'Crewin workspace') : (tr ? 'Ryzevo çalışma alanı' : 'Ryzevo workspace')}</span></div>
           {workspace.plan?.id==='paid'&&workspace.plan.inGrace&&<aside className="workspace-trial-notice" role="status"><span>{tr?'Ücretli döneminiz bitti; kısa bir ek süre boyunca her şey çalışmaya devam ediyor. Kesinti olmaması için planı yenileyin.':'Your paid period has ended; everything keeps working for a short grace period. Renew the plan to avoid an interruption.'}</span><a className="studio-text-button" href="/?tab=project&settings=plan">{tr?'Planı yenile':'Renew plan'}</a></aside>}
           {workspace.plan?.id==='trial'&&<aside className="workspace-trial-notice" role="status"><span>{workspace.plan.active&&Date.parse(workspace.plan.endsAt||'')>Date.now()?(tr?`Deneme bitişi: ${new Date(workspace.plan.endsAt!).toLocaleDateString(localeTag(lang),{timeZone:'UTC'})} UTC. Gerçek gönderim kapalı.`:`Trial ends: ${new Date(workspace.plan.endsAt!).toLocaleDateString(localeTag(lang),{timeZone:'UTC'})} UTC. Live delivery is disabled.`):(tr?'Deneme süreniz doldu. Kayıtlarınız korunuyor; yeni üretim kapalı.':'Your trial has ended. Your records are preserved; new production is disabled.')}</span><a className="studio-text-button" href="/?tab=project&settings=plan">{tr?'Plan & kullanım':'Plan & usage'}<ArrowUpRight size={14}/></a></aside>}
           {children}
@@ -382,10 +383,10 @@ export default function WorkspaceShell({
           <span>
             {workspace.organization.name} · {workspace.project.name}
           </span>
-          <a href={workspace.project.website} target="_blank" rel="noreferrer">
+          {realWebsite(workspace.project.website) && <a href={workspace.project.website} target="_blank" rel="noreferrer">
             {new URL(workspace.project.website).hostname}
             <ArrowUpRight size={12} />
-          </a>
+          </a>}
         </footer>
       </div>
       <nav ref={dock} className="ryz-mobile-dock" aria-label={tr ? 'Hızlı navigasyon' : 'Quick navigation'}>

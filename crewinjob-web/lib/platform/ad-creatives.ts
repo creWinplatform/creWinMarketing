@@ -8,7 +8,7 @@ import { MarketingStoreError } from './errors';
 import { PlatformRepository } from './repository';
 import { assertProjectDelivery,assertProjectWork } from './entitlements';
 import { ProjectAds,adMinorUnit,metaAdsGraph,type AdGraph } from './ad-manager';
-import { adHttp,type AdHttp,type AdProvider } from './ad-providers';
+import { adHttp,planMessaging,type AdHttp,type AdProvider } from './ad-providers';
 import { normalizePublicationImage } from './publication-image';
 import { checkPublicationVideo,normalizeContentVideo,readVideoHeaders,sameVideo,type PublicationVideo,type VideoReader } from './social-video';
 import type { MarketingScope } from './marketing-store';
@@ -22,7 +22,9 @@ import { CREATIVE_STATS,count,creativeStats,spendMinor,storeCreativeDays } from 
 //   video ad in it. TikTok shows ads with a video only.
 // Nothing starts spending here: delivery starts only with the plan's own start approval.
 export const AD_CREATIVE_LIMITS={perPlan:10,headline:40,text:500,tiktokText:100,displayName:40} as const;
-export const AD_CTAS=['LEARN_MORE','SHOP_NOW','SIGN_UP','BOOK_NOW','CONTACT_US','DOWNLOAD','INSTALL_MOBILE_APP'] as const;
+export const AD_CTAS=['LEARN_MORE','SHOP_NOW','SIGN_UP','BOOK_NOW','CONTACT_US','DOWNLOAD','INSTALL_MOBILE_APP','WHATSAPP_MESSAGE'] as const;
+// The call to action follows the plan: install for an app plan, a WhatsApp message for a click-to-WhatsApp plan.
+const ctasFor=(plan:{objective:string;app_json:string|null})=>plan.objective==='OUTCOME_APP_PROMOTION'?['INSTALL_MOBILE_APP']:planMessaging(plan)?['WHATSAPP_MESSAGE']:AD_CTAS.filter(item=>item!=='INSTALL_MOBILE_APP'&&item!=='WHATSAPP_MESSAGE');
 const TIKTOK_CTA:Record<string,string>={LEARN_MORE:'LEARN_MORE',SHOP_NOW:'SHOP_NOW',SIGN_UP:'SIGN_UP',BOOK_NOW:'BOOK_NOW',CONTACT_US:'CONTACT_US',DOWNLOAD:'DOWNLOAD_NOW',INSTALL_MOBILE_APP:'DOWNLOAD_NOW'};
 export const adCreativesEnabled=()=>process.env.PLATFORM_AD_CREATIVES_ENABLED==='1';
 type Row={stats_checked_at:string|null;id:string;plan_id:string;provider:AdProvider;image:Buffer;thumb:Buffer;width:number;height:number;sha256:string;headline:string;primary_text:string;cta:string;page_id:string;digest:string;state:AdCreativeView['state'];revision:number;approved_digest:string|null;approved_at:string|null;image_ref:string|null;creative_ref:string|null;ad_ref:string|null;last_error:string|null;uploaded_at:string|null;updated_at:string;video_json:string|null;video_ref:string|null};
@@ -58,7 +60,7 @@ export class AdCreatives{
     // The best click-through rate among creatives with enough impressions, for the comparison.
     const ranked=[...stats.entries()].filter(([,value])=>value&&value.impressions>=CREATIVE_STATS.minImpressions&&value.ctr!==null).sort((a,b)=>b[1]!.ctr!-a[1]!.ctr!),best=ranked.length>1?ranked[0][0]:null;
     return {creatives:rows.map(row=>{const video=videoOf(row);return {stats:stats.get(row.id)||null,best:row.id===best,statsCheckedAt:row.stats_checked_at,id:row.id,planId:row.plan_id,thumbnail:`data:image/jpeg;base64,${row.thumb.toString('base64')}`,width:row.width,height:row.height,headline:row.headline,primaryText:row.primary_text,cta:row.cta,pageId:row.page_id,videoUrl:video?.url||null,videoBytes:video?.bytes||null,state:row.state,approved:row.state==='approved'&&row.approved_digest===row.digest,revision:row.revision,imageRef:row.image_ref,videoRef:row.video_ref,adRef:row.ad_ref,lastError:row.last_error,uploadedAt:row.uploaded_at,updatedAt:row.updated_at};}),
-      enabled:adCreativesEnabled(),canWrite:await this.can('content.write'),canApprove:await this.can('campaign.approve'),canUpload:await this.can('connections.manage')&&await this.can('campaign.approve'),ctas:plan.objective==='OUTCOME_APP_PROMOTION'?['INSTALL_MOBILE_APP']:AD_CTAS.filter(item=>item!=='INSTALL_MOBILE_APP'),
+      enabled:adCreativesEnabled(),canWrite:await this.can('content.write'),canApprove:await this.can('campaign.approve'),canUpload:await this.can('connections.manage')&&await this.can('campaign.approve'),ctas:ctasFor(plan),
       tiktok:this.provider==='tiktok'?{ready:Boolean(setup),adgroupId:setup?.adgroup_id||null,displayName:setup?.display_name||null,needsAppId:plan.objective==='OUTCOME_APP_PROMOTION',createdAt:setup?.created_at||null}:null};
   }
   // A new image replaces the old one of the same draft; editing image, video or text clears the approval.
@@ -77,9 +79,9 @@ export class AdCreatives{
     const videoUrl=typeof raw.videoUrl==='string'?raw.videoUrl.trim():'';
     const video=videoUrl?await checkPublicationVideo(normalizeContentVideo({url:videoUrl,format:'feed'},'tiktok'),this.videos):null;
     const tiktok=this.provider==='tiktok',headline=text(raw.headline,AD_CREATIVE_LIMITS.headline,'Başlık'),primary=text(raw.primaryText,tiktok?AD_CREATIVE_LIMITS.tiktokText:AD_CREATIVE_LIMITS.text,'Reklam metni');
-    const ctas=plan.objective==='OUTCOME_APP_PROMOTION'?['INSTALL_MOBILE_APP']:AD_CTAS.filter(item=>item!=='INSTALL_MOBILE_APP'),cta=raw.cta===undefined||raw.cta===''?ctas[0]:String(raw.cta);if(!ctas.includes(cta as never))throw new MarketingStoreError('Geçersiz eylem düğmesi.');
+    const ctas=ctasFor(plan),cta=raw.cta===undefined||raw.cta===''?ctas[0]:String(raw.cta);if(!ctas.includes(cta as never))throw new MarketingStoreError('Geçersiz eylem düğmesi.');
     const page=typeof raw.pageId==='string'?raw.pageId.trim():'';
-    if(!tiktok){if(!/^\d{5,25}$/.test(page))throw new MarketingStoreError('Meta reklamı için Facebook Sayfası kimliği (yalnız rakam) gerekli.');if(!primary)throw new MarketingStoreError('Reklam metnini yazın.');}
+    if(!tiktok){if(!/^\d{5,25}$/.test(page))throw new MarketingStoreError('Meta reklamı için Facebook Sayfası kimliği (yalnız rakam) gerekli.');const messaging=planMessaging(plan);if(messaging&&page!==messaging.pageId)throw new MarketingStoreError('WhatsApp reklamında Sayfa kimliği, plandaki WhatsApp’a bağlı Sayfa ile aynı olmalı.');if(!primary)throw new MarketingStoreError('Reklam metnini yazın.');}
     if(tiktok&&video&&!primary)throw new MarketingStoreError('TikTok video reklamı için reklam metnini yazın.');
     const values={plan_id:plan.id,sha256:image.sha256,headline,primary_text:primary,cta,page_id:tiktok?'':page,video_json:video?JSON.stringify(video):null},digest=digestOf(values),now=new Date().toISOString();
     return await this.db.transaction(async ()=>{
@@ -196,7 +198,8 @@ export class AdCreatives{
         if(stored){let status='';for(let attempt=0;attempt<4;attempt++){const value=await this.graph('GET',video!,access.token,{fields:'status'});status=String((value.status as {video_status?:unknown}|undefined)?.video_status||'');if(status==='ready'||status==='error')break;await this.wait(4000);}
           if(status==='error')throw new ProviderError('video_error');if(status!=='ready'){retry=true;throw new ProviderError('video_processing');}}
         if(!access.plan.provider_adset_id)throw new ProviderError('adset');
-        const app=access.plan.app,link=app?.storeUrl||access.plan.link_url,action={type:row.cta,value:row.cta==='INSTALL_MOBILE_APP'&&app?.metaApplicationId?{application:app.metaApplicationId,link}:{link}};
+        // Click-to-WhatsApp: Meta opens a chat with the number linked to the Page.
+        const app=access.plan.app,whatsapp=access.plan.whatsapp,link=whatsapp?'https://api.whatsapp.com/send':app?.storeUrl||access.plan.link_url,action=whatsapp?{type:'WHATSAPP_MESSAGE',value:{app_destination:'WHATSAPP'}}:{type:row.cta,value:row.cta==='INSTALL_MOBILE_APP'&&app?.metaApplicationId?{application:app.metaApplicationId,link}:{link}};
         const story=stored?{page_id:row.page_id,video_data:{video_id:video,image_hash:image,message:row.primary_text,...(row.headline?{title:row.headline}:{}),call_to_action:action}}:{page_id:row.page_id,link_data:{image_hash:image,link,message:row.primary_text,...(row.headline?{name:row.headline}:{}),call_to_action:action}};
         const made=await this.graph('POST',`${account}/adcreatives`,access.token,{name:`${access.plan.name} · ${row.id.slice(0,8)}`,object_story_spec:JSON.stringify(story)});
         creative=typeof made.id==='string'&&/^\d{1,25}$/.test(made.id)?made.id:null;if(!creative)throw new ProviderError('adcreatives');

@@ -14,7 +14,7 @@ async function send(body:object,signal?:AbortSignal){
 export default function IdentityFlow({kind}:{kind:Kind}){
   const {lang}=useLang(),tr=lang==='tr',started=useRef(false);
   const [token,setToken]=useState(''),[checking,setChecking]=useState(true),[invalid,setInvalid]=useState(false),[enabled,setEnabled]=useState(false),[unavailable,setUnavailable]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[done,setDone]=useState(false),[requested,setRequested]=useState(false);
-  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[organizationName,setOrganizationName]=useState(''),[projectName,setProjectName]=useState(''),[website,setWebsite]=useState('');
+  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[organizationName,setOrganizationName]=useState(''),[projectName,setProjectName]=useState(''),[website,setWebsite]=useState(''),[noSite,setNoSite]=useState(false);
   useEffect(()=>{
     if(started.current)return;started.current=true;
     const value=new URLSearchParams(window.location.hash.slice(1)).get('token')||'';
@@ -35,7 +35,7 @@ export default function IdentityFlow({kind}:{kind:Kind}){
     try{
       if(!token){await send({action:kind==='signup'?'request-signup':'request-reset',email,language:lang});setRequested(true);}
       else{
-        await send({action:kind==='verify'?'verify':kind==='reset'?'reset':'register',token,password,organizationName,projectName,website,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone});
+        await send({action:kind==='verify'?'verify':kind==='reset'?'reset':'register',token,password,organizationName,projectName,website:noSite?'':website,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone});
         setToken('');setPassword('');setConfirm('');setDone(true);
       }
     }catch{setError(tr?'İşlem tamamlanamadı. Bağlantı süresi dolmuş olabilir; yeni bağlantı isteyin veya tekrar deneyin.':'Could not complete the request. The link may have expired; request a new link or try again.');}
@@ -55,7 +55,7 @@ export default function IdentityFlow({kind}:{kind:Kind}){
         <p>{token?(kind==='verify'?(tr?'E-posta adresini hesabınıza bağlamak için onaylayın.':'Confirm to link this email to your account.'):(tr?'En az 12 karakterden oluşan bir şifre belirleyin.':'Choose a password with at least 12 characters.')):kind==='signup'?(tr?'Önce e-posta adresinizi doğrulayalım.':'First, verify your email address.'):(tr?'Hesabınıza bağlı doğrulanmış e-posta adresini girin. Kullanıcı adınız değişmez.':'Enter the verified email linked to your account. Your username stays the same.')}</p>
         <form onSubmit={submit}><fieldset disabled={busy} className="identity-fields">
           {!token?<label>{tr?'E-posta adresi':'Email address'}<input type="email" required maxLength={160} autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>:<>
-            {kind==='signup'&&<><label>{tr?'Organizasyon adı':'Organization name'}<input required maxLength={160} autoComplete="organization" value={organizationName} onChange={e=>setOrganizationName(e.target.value)}/></label><label>{tr?'Proje adı':'Project name'}<input required maxLength={160} value={projectName} onChange={e=>setProjectName(e.target.value)}/></label><label>{tr?'Web sitesi':'Website'}<input type="url" required maxLength={2000} placeholder="https://" value={website} onChange={e=>setWebsite(e.target.value)}/></label></>}
+            {kind==='signup'&&<><label>{tr?'Organizasyon adı':'Organization name'}<input required maxLength={160} autoComplete="organization" value={organizationName} onChange={e=>setOrganizationName(e.target.value)}/></label><label>{tr?'Proje adı':'Project name'}<input required maxLength={160} value={projectName} onChange={e=>setProjectName(e.target.value)}/></label><label>{tr?'Web sitesi':'Website'}<input type="url" required={!noSite} disabled={noSite} maxLength={2000} placeholder="https://" value={noSite?'':website} onChange={e=>setWebsite(e.target.value)}/></label><label className="identity-check"><input type="checkbox" checked={noSite} onChange={e=>setNoSite(e.target.checked)}/>{tr?'Web sitem yok (Instagram, WhatsApp veya telefonla çalışıyorum)':'I have no website (I work through Instagram, WhatsApp or phone)'}</label></>}
             {kind!=='verify'&&<><label>{tr?'Yeni şifre':'New password'}<input type="password" required minLength={12} maxLength={256} autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)}/></label><label>{tr?'Şifre tekrar':'Repeat password'}<input type="password" required minLength={12} maxLength={256} autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)}/></label></>}
           </>}
           {error&&<p role="alert" className="studio-error"><Msg text={error}/></p>}

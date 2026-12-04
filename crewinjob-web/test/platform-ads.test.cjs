@@ -97,3 +97,18 @@ test('a local plan reaches a circle around its point and an age range; the targe
   const plainPlan=(await ads(f,g).savePlan(plan({name:'Country plan'}))).plans.find(row=>row.name==='Country plan');assert.equal(plainPlan.targeting,null);
   assert.equal(f.db.prepare('SELECT countries_json FROM platform_ad_plans WHERE id=?').get(plainPlan.id).countries_json,'["TR","DE"]');
 }));
+
+test('cost per result: spend read from every ad account against the latest goal figures since the first plan began',coachRun(async f=>{
+  const g=graph();await ready(f,g);await f.setGoals();
+  assert.equal((await ads(f,g).read()).results,null,'no spend read yet');
+  const item=(await ads(f,g).savePlan(plan({startDate:day(0)}))).plans[0];
+  f.db.prepare("UPDATE platform_ad_plans SET state='active',spend_minor=6550,spend_checked_at=? WHERE id=?").run(new Date().toISOString(),item.id);
+  let results=plain((await ads(f,g).read()).results);assert.equal(results.spendMinor,6550);assert.equal(results.since,day(0));assert.deepEqual(results.goals,[],'no measurement yet');
+  const insert=(stage,value,at)=>f.db.prepare("INSERT INTO platform_metric_entries(id,organization_id,project_id,goal_id,stage_index,value,observed_at,source,note) VALUES(?,?,?,?,?,?,?,'manual','')").run(`m${stage}${value}`,f.a.organizationId,f.a.projectId,'demo',stage,value,at);
+  insert(1,9,new Date(Date.now()-40*86400000).toISOString());insert(1,10,new Date(Date.now()-3600000).toISOString());insert(1,17,new Date().toISOString());insert(0,0,new Date().toISOString());
+  results=plain((await ads(f,g).read()).results);
+  assert.deepEqual(results.goals[0].stages.map(stage=>[stage.label.tr,stage.value,stage.costMinor]),[['Ziyaret',0,null],['Talep',17,385]],'the latest figure since the start; nothing divided by zero');
+  // Spend in two currencies is not added up.
+  f.db.prepare("UPDATE platform_ad_plans SET currency='EUR' WHERE id=?").run(item.id);const other=(await ads(f,g).savePlan(plan({name:'Second',startDate:day(0)}))).plans.find(row=>row.name==='Second');
+  f.db.prepare('UPDATE platform_ad_plans SET spend_minor=100 WHERE id=?').run(other.id);assert.equal((await ads(f,g).read()).results,null);
+}));

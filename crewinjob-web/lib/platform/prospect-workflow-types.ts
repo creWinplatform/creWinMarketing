@@ -7,10 +7,16 @@ export const DEFAULT_BOOKING: BookingSettings = { enabled: false, title: '', dur
 export type BookingView = { id: string; startsAt: string; endsAt: string; name: string; email: string; company: string; note: string; prospectId: string | null; state: 'booked' | 'cancelled' };
 export type BookingSnapshot = { settings: BookingSettings; link: string | null; upcoming: BookingView[]; canManage: boolean; canWrite: boolean };
 // The public booking page (no session).
-export type PublicBooking = { title: string; project: string; website: string; durationMin: number; timezone: string; slots: string[]; language: 'tr' | 'en'; primary: string; accent: string; logo: string | null };
+// consumer: the business sells to people (a clinic, salon or shop), so the page speaks of an appointment, not a meeting.
+export type PublicBooking = { title: string; project: string; website: string; durationMin: number; timezone: string; slots: string[]; language: 'tr' | 'en'; primary: string; accent: string; logo: string | null; consumer: boolean };
 export const BOOKING_NOTICE: Pair = [
   'Adınız, e-posta adresiniz, firmanız ve notunuz yalnız bu görüşmeyi planlamak ve sizinle iletişim kurmak için, randevu verdiğiniz işletmeye iletilir. Ayrıntılar için işletmenin aydınlatma metnine bakın.',
   'Your name, email address, company and note are passed only to the business you are booking with, to plan this meeting and contact you. See the business’s privacy notice for details.',
+];
+// The same notice for a consumer booking (clinic, salon, shop): no company field, an appointment rather than a meeting.
+export const BOOKING_NOTICE_CONSUMER: Pair = [
+  'Adınız, e-posta adresiniz ve notunuz yalnız bu randevuyu planlamak ve sizinle iletişim kurmak için, randevu aldığınız işletmeye iletilir. Ayrıntılar için işletmenin aydınlatma metnine bakın.',
+  'Your name, email address and note are passed only to the business you are booking with, to plan this appointment and contact you. See the business’s privacy notice for details.',
 ];
 
 // successMetrics: agreed with the customer before a trial or start (Y Combinator: agree the success metrics first).

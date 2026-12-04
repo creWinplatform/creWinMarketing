@@ -10,6 +10,7 @@ import { briefChangeLines } from './coach-changes';
 import { useCompassRefresh } from './GrowthCompass';
 import CoachAssign from './CoachAssign';
 import CoachWeeklyPack from './CoachWeeklyPack';
+import { realWebsite } from '@/lib/platform/site';
 
 type Pair=[string,string];
 type EditBrief=Omit<CoachBrief,'icp'>&{icp:{summary:string;pains:string}};
@@ -43,8 +44,8 @@ export default function GrowthCoach({workspace,lang,onChange,guided=false}:{work
   const tr=lang==='tr',idx=tr?0:1,locale=localeTag(lang);
   const [data,setData]=useState<CoachSnapshot|null>(null),[error,setError]=useState(''),[dialogError,setDialogError]=useState(''),[notice,setNotice]=useState(''),[calendarNotice,setCalendarNotice]=useState(false),[libraryNotice,setLibraryNotice]=useState(false),[busy,setBusy]=useState('');
   const [opened,setOpened]=useState(false),[view,setView]=useState<'questions'|'review'|'brief'>('questions'),[answers,setAnswers]=useState<CoachAnswers>(emptyAnswers),[language,setLanguage]=useState<'tr'|'en'>(workspace.project.language||lang),[edit,setEdit]=useState<EditBrief|null>(null);
-  const [intake,setIntake]=useState<CoachIntake|null>(null),[site,setSite]=useState(workspace.project.website||''),[about,setAbout]=useState(''),[intakeNotice,setIntakeNotice]=useState('');
-  const pendingRead=useRef<string|null>(null),[allActions,setAllActions]=useState(false),[introSite,setIntroSite]=useState(workspace.project.website||'');
+  const [intake,setIntake]=useState<CoachIntake|null>(null),[site,setSite]=useState(realWebsite(workspace.project.website)),[about,setAbout]=useState(''),[intakeNotice,setIntakeNotice]=useState('');
+  const pendingRead=useRef<string|null>(null),[allActions,setAllActions]=useState(false),[introSite,setIntroSite]=useState(realWebsite(workspace.project.website));
   const dialog=useRef<HTMLDialogElement>(null),previousFocus=useRef<HTMLElement|null>(null),request=useRef<AbortController|null>(null),refreshCompass=useCompassRefresh(),firstStart=useRef(false);
   const show=(value:string|LocalizedText)=>typeof value==='string'?value:value[lang];
   const load=useCallback(()=>{

@@ -100,3 +100,10 @@ test('password reset cancels only actor outbound work, preserves accepted/uncert
    assert.equal(await securityVersion(f.db,f.b.userId),0);assert.ok(await f.repo.authenticate('beta','fixture-password-123'));assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM platform_audit WHERE operation='account.credentials_changed' AND actor_id=?").get(f.a.userId).n,1);
  }finally{f.db.close();}
 });
+test('a business without a website signs up; screens treat the placeholder address as no website',async()=>{
+ const {realWebsite,hasWebsite}=load('site.ts');
+ const f=await fixture();try{const token=await proof(f,'signup','clinic@example.com');await f.service.register(token,{organizationName:'Clinic',projectName:'Clinic',website:'',password:'clinic-signup-password-123'});
+  const row=f.db.prepare("SELECT website FROM platform_projects WHERE name='Clinic'").get();assert.equal(row.website,'https://example.com');assert.equal(realWebsite(row.website),'');assert.equal(hasWebsite(row.website),false);}finally{f.db.close();}
+ for(const url of ['https://example.org/x','http://shop.example','https://qa.invalid','https://site.test',''])assert.equal(realWebsite(url),'',url);
+ assert.equal(realWebsite('https://klinik.com.tr'),'https://klinik.com.tr/');assert.equal(realWebsite('not a url'),'');
+});

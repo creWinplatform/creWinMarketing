@@ -97,6 +97,8 @@ export class ProspectBooking extends Scoped {
   }
 }
 const bookingRow = async (db: Db, key: unknown) => typeof key === 'string' && /^rzb_[A-Za-z0-9_-]{24}$/.test(key) ? await db.prepare('SELECT b.*,p.name,p.website,p.timezone,s.language FROM platform_booking_settings b JOIN platform_projects p ON p.id=b.project_id AND p.organization_id=b.organization_id LEFT JOIN platform_project_settings s ON s.project_id=p.id AND s.organization_id=p.organization_id WHERE b.booking_key=? AND b.enabled=1').get(key) as (BookingRow & { name: string; website: string; timezone: string; language: string }) | undefined : undefined;
+// From the growth coach answers: selling to people, or a local business, books appointments rather than meetings.
+const consumerBooking = async (db: Db, row: BookingRow) => { const coach = await db.prepare('SELECT answers_json FROM platform_growth_coach WHERE organization_id=? AND project_id=?').get(row.organization_id, row.project_id) as { answers_json: string } | undefined; try { const answers = coach ? JSON.parse(coach.answers_json) as { market?: string; sales?: string } : {}; return answers.market === 'b2c' || answers.sales === 'local'; } catch { return false; } };
 const taken = async (db: Db, row: BookingRow) => new Set((await db.prepare("SELECT starts_at FROM platform_bookings WHERE organization_id=? AND project_id=? AND state='booked' AND starts_at>?").all(row.organization_id, row.project_id, new Date().toISOString()) as { starts_at: string }[]).map(item => item.starts_at));
 // The business behind an open booking page (voice consents are kept per business); null for a closed or unknown page.
 export async function bookingTenant(db: Db, key: unknown): Promise<{ organizationId: string; projectId: string; name: string; language: 'tr' | 'en' } | null> {
@@ -105,7 +107,7 @@ export async function bookingTenant(db: Db, key: unknown): Promise<{ organizatio
 }
 export async function publicBooking(db: Db, key: unknown): Promise<PublicBooking | null> {
   const row = await bookingRow(db, key); if (!row) return null;
-  return { title: row.title, project: row.name, website: row.website, durationMin: Number(row.duration_min), timezone: row.timezone, slots: bookingSlots(settingsOf(row), row.timezone, await taken(db, row)), language: (row.language || 'tr') === 'en' ? 'en' : 'tr', ...await brand(db, row.organization_id, row.project_id) };
+  return { title: row.title, project: row.name, website: row.website, durationMin: Number(row.duration_min), timezone: row.timezone, slots: bookingSlots(settingsOf(row), row.timezone, await taken(db, row)), language: (row.language || 'tr') === 'en' ? 'en' : 'tr', ...await brand(db, row.organization_id, row.project_id), consumer: await consumerBooking(db, row) };
 }
 // A visitor books a time. The slot must still be free; the team gets a Calendar task and, when the address belongs to
 // a company in the pipeline, the company moves to "meeting".
@@ -123,7 +125,7 @@ export async function bookMeeting(db: Db, key: string, raw: Json, credentialKey:
     const prospect = PERSONAL_MAIL.test(email) ? undefined : (await db.prepare("SELECT id,website FROM platform_prospects WHERE organization_id=? AND project_id=? AND state='approved'").all(...args) as { id: string; website: string }[]).find(item => host(item.website) === domain);
     const scope = { subject: row.owner_id, organizationId: row.organization_id, projectId: row.project_id };
     let taskId: string | null = null;
-    try { taskId = (await new ProjectOperations(db, scope).saveTask({ title: `${row.language === 'en' ? 'Meeting' : 'Görüşme'}: ${company || name}`.slice(0, 160), dueAt: start, status: 'planned', note: [row.title, `${name}${company ? ` · ${company}` : ''}`, row.language === 'en' ? 'Booked through the Ryzevo booking page; details in the sales assistant.' : 'Ryzevo randevu sayfasından alındı; ayrıntılar Satış asistanında.'].join('\n') })).id; } catch { taskId = null; }
+    try { taskId = (await new ProjectOperations(db, scope).saveTask({ title: `${await consumerBooking(db, row) ? (row.language === 'en' ? 'Appointment' : 'Randevu') : (row.language === 'en' ? 'Meeting' : 'Görüşme')}: ${company || name}`.slice(0, 160), dueAt: start, status: 'planned', note: [row.title, `${name}${company ? ` · ${company}` : ''}`, row.language === 'en' ? 'Booked through the Ryzevo booking page; details in the sales assistant.' : 'Ryzevo randevu sayfasından alındı; ayrıntılar Satış asistanında.'].join('\n') })).id; } catch { taskId = null; }
     await db.prepare("INSERT INTO platform_bookings(id,organization_id,project_id,starts_at,ends_at,encrypted_contact,email_domain,prospect_id,state,task_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'booked',?,?,?)")
       .run(id, ...args, start, ends, encryptCredentials({ name, email, company, note }, credentialKey, ...args, `booking:${id}`), domain, prospect?.id || null, taskId, now, now);
     if (prospect) {

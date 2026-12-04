@@ -9,6 +9,7 @@ import { localeTag } from '@/lib/i18n/shared';
 import { translateMessage } from '@/lib/i18n/messages';
 import Msg from '@/components/Msg';
 import { developerTask, rankAuditFindings, type RankedFinding } from '@/lib/platform/seo-impact';
+import { realWebsite } from '@/lib/platform/site';
 const CoachSeo=lazyTab(() => import('./CoachSeo'));
 const SeoOperations=lazyTab(() => import('./SeoOperations'));
 const SeoOpportunities=lazyTab(() => import('./SeoOpportunities'));
@@ -25,7 +26,7 @@ export default function ProjectAudit({
   lang: Locale;
 }) {
   const tr = lang === 'tr',
-    [url, setUrl] = useState(workspace.project.website),
+    [url, setUrl] = useState(realWebsite(workspace.project.website)),
     [audit, setAudit] = useState<PageAudit | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),

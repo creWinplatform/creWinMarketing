@@ -6,6 +6,7 @@ import type Database from 'better-sqlite3';
 import { CREWIN_PROJECT, modulesForProject, type GoalDefinition, type ProjectProfile, type WorkspaceContext } from './catalog';
 import { hasWorkspacePermission, type WorkspacePermission, type WorkspaceRole } from './access';
 import { PILOT_LIMITS } from './limits';
+import { NO_WEBSITE } from './site';
 import { assertSeatCapacity,projectEntitlement,TRIAL_DAYS } from './entitlements';
 
 type UserRow = { id: string; username: string; password_hash: string | null; active: number; kind: string };
@@ -215,7 +216,8 @@ export async function insertStandardWorkspace(db: Db, actor: string, input: { or
   for (const value of [input.organizationName, input.projectName, input.username]) {
     if (typeof value !== 'string' || !value.trim() || value.length > 160) throw new Error('Valid organization, project and username are required.');
   }
-  const website = new URL(input.website);
+  // No website: the project keeps a placeholder address that screens show as "no website".
+  const website = new URL(typeof input.website === 'string' && input.website.trim() ? input.website : NO_WEBSITE);
   if (!['https:', 'http:'].includes(website.protocol) || website.username || website.password) throw new Error('Invalid website.');
   const timezone = input.timezone || 'Europe/Istanbul';
   new Intl.DateTimeFormat('en', { timeZone: timezone });

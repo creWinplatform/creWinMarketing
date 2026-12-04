@@ -14,6 +14,7 @@ import IysPanel from './IysPanel';
 import GoLivePanel from './GoLivePanel';
 import { iysEnabled } from '@/lib/platform/iys-types';
 import { ryzevoFeature } from '@/lib/platform/ryzevo-features';
+import { realWebsite } from '@/lib/platform/site';
 const BrandKitPanel=lazyTab(() => import('./BrandKitPanel'));
 const ProductDataSources=lazyTab(() => import('./ProductDataSources'));
 const ProjectPlan=lazyTab(() => import('./ProjectPlan'));
@@ -87,7 +88,7 @@ export default function ProjectSettings({
             {project.name} · {project.timezone}
           </p>
         </div>
-        <a
+        {realWebsite(project.website) && <a
           className="studio-secondary"
           href={project.website}
           target="_blank"
@@ -95,7 +96,7 @@ export default function ProjectSettings({
         >
           {tr ? 'Web sitesini aç' : 'Open website'}
           <ArrowUpRight size={15} />
-        </a>
+        </a>}
       </header>
       {(() => {
         // The sections in five plain groups; a section the member cannot open is left out, and so is an empty group.
@@ -125,7 +126,7 @@ export default function ProjectSettings({
                 workspace.organization.name,
               ],
               [tr ? 'Ürün' : 'Product', project.name],
-              [tr ? 'Web sitesi' : 'Website', project.website],
+              [tr ? 'Web sitesi' : 'Website', realWebsite(project.website) || (tr ? 'Yok' : 'None')],
               [
                 tr ? 'İçerik dili' : 'Content language',
                 project.language === 'en' ? 'English' : 'Türkçe',

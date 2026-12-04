@@ -156,3 +156,28 @@ test('creative figures: daily provider numbers per sent ad, the best click-throu
   assert.equal(made[0].scope.subject,f.scope.subject);assert.equal(made[0].raw.planId,item.id);
   assert.equal(await refreshDueCreativeStats(f.db,KEY,()=>({refreshStats:async()=>{throw new Error('again');}})),0,'checked within a day');
 }));
+
+test('Meta click-to-WhatsApp: the plan keeps the Page linked to WhatsApp, the ad set opens WhatsApp and the ad says “Send WhatsApp message”',env(async f=>{
+  const g=graph(),ads=()=>new ProjectAds(f.db,f.scope,KEY,g);await ads().connect({adAccountId:'123456',accessToken:TOKEN});await ads().setPolicy({dailyCapMinor:5000,monthlyCapMinor:60000,expectedRevision:0});
+  const wa=(extra={})=>plan({name:'Clinic chats',linkUrl:'https://wa.me/905000000000',destination:'whatsapp',whatsappPageId:'112233445566',...extra});
+  await assert.rejects(ads().savePlan(wa({whatsappPageId:'page'})),/Sayfası kimliğini/);
+  await assert.rejects(ads().savePlan(wa({linkUrl:'https://example.com/ink'})),/wa\.me/);
+  await assert.rejects(ads().savePlan(wa({objective:'OUTCOME_AWARENESS'})),/site trafiği/);
+  let item=(await ads().savePlan(wa())).plans[0];assert.deepEqual(plain(item.whatsapp),{pageId:'112233445566'});assert.equal(item.app,null,'not an app plan');
+  item=(await ads().approve({id:item.id,expectedRevision:item.revision})).plans[0];
+  const changed=(await ads().savePlan({...wa({whatsappPageId:'998877665544'}),id:item.id,expectedRevision:item.revision})).plans[0];assert.equal(changed.approved,false,'another Page needs a new approval');
+  item=(await ads().approve({id:changed.id,expectedRevision:changed.revision})).plans[0];item=(await ads().create({id:item.id})).plans[0];assert.equal(item.state,'created');
+  const adset=g.calls.find(call=>call.method==='POST'&&call.path.endsWith('/adsets')).params;
+  assert.equal(adset.destination_type,'WHATSAPP');assert.deepEqual(JSON.parse(adset.promoted_object),{page_id:'998877665544'});assert.equal(adset.optimization_goal,'LINK_CLICKS');
+  // A website plan stays as it was.
+  const web=(await ads().savePlan(plan({name:'Site visits'}))).plans.find(row=>row.name==='Site visits');assert.equal(web.whatsapp,null);
+  const creatives=new AdCreatives(f.db,f.scope,KEY,'meta',g);
+  let list=await creatives.list(item.id);assert.deepEqual(plain(list.ctas),['WHATSAPP_MESSAGE']);assert.ok(!plain((await creatives.list(web.id)).ctas).includes('WHATSAPP_MESSAGE'));
+  await assert.rejects(creatives.save({planId:item.id,image:{data:await png(1080,1080),mime:'image/png'},primaryText:'Bize yazın.',pageId:'1234567890'}),/aynı olmalı/);
+  list=await creatives.save({planId:item.id,image:{data:await png(1080,1080),mime:'image/png'},headline:'Gülüşünüz için',primaryText:'Sorularınızı WhatsApp’tan yazın.',pageId:'998877665544'});
+  let creative=list.creatives[0];assert.equal(creative.cta,'WHATSAPP_MESSAGE');creative=(await creatives.approve({id:creative.id,expectedRevision:creative.revision})).creatives[0];
+  process.env.PLATFORM_AD_CREATIVES_ENABLED='1';const before=g.calls.length;await creatives.upload({id:creative.id,acknowledged:true});
+  const made=g.calls.slice(before).find(call=>call.path.endsWith('/adcreatives'));
+  assert.deepEqual(plain(JSON.parse(made.params.object_story_spec)).link_data.call_to_action,{type:'WHATSAPP_MESSAGE',value:{app_destination:'WHATSAPP'}});
+  assert.equal(JSON.parse(made.params.object_story_spec).link_data.link,'https://api.whatsapp.com/send');
+}));

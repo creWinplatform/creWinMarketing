@@ -6,11 +6,11 @@ import type { AdCreativeView,TikTokAdSetupView } from '@/lib/platform/ad-types';
 import Msg from '@/components/Msg';
 
 type List={creatives:AdCreativeView[];enabled:boolean;canWrite:boolean;canApprove:boolean;canUpload:boolean;ctas:string[];tiktok:TikTokAdSetupView|null};
-const CTA:Record<string,[string,string]>={LEARN_MORE:['Daha fazla bilgi','Learn more'],SHOP_NOW:['Alışverişe başla','Shop now'],SIGN_UP:['Kaydol','Sign up'],BOOK_NOW:['Hemen rezervasyon yap','Book now'],CONTACT_US:['Bize ulaşın','Contact us'],DOWNLOAD:['İndir','Download'],INSTALL_MOBILE_APP:['Uygulamayı yükle','Install now']};
+const CTA:Record<string,[string,string]>={LEARN_MORE:['Daha fazla bilgi','Learn more'],SHOP_NOW:['Alışverişe başla','Shop now'],SIGN_UP:['Kaydol','Sign up'],BOOK_NOW:['Hemen rezervasyon yap','Book now'],CONTACT_US:['Bize ulaşın','Contact us'],DOWNLOAD:['İndir','Download'],INSTALL_MOBILE_APP:['Uygulamayı yükle','Install now'],WHATSAPP_MESSAGE:['WhatsApp’tan mesaj gönder','Send WhatsApp message']};
 const readFile=(file:File)=>new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]||'');reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
 
 // The images of one created Meta or TikTok plan: drafted, approved, then sent on an explicit go-ahead.
-export default function AdCreatives({planId,provider,tr}:{planId:string;provider:'meta'|'tiktok';tr:boolean}){
+export default function AdCreatives({planId,provider,tr,pageId}:{planId:string;provider:'meta'|'tiktok';tr:boolean;pageId?:string}){
   const t=(a:string,b:string)=>tr?a:b,idx=tr?0:1;
   const [data,setData]=useState<List|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[open,setOpen]=useState(false);
   const [form,setForm]=useState<{id?:string;revision?:number;image:{data:string;mime:string}|null;preview:string;headline:string;primaryText:string;cta:string;pageId:string;videoUrl:string}|null>(null),[ack,setAck]=useState<Record<string,boolean>>({}),[setup,setSetup]=useState({displayName:'',tiktokAppId:'',ack:false});
@@ -60,7 +60,7 @@ export default function AdCreatives({planId,provider,tr}:{planId:string;provider
             </div></div>
         </li>)}</ul>}
         {data.canUpload&&data.creatives.some(item=>item.adRef)&&<button type="button" className="studio-secondary" disabled={busy} onClick={()=>void post({action:'refreshStats'},t('Performans güncellendi.','Figures updated.'))}>{t('Performansı güncelle','Update figures')}</button>}
-        {data.canWrite&&!form&&data.creatives.length<10&&<button type="button" className="studio-secondary" onClick={()=>setForm({image:null,preview:'',headline:'',primaryText:'',cta:data.ctas[0],pageId:data.creatives.find(item=>item.pageId)?.pageId||'',videoUrl:''})}><ImagePlus size={15}/>{t('Görsel ekle','Add image')}</button>}
+        {data.canWrite&&!form&&data.creatives.length<10&&<button type="button" className="studio-secondary" onClick={()=>setForm({image:null,preview:'',headline:'',primaryText:'',cta:data.ctas[0],pageId:pageId||data.creatives.find(item=>item.pageId)?.pageId||'',videoUrl:''})}><ImagePlus size={15}/>{t('Görsel ekle','Add image')}</button>}
         {form&&<form className="ads-creative-form" onSubmit={save}>
           <label>{t('Görsel (JPEG, PNG veya WebP; en/boy 0,5–1,91)','Image (JPEG, PNG or WebP; ratio 0.5–1.91)')}<input type="file" accept="image/jpeg,image/png,image/webp" required={!form.id} onChange={event=>{const file=event.target.files?.[0];if(!file)return;if(file.size>5*1024*1024){setError(t('Görsel en fazla 5 MB olabilir.','The image can be at most 5 MB.'));return;}void readFile(file).then(data=>setForm(value=>value&&{...value,image:{data,mime:file.type},preview:URL.createObjectURL(file)}));}}/></label>
           {form.preview&&<img className="ads-creative-preview" src={form.preview} alt="" width={160}/>}

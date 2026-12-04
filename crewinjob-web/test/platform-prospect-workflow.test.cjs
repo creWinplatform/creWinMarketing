@@ -21,7 +21,7 @@ test('the booking page: settings by an approver, a booking makes a task and move
   await assert.rejects(booking.save({enabled:true,durationMin:25,weekdays:[1],startHour:10,endHour:12,noticeHours:1,horizonDays:7}),e=>e.status===400);
   let snap=plain(await booking.save({enabled:true,title:'Tanışma',durationMin:30,weekdays:[0,1,2,3,4,5,6],startHour:6,endHour:23,noticeHours:1,horizonDays:7}));
   const key=/#k=(rzb_[A-Za-z0-9_-]{24})$/.exec(snap.link)[1];assert.ok(snap.link.startsWith('https://ryzevo.example/randevu#k='));
-  const page=plain(await publicBooking(f.db,key));assert.equal(page.title,'Tanışma');assert.ok(page.slots.length>10);assert.equal(await publicBooking(f.db,'rzb_'+'x'.repeat(24)),null);
+  const page=plain(await publicBooking(f.db,key));assert.equal(page.title,'Tanışma');assert.equal(page.consumer,false,'a B2B business books meetings');assert.ok(page.slots.length>10);assert.equal(await publicBooking(f.db,'rzb_'+'x'.repeat(24)),null);
   const id=approved(f,'Gülüş','https://gulus.example');
   await assert.rejects(bookMeeting(f.db,key,{start:page.slots[0],name:'Ayşe',email:'ayse@gulus.example'},KEY),e=>e.status===400,'the notice must be accepted');
   await assert.rejects(bookMeeting(f.db,key,{start:'2020-01-01T00:00:00.000Z',name:'Ayşe',email:'ayse@gulus.example',consent:true},KEY),e=>e.status===409);
@@ -36,6 +36,11 @@ test('the booking page: settings by an approver, a booking makes a task and move
   assert.ok(plain(await publicBooking(f.db,key)).slots.includes(page.slots[0]),'a cancelled time is free again');
   // The booking page is the meeting link of sales emails when no other link is set.
   assert.equal(plain(await new ProspectOutreach(f.db,f.scope,KEY).read()).settings.bookingUrl,snap.link);
+  // A local business that sells to people books appointments: the page and the team's task say so.
+  const now=new Date().toISOString();f.db.prepare("INSERT INTO platform_growth_coach(organization_id,project_id,answers_json,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(f.a.organizationId,f.a.projectId,JSON.stringify({market:'b2c',sales:'local'}),f.a.userId,now,now);
+  const local=plain(await publicBooking(f.db,key));assert.equal(local.consumer,true);
+  await bookMeeting(f.db,key,{start:local.slots[1],name:'Mehmet Er',email:'mehmet@mail.example',consent:true},KEY);
+  assert.ok(f.db.prepare("SELECT 1 FROM platform_work_items WHERE organization_id=? AND project_id=? AND title='Randevu: Mehmet Er'").get(f.a.organizationId,f.a.projectId));
   await booking.save({enabled:false,durationMin:30,weekdays:[1],startHour:10,endHour:12,noticeHours:1,horizonDays:7});assert.equal(await publicBooking(f.db,key),null);
 }));
 

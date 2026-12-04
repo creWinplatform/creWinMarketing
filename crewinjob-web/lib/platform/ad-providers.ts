@@ -189,7 +189,11 @@ export class LinkedInAdsClient{
 // The promoted app of an app-install plan: the store, the store's app id (Apple's numeric id or the Android package),
 // its store address, Meta's app id (Meta plans) and a target cost per install (Google App campaigns).
 export type PlanApp={store:'apple'|'google';appId:string;storeUrl:string;metaApplicationId?:string;targetCostMinor?:number};
-export const planApp=(plan:{app_json?:string|null})=>plan.app_json?JSON.parse(plan.app_json) as PlanApp:null;
+export const planApp=(plan:{app_json?:string|null})=>{const value=plan.app_json?JSON.parse(plan.app_json) as Partial<PlanApp>&{whatsapp?:unknown}:null;return value&&typeof value.store==='string'?value as PlanApp:null;};
+// A Meta traffic plan that opens a WhatsApp chat (click-to-WhatsApp) keeps the Facebook Page linked to the WhatsApp
+// number in the same column as an app plan's app; both are part of the approved content.
+export const planMessaging=(plan:{app_json?:string|null}):{pageId:string}|null=>{const value=plan.app_json?JSON.parse(plan.app_json) as {whatsapp?:{pageId?:unknown}}:null;return typeof value?.whatsapp?.pageId==='string'?{pageId:value.whatsapp.pageId}:null;};
+export const isWhatsAppLink=(url:string)=>/^https:\/\/(wa\.me|api\.whatsapp\.com)\//i.test(url);
 
 // TikTok Marketing API (v1.3). The campaign is created DISABLE with its daily budget; ad groups and ads are added by
 // the team in TikTok Ads Manager. The token is a long-lived Business API access token for the advertiser.

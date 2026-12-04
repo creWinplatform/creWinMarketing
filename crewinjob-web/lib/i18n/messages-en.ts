@@ -1966,4 +1966,8 @@ export const MESSAGES_EN: Record<string, string> = {
   "Yarıçap {0}–{1} km arasında tam sayı olmalı.": "The radius must be a whole number from {0} to {1} km.",
   "Yaş {0}–{1} arasında olmalı.": "Age must be between {0} and {1}.",
   "Yerel hedefleme yalnız Meta planlarında ve Google Arama (site trafiği) planlarında kullanılabilir.": "Local targeting is available only on Meta plans and Google Search (site traffic) plans.",
+  "WhatsApp numaranızın bağlı olduğu Facebook Sayfası kimliğini (yalnız rakam) girin.": "Enter the ID (digits only) of the Facebook Page your WhatsApp number is linked to.",
+  "WhatsApp reklamında Sayfa kimliği, plandaki WhatsApp’a bağlı Sayfa ile aynı olmalı.": "In a WhatsApp ad, the Page ID must be the WhatsApp-linked Page of the plan.",
+  "WhatsApp sohbeti için hedef bağlantı https://wa.me/… biçiminde olmalı.": "For a WhatsApp chat the destination link must look like https://wa.me/…",
+  "WhatsApp sohbetine yönlendirme yalnız Meta site trafiği planlarında seçilebilir.": "Leading to a WhatsApp chat can only be chosen on Meta site-traffic plans.",
 };

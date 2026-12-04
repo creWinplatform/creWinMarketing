@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CalendarCheck, CalendarPlus, Clock, Loader2 } from 'lucide-react';
-import { BOOKING_NOTICE, type PublicBooking } from '@/lib/platform/prospect-workflow-types';
+import { BOOKING_NOTICE, BOOKING_NOTICE_CONSUMER, type PublicBooking } from '@/lib/platform/prospect-workflow-types';
 import type { VoiceRegion } from '@/lib/platform/voice-features';
 import { currentVoiceText, fillVoiceText } from '@/lib/platform/voice-consent-texts';
 import VoiceAssistantConsent from './VoiceAssistantConsent';
@@ -34,11 +34,11 @@ export default function BookingPage({ lang, voice }: { lang: 'tr' | 'en'; voice?
     <header className="analysis-head">{data.logo ? <img src={data.logo} alt={data.project} className="analysis-logo" /> : <strong className="analysis-sender">{data.project}</strong>}<span>{data.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span></header>
     {done ? <section className="analysis-card" aria-live="polite"><p className="analysis-eyebrow"><CalendarCheck size={14} aria-hidden="true" /> {t('Randevunuz alındı', 'You are booked')}</p>
       <h1>{data.title}</h1><p>{new Date(done.startsAt).toLocaleString(locale, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} · {t(`${data.durationMin} dakika`, `${data.durationMin} minutes`)}</p>
-      <p className="analysis-note">{t(`${data.project} ekibi görüşme bilgilerini e-posta adresinize iletecek.`, `The ${data.project} team will send the meeting details to your email address.`)}</p>
+      <p className="analysis-note">{data.consumer ? t(`${data.project} randevu bilgilerinizi e-posta adresinize iletecek.`, `${data.project} will send your appointment details to your email address.`) : t(`${data.project} ekibi görüşme bilgilerini e-posta adresinize iletecek.`, `The ${data.project} team will send the meeting details to your email address.`)}</p>
       {voice && done.callConsentSaved === false && <p role="alert" className="booking-error">{t('Randevunuz alındı ancak arama onayınız kaydedilemedi; sizi telefonla aramayacağız.', 'You are booked, but your call consent could not be saved; we will not call you.')}</p>}
       <a className="booking-button" href={ics(done)} download="randevu.ics"><CalendarPlus size={16} aria-hidden="true" />{t('Takvimime ekle', 'Add to my calendar')}</a></section>
     : <>{voice && <VoiceAssistantConsent lang={tr ? 'tr' : 'en'} region={voice.region} business={data.project} call={body => call({ key, ...body })} />}<section className="analysis-card">
-      <p className="analysis-eyebrow"><Clock size={14} aria-hidden="true" /> {t(`${data.durationMin} dakikalık görüşme`, `${data.durationMin}-minute meeting`)}</p><h1>{data.title}</h1>
+      <p className="analysis-eyebrow"><Clock size={14} aria-hidden="true" /> {data.consumer ? t(`${data.durationMin} dakikalık randevu`, `${data.durationMin}-minute appointment`) : t(`${data.durationMin} dakikalık görüşme`, `${data.durationMin}-minute meeting`)}</p><h1>{data.title}</h1>
       <p className="analysis-note">{t('Saatler kendi saat diliminize göre gösterilir.', 'Times are shown in your own time zone.')}</p>
       {days.length ? <div className="booking-days">{days.map(([day, items]) => <div key={day} className="booking-day"><h2>{day}</h2><div className="booking-times">{items.map(item => <button key={item} type="button" aria-pressed={slot === item} className={slot === item ? 'is-selected' : ''} onClick={() => setSlot(item)}>{time(item)}</button>)}</div></div>)}</div>
         : <p>{t('Şu an uygun saat yok. Daha sonra tekrar bakın.', 'No free time right now. Please check again later.')}</p>}
@@ -46,14 +46,14 @@ export default function BookingPage({ lang, voice }: { lang: 'tr' | 'en'; voice?
         <h2>{new Date(slot).toLocaleString(locale, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</h2>
         <label>{t('Adınız soyadınız', 'Your name')}<input required minLength={2} maxLength={80} autoComplete="name" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></label>
         <label>{t('E-posta', 'Email')}<input required type="email" maxLength={120} autoComplete="email" value={form.email} onChange={event => setForm({ ...form, email: event.target.value })} /></label>
-        <label>{t('Firma (isteğe bağlı)', 'Company (optional)')}<input maxLength={120} autoComplete="organization" value={form.company} onChange={event => setForm({ ...form, company: event.target.value })} /></label>
+        {!data.consumer && <label>{t('Firma (isteğe bağlı)', 'Company (optional)')}<input maxLength={120} autoComplete="organization" value={form.company} onChange={event => setForm({ ...form, company: event.target.value })} /></label>}
         <label>{t('Not (isteğe bağlı)', 'Note (optional)')}<textarea rows={3} maxLength={500} value={form.note} onChange={event => setForm({ ...form, note: event.target.value })} /></label>
         {voice && <>
           <label>{t('Telefon (isteğe bağlı, aranmak isterseniz)', 'Phone (optional, if you want a call)')}<input type="tel" maxLength={24} autoComplete="tel" placeholder="+90 5xx xxx xx xx" required={calls.callConsent || calls.iysCallConsent} value={calls.phone} onChange={event => setCalls({ ...calls, phone: event.target.value })} /></label>
           <label className="booking-consent"><input type="checkbox" checked={calls.callConsent} onChange={event => setCalls({ ...calls, callConsent: event.target.checked })} /><span>{fillVoiceText(currentVoiceText('call_informational', tr ? 'tr' : 'en').checkbox || '', { 'İşletme adı': data.project })}</span></label>
           <label className="booking-consent"><input type="checkbox" checked={calls.iysCallConsent} onChange={event => setCalls({ ...calls, iysCallConsent: event.target.checked })} /><span>{currentVoiceText('call_commercial', tr ? 'tr' : 'en').checkbox}</span></label>
         </>}
-        <label className="booking-consent"><input type="checkbox" required checked={form.consent} onChange={event => setForm({ ...form, consent: event.target.checked })} /><span>{BOOKING_NOTICE[tr ? 0 : 1]}</span></label>
+        <label className="booking-consent"><input type="checkbox" required checked={form.consent} onChange={event => setForm({ ...form, consent: event.target.checked })} /><span>{(data.consumer ? BOOKING_NOTICE_CONSUMER : BOOKING_NOTICE)[tr ? 0 : 1]}</span></label>
         {error && <p role="alert" className="booking-error">{error}</p>}
         <button type="submit" className="booking-button" disabled={busy || !form.consent}>{busy ? <Loader2 size={16} className="animate-spin" /> : <CalendarCheck size={16} aria-hidden="true" />}{t('Randevuyu onayla', 'Confirm the booking')}</button>
       </form>}

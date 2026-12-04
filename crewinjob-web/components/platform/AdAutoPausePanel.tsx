@@ -6,8 +6,8 @@ import type { AdsSnapshot } from '@/lib/platform/ad-types';
 
 type View = NonNullable<NonNullable<AdsSnapshot['alerts']>['autoPause']>;
 // The opt-in automatic pause next to the spend thresholds: off by default, on only with an explicit acknowledgement.
-export default function AdAutoPausePanel({ lang, value, busy, planName, money, onSave }: {
-  lang: Locale; value: View; busy: boolean; planName: (id: string) => string; money: (minor: number, currency: string) => string;
+export default function AdAutoPausePanel({ lang, value, busy, showCpi, planName, money, onSave }: {
+  lang: Locale; value: View; busy: boolean; showCpi: boolean; planName: (id: string) => string; money: (minor: number, currency: string) => string;
   onSave: (input: { enabled: boolean; kinds: ('overspend' | 'cpi')[]; acknowledged: boolean }) => void;
 }) {
   const tr = lang === 'tr', locale = tr ? 'tr-TR' : 'en-GB';
@@ -21,7 +21,7 @@ export default function AdAutoPausePanel({ lang, value, busy, planName, money, o
       <p className="coach-muted">{tr ? 'Açıkken, yayındaki bir plan seçtiğiniz eşiği aşınca Ryzevo planı sizin adınıza duraklatır (en geç 15 dakika içinde). Yalnız duraklatır: başlatmaz, bütçeyi değiştirmez. Açan kişinin reklam onay ve bağlantı yetkisi kalkarsa kendiliğinden kapanır.' : 'When on, Ryzevo pauses a running plan on your behalf once it passes the threshold you choose (within 15 minutes). It only pauses: it never starts a plan or changes a budget. It switches itself off if the person who turned it on loses the ad approval or connection rights.'}</p>
       <fieldset className="ads-auto-kinds"><legend className="sr-only">{tr ? 'Duraklatma eşikleri' : 'Pause thresholds'}</legend>
         <label><input type="checkbox" checked={kinds.includes('overspend')} onChange={() => toggle('overspend')} disabled={busy} />{tr ? 'Bütçe aşım eşiği aşılınca' : 'When the overspend threshold is passed'}</label>
-        <label><input type="checkbox" checked={kinds.includes('cpi')} onChange={() => toggle('cpi')} disabled={busy} />{tr ? 'Yükleme başına maliyet sınırı aşılınca' : 'When the cost-per-install cap is passed'}</label>
+        {(showCpi || kinds.includes('cpi')) && <label><input type="checkbox" checked={kinds.includes('cpi')} onChange={() => toggle('cpi')} disabled={busy} />{tr ? 'Yükleme başına maliyet sınırı aşılınca' : 'When the cost-per-install cap is passed'}</label>}
       </fieldset>
       {!value.enabled && <label className="ads-auto-ack"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} disabled={busy} />{tr ? 'Anladım: eşik aşıldığında Ryzevo bu projedeki yayındaki reklam planlarını benim yetkimle duraklatabilir.' : 'I understand: when a threshold is passed, Ryzevo may pause this project’s running ad plans with my rights.'}</label>}
       <div className="ads-auto-actions">
