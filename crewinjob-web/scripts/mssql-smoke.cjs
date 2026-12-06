@@ -205,7 +205,9 @@ async function resetDatabase() {
       await bookMeeting(db, key, { start: page.slots[0], name: 'Smoke Kişi', email: 'kisi@satis-smoke.example', consent: true }, KEY);
       const booked = (await booking.read()).upcoming; await booking.cancel({ id: booked[0].id });
       const proposals = new ProspectProposals(db, scope); let proposal = (await proposals.draft({ id, mode: 'template', price: '1.000 TL' })).proposal;
-      proposal = (await proposals.save({ id, expectedRevision: proposal.revision, content: { ...proposal.content, timeline: '2 hafta' } })).proposal;
+      // A template proposal is shared only after its "write it here" lines are filled, as a team would.
+      const fill = value => typeof value === 'string' ? (/yazın|here\.$/.test(value) ? 'Smoke metni' : value) : Array.isArray(value) ? value.map(fill) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fill(item)])) : value;
+      proposal = (await proposals.save({ id, expectedRevision: proposal.revision, content: { ...fill(proposal.content), timeline: '2 hafta' } })).proposal;
       const shared = await proposals.share({ id }, 'https://ryzevo.example'), opened = await openProposal(db, new URLSearchParams(new URL(shared.url).hash.slice(1)).get('token'));
       await proposals.revoke({ id });
       const removed = await pruneStaleProspects(db) + await pruneProspectOptOutTokens(db) + await pruneVisitorCompanies(db);
@@ -276,6 +278,18 @@ async function resetDatabase() {
     return `pilot ready, 5 credits, reply matched and kept until pruned`;
   });
   await step('growth coach read', async () => { const { GrowthCoach } = load('coach.ts'); const coach = await new GrowthCoach(db, scope).read(); return `revision ${coach.revision}`; });
+  // Approval adds starter drafts flagged with a JSON true; SQL Server returns it as 'true', not 1 (Dec 2026 live bug).
+  await step('growth coach approve, starter drafts and read', async () => {
+    const { GrowthCoach } = load('coach.ts'), { seedCoachFirstWeek } = load('coach-first-week.ts'), { jobGuide } = load('job-guide.ts'), { GrowthCompass } = load('guidance.ts');
+    const jobsBefore = (await jobGuide(db, scope)).jobs.length;
+    const coach = new GrowthCoach(db, scope), answers = { goal: 'leads', offer: 'Diş muayenesi', customer: 'Yetişkinler', market: 'b2c', price: 'mid', sales: 'local', current: ['instagram', 'ads'], hours: '2to5', budget: 'mid', skills: ['writing'], obstacle: 'conversion', success: '' };
+    const drafted = await coach.diagnose({ answers, language: 'tr', mode: 'template', expectedRevision: (await coach.read()).revision });
+    await coach.approve({ brief: drafted.draft, expectedRevision: drafted.revision }); const seeded = await seedCoachFirstWeek(db, scope);
+    const read = await coach.read(), jobsAfter = (await jobGuide(db, scope)).jobs.length; const compass = JSON.stringify(await new GrowthCompass(db, scope).read());
+    if (jobsAfter !== jobsBefore) throw new Error(`job guide dropped jobs: ${jobsBefore} → ${jobsAfter}`);
+    if (read.starterDrafts !== seeded.drafts || !compass.includes('"ad-account"')) throw new Error(`starter ${read.starterDrafts}/${seeded.drafts}, ad step ${compass.includes('"ad-account"')}`);
+    return `${read.starterDrafts} starter drafts, ad steps in the compass`;
+  });
   await step('job guide', async () => { const { jobGuide } = load('job-guide.ts'); const view = await jobGuide(db, scope); return `${view.jobs.length} jobs`; });
   await step('team alerts', async () => { const { teamAlerts } = load('team-alerts.ts'); return `${(await teamAlerts(db, scope)).length} alerts`; });
   await step('billing view', async () => { const { ProjectBilling } = load('billing.ts'); const view = await new ProjectBilling(db, scope, KEY).read(); return `${view.orders.length} orders`; });

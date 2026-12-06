@@ -2,6 +2,8 @@
 // generated schema on a SQL Server, so each one is known to parse and to name real tables and columns.
 //   PLATFORM_APPSETTINGS_PATH=appsettings.Test.json node scripts/mssql-sql-audit.cjs [--show N] [--file part]
 // Migration DDL (lib/platform/database.ts) is skipped: SQL Server gets the generated schema instead.
+const fs = require('node:fs');
+const path = require('node:path');
 const sql = require('mssql');
 const { extractAll } = require('./lib/sql-extract.cjs');
 const { translate } = require('../lib/db/translate.cjs');
@@ -42,6 +44,16 @@ const show = Number(arg('show', 25)), only = arg('file', '');
   }
   await pool.close();
   const byError = new Map();
+  // Compiling cannot see this one: JSON_VALUE returns text ('true', not 1 as in SQLite), so comparing a JSON value with a
+  // number, or COALESCE(json, 0), fails at run time once a row holds a JSON boolean. Write LOWER(json_extract(…)) IN ('1','true').
+  const jsonNumber = /json_extract\([^()]*\)\s*(?:=|<>|!=)\s*-?\d|COALESCE\(\s*json_extract\([^()]*\)\s*,\s*-?\d/i;
+  // Scanned in the source, not the extracted statements: helpers such as count(`…${…}`) are not extracted.
+  const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? walk(path.join(dir, entry.name)) : /\.(ts|tsx|cjs)$/.test(entry.name) ? [path.join(dir, entry.name)] : []);
+  for (const file of ['lib', 'app'].flatMap(dir => walk(path.join(__dirname, '..', dir)))) {
+    const text = fs.readFileSync(file, 'utf8'), name = path.relative(path.join(__dirname, '..'), file).replace(/\\/g, '/');
+    if (name.startsWith('lib/db/') || only && !name.includes(only)) continue;
+    for (const match of text.matchAll(new RegExp(jsonNumber.source, 'gi'))) failures.push({ file: name, line: text.slice(0, match.index).split('\n').length, stage: 'json', error: 'JSON value compared with a number: it is text on SQL Server (true → "true")', sql: match[0] });
+  }
   for (const f of failures) { const key = f.error.replace(/'[^']*'/g, "'…'").replace(/"[^"]*"/g, '"…"').slice(0, 90); byError.set(key, (byError.get(key) || 0) + 1); }
   console.log(`${queries.length} statements: ${passed} compile, ${failures.length} fail, ${skipped.length} skipped (dynamic or PRAGMA).`);
   for (const [key, count] of [...byError].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`  ${String(count).padStart(4)}  ${key}`);
