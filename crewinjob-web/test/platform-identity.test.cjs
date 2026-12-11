@@ -104,6 +104,8 @@ test('a business without a website signs up; screens treat the placeholder addre
  const {realWebsite,hasWebsite}=load('site.ts');
  const f=await fixture();try{const token=await proof(f,'signup','clinic@example.com');await f.service.register(token,{organizationName:'Clinic',projectName:'Clinic',website:'',password:'clinic-signup-password-123'});
   const row=f.db.prepare("SELECT website FROM platform_projects WHERE name='Clinic'").get();assert.equal(row.website,'https://example.com');assert.equal(realWebsite(row.website),'');assert.equal(hasWebsite(row.website),false);}finally{f.db.close();}
- for(const url of ['https://example.org/x','http://shop.example','https://qa.invalid','https://site.test',''])assert.equal(realWebsite(url),'',url);
+ for(const url of ['https://example.com','https://www.example.com/','',null])assert.equal(realWebsite(url),'',String(url));
+ // Only the stored placeholder counts as "no website"; other reserved names are ordinary addresses.
+ assert.equal(realWebsite('https://example.org/x'),'https://example.org/x');assert.equal(realWebsite('https://shop.example.com'),'https://shop.example.com/');
  assert.equal(realWebsite('https://klinik.com.tr'),'https://klinik.com.tr/');assert.equal(realWebsite('not a url'),'');
 });

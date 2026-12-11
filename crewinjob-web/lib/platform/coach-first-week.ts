@@ -8,6 +8,7 @@ import { ProjectMarketingStore, type MarketingScope } from './marketing-store';
 import { GrowthCoach } from './coach';
 import { CoachContentPlan } from './coach-content';
 import { coachDraftChannel, type CoachBrief, type CoachContentItem } from './coach-types';
+import { realWebsite } from './site';
 
 // Ready first week: right after a brief is approved, this month's rule-based content plan is prepared (only if the
 // month is still empty) and the first few plan items get drafts in the content library. The drafts are frames built
@@ -43,7 +44,7 @@ export async function seedCoachFirstWeek(db: Db, scope: MarketingScope): Promise
   for (const fresh of [(item: (typeof open)[number]) => !items.some(other => topic(other) === topic(item) || other.channel === item.channel), (item: (typeof open)[number]) => !items.some(other => topic(other) === topic(item)), () => true])
     for (const item of open) if (items.length < DRAFTS && !items.includes(item) && fresh(item)) items.push(item);
   const store = new ProjectMarketingStore(db, scope), existing = new Set((await store.history()).map(item => item.coachRef).filter(Boolean));
-  const website = (await coach.repo.workspace(scope.subject, scope.organizationId, scope.projectId))?.project.website || '';
+  const website = realWebsite((await coach.repo.workspace(scope.subject, scope.organizationId, scope.projectId))?.project.website);
   let drafts = 0;
   await forEachSeries(items, async item => {
     if (existing.has(`content:${item.id}`)) return;

@@ -8,6 +8,7 @@ import { decryptCredentials, encryptCredentials, type StoredCredentials } from '
 import { refreshGoogleCredentials } from './google-client';
 import { readGoogleLinkResults, type LinkResultsReader, type LinkResultsReport } from './measurement-google';
 import { LINK_SOURCES, LINK_TAG, type LinkResultState, type LinkSyncState, type LinkTrackingView, type PublicationSiteResult, type SiteSummary } from './link-tracking-types';
+import { realWebsite } from './site';
 
 type Scope = { organizationId: string; projectId: string };
 type Settings = { organization_id: string; project_id: string; enabled: number; connection_id: string | null; manager_id: string | null; state: LinkSyncState; reason: string | null; result_state: LinkResultState | null; period_from: string | null; period_to: string | null; timezone: string | null; checked_at: string | null; attempted_at: string | null; next_sync_at: string | null; lease_token: string | null; lease_until: string | null };
@@ -63,7 +64,7 @@ export class LinkTracking {
   async view(): Promise<LinkTrackingView> {
     await this.authorize(); const row = await settings(this.db, this.scope), canManage = await this.can();
     const tagged = (await this.db.prepare("SELECT COUNT(*) AS n FROM platform_social_publications WHERE organization_id=? AND project_id=? AND mode='publish' AND state='accepted' AND link_tag IS NOT NULL").get(...args(this.scope)) as { n: number }).n;
-    return { enabled: row ? Boolean(row.enabled) : true, canManage, website: (await this.repo.workspace(this.scope.subject, ...args(this.scope)))!.project.website,
+    return { enabled: row ? Boolean(row.enabled) : true, canManage, website: realWebsite((await this.repo.workspace(this.scope.subject, ...args(this.scope)))!.project.website),
       connectionId: row?.connection_id || null, connections: canManage ? await this.connections() : [], state: row?.state === 'refreshing' && (!row.lease_until || row.lease_until <= new Date().toISOString()) ? 'failed' : row?.state || 'idle', reason: row?.reason || null, resultState: row?.result_state || null,
       from: row?.period_from || null, to: row?.period_to || null, checkedAt: row?.checked_at || null, attemptedAt: row?.attempted_at || null, nextSyncAt: row?.next_sync_at || null, tagged };
   }

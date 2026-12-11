@@ -5,6 +5,7 @@ import {ProductSegments} from '@/lib/platform/segments';
 import {MarketingStoreError} from '@/lib/platform/marketing-store';
 import {readAuthenticationJson} from '@/lib/platform/request-json';
 import {hasSameRequestOrigin} from '@/lib/platform/request-origin';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic';
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store'};
@@ -26,6 +27,6 @@ async function handle(request:NextRequest){
     else if(input.action==='archive'||input.action==='restore')result=await segments.archive(input.id,input.version,input.action==='archive');
     else throw new MarketingStoreError('Geçersiz segment işlemi.');
     return NextResponse.json(result,{headers});
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Segment işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/segments',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Segment işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

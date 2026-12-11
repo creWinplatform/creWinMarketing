@@ -7,6 +7,7 @@ import {ProjectLiveBilling} from '@/lib/platform/billing-live';
 import {MarketingStoreError} from '@/lib/platform/marketing-store';
 import {hasSameRequestOrigin} from '@/lib/platform/request-origin';
 import {readAuthenticationJson} from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic',maxDuration=30;
 // Live plan purchase (prepaid periods). Owner only; behind PLATFORM_PAYTR_LIVE_ENABLED and a public terms page.
 async function handle(request:NextRequest){
@@ -28,6 +29,6 @@ async function handle(request:NextRequest){
     const forwarded=request.headers.get('x-forwarded-for')||'';
     if(!isIP(forwarded))throw new MarketingStoreError('Güvenilir istemci IP bilgisi gerekli.',503);
     return NextResponse.json(await service.start(input,forwarded),{headers});
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Ödeme işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/billing/live',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Ödeme işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

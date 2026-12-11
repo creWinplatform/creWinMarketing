@@ -5,6 +5,7 @@ import { MemberInvites } from '@/lib/platform/member-invites';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic';
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store'};
@@ -17,6 +18,6 @@ async function handle(request:NextRequest){
     if(input.action==='invite')return NextResponse.json({items:await service.invite(input)},{headers});
     if(input.action==='revoke')return NextResponse.json({items:await service.revoke(input)},{headers});
     throw new MarketingStoreError('Geçersiz davet işlemi.');
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Davet işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/member-invites',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Davet işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

@@ -7,6 +7,7 @@ import { readAuthenticationJson } from '@/lib/platform/request-json';
 import { MarketingStoreError } from '@/lib/platform/errors';
 import { isVoiceEnabled } from '@/lib/platform/voice-features';
 import { bookingCallConsents, bookingVoiceAction, recordBookingCallConsents } from '@/lib/platform/voice-booking';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic = 'force-dynamic';
 // The team's public booking page: free times and booking. The page key comes from the URL fragment; a closed or
 // unknown page gets the same answer. Bookings are capped per page and day (the page is shared with many visitors, so
@@ -31,6 +32,7 @@ export async function POST(request: NextRequest) {
     const page = await publicBooking(db, key); if (!page) throw new MarketingStoreError('Bu randevu sayfası kapalı.', 404);
     return NextResponse.json(page, { headers });
   } catch (error) {
+    logUnexpected('api/booking', error);
     const known = error instanceof MarketingStoreError;
     return NextResponse.json({ error: known ? error.message : 'Bu randevu sayfası kapalı.' }, { status: known ? error.status : 404, headers });
   }

@@ -5,6 +5,7 @@ import { authenticateProductWebhook, ProductWebhookError } from '@/lib/platform/
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { readBoundedJsonBytes } from '@/lib/platform/request-json';
 import { WEBHOOK_LIMITS } from '@/lib/platform/product-webhook-types';
+import { logUnexpected } from '@/lib/platform/server-log';
 
 export const dynamic='force-dynamic',maxDuration=15;
 export async function POST(request:NextRequest,context:{params:Promise<{sourceId:string}>}){
@@ -17,7 +18,7 @@ export async function POST(request:NextRequest,context:{params:Promise<{sourceId
     let bytes:Uint8Array;
     try{bytes=await readBoundedJsonBytes(request,WEBHOOK_LIMITS.bodyBytes);}catch{throw new ProductWebhookError('body_limit','UTF-8 JSON, 64 KiB ve 5 saniye sınırını kontrol edin.',413);}
     return NextResponse.json(await receive(bytes),{status:200,headers});
-  }catch(error){
+  }catch(error){logUnexpected('api/platform/product-events/[sourceId]',error);
     return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Webhook kabul edilemedi.',code:error instanceof ProductWebhookError?error.code:'invalid_event'},{status:error instanceof MarketingStoreError?error.status:400,headers:{...headers,...(error instanceof MarketingStoreError&&error.status===429?{'Retry-After':'60'}:{})}});
   }
 }

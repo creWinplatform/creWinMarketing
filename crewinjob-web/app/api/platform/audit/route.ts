@@ -7,6 +7,7 @@ import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import type {UsageReservation} from '@/lib/platform/plan-types';
 import { compassSiteReceipt } from '@/lib/platform/guidance';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const maxDuration = 60;
 export async function POST(request: NextRequest) {
   let operations: ProjectOperations | undefined, reservation: UsageReservation | undefined;
@@ -59,7 +60,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(result, {
       headers: { 'Cache-Control': 'private, no-store' },
     });
-  } catch (error) {
+  } catch (error) {logUnexpected('api/platform/audit',error);
     if (operations && reservation){try{await operations.refundAi(reservation);}catch{console.error('platform_usage_release_failed');}}
     return NextResponse.json(
       {

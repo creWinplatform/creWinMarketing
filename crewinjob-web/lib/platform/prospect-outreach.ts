@@ -26,6 +26,7 @@ import { isNoSite } from './prospect-types';
 import { debitCredit, managedSender, refundCredit } from './managed-sending';
 import { replyAddress, type SendingProvider } from './sending-providers';
 import { MANAGED_WAIT } from './managed-sending-types';
+import { realWebsite } from './site';
 import {
   ANALYSIS_TOKEN, OUTREACH_LIMITS as LIMITS, PIPELINE_STAGES, REPLY_CLASSES, STALE_DAYS,
   type ChannelTouch, type OutreachReadiness, type OutreachSend, type OutreachSettings, type OutreachState, type OutreachStep, type OutreachStopReason,
@@ -573,7 +574,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     const body = steps[step].body.split(ANALYSIS_TOKEN).join(link);
     const meeting = settings.calendarUrl || settings.bookingUrl || '';
     // The sender's identity: in the managed service the company the emails are sent on behalf of.
-    const footer = [managed ? `${fromName}${managed.companyName && managed.companyName !== fromName ? ` · ${managed.companyName}` : ''}` : `${fromName}${settings.fromName ? ` · ${project.name}` : ''}`, project.website, settings.signature, meeting ? `${tr ? 'Görüşme için uygun bir zaman seçin' : 'Pick a time to talk'}: ${meeting}` : '', settings.privacyUrl ? `${tr ? 'Kişisel verilerin işlenmesi' : 'How we handle personal data'}: ${settings.privacyUrl}` : ''].filter(Boolean).join('\n');
+    const footer = [managed ? `${fromName}${managed.companyName && managed.companyName !== fromName ? ` · ${managed.companyName}` : ''}` : `${fromName}${settings.fromName ? ` · ${project.name}` : ''}`, realWebsite(project.website), settings.signature, meeting ? `${tr ? 'Görüşme için uygun bir zaman seçin' : 'Pick a time to talk'}: ${meeting}` : '', settings.privacyUrl ? `${tr ? 'Kişisel verilerin işlenmesi' : 'How we handle personal data'}: ${settings.privacyUrl}` : ''].filter(Boolean).join('\n');
     // To a person's work address, the first email also says where the address came from (KVKK Art. 10: notice when the
     // data was not collected from the person); every email carries the privacy link and the one-click opt-out.
     const origin = person && !step ? personNotice(person.source, tr) : '';

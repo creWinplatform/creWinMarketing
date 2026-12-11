@@ -11,6 +11,7 @@ import { dutyEligible, hasMessagingDuty, isProjectOwner } from './messaging-duti
 import { COACH_BANNED, coachClip, coachObject, coachText, type CoachGenerator } from './coach';
 import { parseCoachJson, runCoachAi } from './coach-ai';
 import { MESSAGING_DUTIES, MESSAGING_LIMITS, type MessagingDuty, type MessagingPostView, type MessagingSnapshot, type MessagingTopic } from './messaging-types';
+import { realWebsite } from './site';
 
 export type MessagingReader={source:(token:string,channel:string)=>Promise<TelegramSource>;posts:(token:string,offset:number)=>Promise<{posts:TelegramPost[];nextOffset:number}>};
 export const telegramMessagingReader:MessagingReader={source:readTelegramSource,posts:readTelegramPosts};
@@ -154,7 +155,7 @@ export class ProjectMessaging{
     if(!generator)throw new MarketingStoreError('Bu platform için AI sağlayıcısı ve model henüz yapılandırılmadı.',503);
     const row=await this.post(raw.id),project=(await this.repo.workspace(this.scope.subject,...this.args()))!.project,lang=project.language==='en'?'en':'tr';
     const dictionary=await this.dictionary(),topics=(JSON.parse(row.topics_json) as string[]).map(id=>dictionary.find(topic=>topic.id===id)?.label).filter(Boolean).join(', ');
-    const prompt=`You help a small team write their OWN short Telegram channel post. Write in ${lang==='tr'?'Turkish':'English'}. The team's project: ${project.name}${project.website?` (${project.website})`:''}. Brand voice: ${(project.brandVoice||'clear, practical, trustworthy').slice(0,300)}.${topics?` Topic: ${topics}.`:''}
+    const prompt=`You help a small team write their OWN short Telegram channel post. Write in ${lang==='tr'?'Turkish':'English'}. The team's project: ${project.name}${realWebsite(project.website)?` (${realWebsite(project.website)})`:''}. Brand voice: ${(project.brandVoice||'clear, practical, trustworthy').slice(0,300)}.${topics?` Topic: ${topics}.`:''}
 Below is a post from another channel, given ONLY as inspiration for the topic. Rules: do not copy or closely paraphrase its sentences; do not repeat its numbers, names or claims as facts; do not invent facts, statistics, prices, dates, people, email addresses, phone numbers or links; no guarantees or promises of results; at most 600 characters; no hashtags spam (at most 2).
 Answer only as JSON: {"post":"..."}
 Source post (inspiration only):

@@ -4,6 +4,7 @@ import { platformDatabase } from '@/lib/platform/database';
 import { credentialEncryptionKey } from '@/lib/platform/credential-key';
 import { SocialPublications } from '@/lib/platform/social-publications';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic';
 export async function GET(request:NextRequest){
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
@@ -13,5 +14,5 @@ export async function GET(request:NextRequest){
     const index=q.has('index')?Number(q.get('index')):0;
     const image=q.has('jobId')?await service.previewJobImage(q.get('jobId')!,index):await service.previewImage(q.get('kind')||'',q.get('id')||'',q.get('digest')||'',q.get('platform')||'instagram',index);
     return new NextResponse(new Uint8Array(Buffer.from(image.data,'base64')),{headers:{...headers,'Content-Type':'image/jpeg','Content-Length':String(image.bytes)}});
-  }catch(error){return NextResponse.json({error:'Görsel önizlenemedi.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/publication-preview',error);return NextResponse.json({error:'Görsel önizlenemedi.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }

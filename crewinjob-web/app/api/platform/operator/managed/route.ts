@@ -4,6 +4,7 @@ import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { platformDatabase } from '@/lib/platform/database';
 import { ManagedOperator, managedReady } from '@/lib/platform/managed-sending';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store' };
 // Managed sales service, the operator's side (the deployment administrator only): the pilot list, credits and the
@@ -30,7 +31,7 @@ export async function POST(request: NextRequest) {
       case 'domain-release': return NextResponse.json(await managed.releaseDomain(raw), { headers });
     }
     return NextResponse.json({ error: 'Geçersiz işlem.' }, { status: 400, headers });
-  } catch (error) {
+  } catch (error) {logUnexpected('api/platform/operator/managed',error);
     return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'İşlem tamamlanamadı.' }, { status: error instanceof MarketingStoreError ? error.status : 500, headers });
   }
 }

@@ -6,6 +6,7 @@ import { portfolio } from '@/lib/platform/portfolio';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic',maxDuration=30;
 // The agency acts from its own (home) project, named in the request; rights are checked there and in the target project.
 export async function POST(request:NextRequest){
@@ -21,5 +22,5 @@ export async function POST(request:NextRequest){
     else if(input.action==='unlink')await agency.removeLink(input);
     else throw new MarketingStoreError('Geçersiz ajans işlemi.');
     return NextResponse.json({created,portfolio:await portfolio(db,access.subject,{organizationId:access.identity.organizationId,projectId:access.identity.projectId})},{headers});
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Ajans işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/agency',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Ajans işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }

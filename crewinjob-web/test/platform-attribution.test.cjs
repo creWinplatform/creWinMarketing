@@ -18,9 +18,9 @@ const ago=(days,extra=0)=>new Date(Date.now()-days*DAY-extra).toISOString();
 
 async function fixture(){
  const db=openPlatformDatabase(':memory:'),repo=new PlatformRepository(db);await repo.bootstrapLegacy('admin');
- const provision=async name=>await repo.provision('legacy-admin',{organizationName:name,projectName:name,website:'https://example.com',username:name,password:'fixture-password-123'});
+ const provision=async name=>await repo.provision('legacy-admin',{organizationName:name,projectName:name,website:'https://example.org',username:name,password:'fixture-password-123'});
  const a=await provision('attribution'),b=await provision('elsewhere'),scope={subject:a.userId,organizationId:a.organizationId,projectId:a.projectId};
- await repo.updateProject(a.userId,a.organizationId,a.projectId,{name:'Attribution QA',website:'https://example.com',timezone:'Europe/Istanbul',language:'tr',brandVoice:'Fixture',goals:[{id:'growth',label:{tr:'Büyüme',en:'Growth'},audience:{tr:'Kurucular',en:'Founders'},stages:[{tr:'Kayıt',en:'Signup'},{tr:'Ödeme',en:'Payment'}]}]});
+ await repo.updateProject(a.userId,a.organizationId,a.projectId,{name:'Attribution QA',website:'https://example.org',timezone:'Europe/Istanbul',language:'tr',brandVoice:'Fixture',goals:[{id:'growth',label:{tr:'Büyüme',en:'Growth'},audience:{tr:'Kurucular',en:'Founders'},stages:[{tr:'Kayıt',en:'Signup'},{tr:'Ödeme',en:'Payment'}]}]});
  const hooks=new ProductWebhooks(db,scope),store=new ProjectMarketingStore(db,scope);
  const source=async (name,eventNames,attributes=[{key:'amount',type:'number'}])=>{const saved=await hooks.save({name,config:{entityType:'user',attributes,eventNames},secret:SECRET},KEY);await hooks.preview(saved.id,{sourceVersion:1,events:[{id:'preview-1',entityId:'preview',eventName:eventNames[0],occurredAt:ago(0,1000),attributes:Object.fromEntries(attributes.map(field=>[field.key,field.type==='number'?1:'x']))}]});return await hooks.state(saved.id,1,'activate');};
  const app=await source('App events',['user.signed_up']),billing=await source('Billing',['payment.succeeded']);
@@ -83,8 +83,8 @@ test('the earliest touch wins, a touch never comes after its event and later eve
 
 test('the report credits posts and emails per stage, by channel, with coverage, value and other campaigns',()=>close(async f=>{
  await f.bind();
- await f.store.saveContent({id:'guide-post',platform:'linkedin',language:'tr',content:'Rehber https://example.com/rehber',headline:'Rehber yazısı',prompt:'',timestamp:Date.now()},true);
- await f.store.saveCampaign({id:'welcome-mail',name:'Hoş geldin e-postası',status:'draft',updatedAt:new Date().toISOString(),content:{subject:'Merhaba',text:'Selam',ctaUrl:'https://example.com/basla'},channels:{email:true,social:[],whatsapp:false,telegram:false,paidAds:[]}},true);
+ await f.store.saveContent({id:'guide-post',platform:'linkedin',language:'tr',content:'Rehber https://example.org/rehber',headline:'Rehber yazısı',prompt:'',timestamp:Date.now()},true);
+ await f.store.saveCampaign({id:'welcome-mail',name:'Hoş geldin e-postası',status:'draft',updatedAt:new Date().toISOString(),content:{subject:'Merhaba',text:'Selam',ctaUrl:'https://example.org/basla'},channels:{email:true,social:[],whatsapp:false,telegram:false,paidAds:[]}},true);
  const post=linkTag(f.scope,'content','guide-post'),mail=linkTag(f.scope,'campaign','welcome-mail');
  await new ProjectAttribution(f.db,f.scope).saveSettings({valueConnectionId:f.billing.id,valueEvent:'payment.succeeded',valueKey:'amount',currency:'TRY'});
  await f.send(f.app,[
@@ -137,13 +137,13 @@ test('old trail is pruned and a project over its cap loses its oldest rows first
 
 test('email links to the project site carry the campaign tag in the reviewed and sent text',()=>close(async f=>{
  const {CampaignReviews}=load('campaign-review.ts');
- await f.store.saveCampaign({id:'mail-1',name:'Mail',status:'draft',updatedAt:new Date().toISOString(),content:{subject:'Merhaba',text:'Rehber: https://example.com/rehber ve https://other.org/x',ctaUrl:'https://example.com/basla'},channels:{email:true,social:[],whatsapp:false,telegram:false,paidAds:[]}},true);
+ await f.store.saveCampaign({id:'mail-1',name:'Mail',status:'draft',updatedAt:new Date().toISOString(),content:{subject:'Merhaba',text:'Rehber: https://example.org/rehber ve https://other.org/x',ctaUrl:'https://example.org/basla'},channels:{email:true,social:[],whatsapp:false,telegram:false,paidAds:[]}},true);
  const reviews=new CampaignReviews(f.db,f.scope,KEY),tag=linkTag(f.scope,'campaign','mail-1'),tagged=await reviews.get('mail-1');
- assert.equal(tagged.ctaUrl,`https://example.com/basla?utm_source=email&utm_medium=email&utm_campaign=${tag}`);
- assert.ok(tagged.text.includes(`https://example.com/rehber?utm_source=email&utm_medium=email&utm_campaign=${tag}`));assert.ok(tagged.text.includes('https://other.org/x'),'other sites stay as written');
+ assert.equal(tagged.ctaUrl,`https://example.org/basla?utm_source=email&utm_medium=email&utm_campaign=${tag}`);
+ assert.ok(tagged.text.includes(`https://example.org/rehber?utm_source=email&utm_medium=email&utm_campaign=${tag}`));assert.ok(tagged.text.includes('https://other.org/x'),'other sites stay as written');
  assert.ok(tagged.html.includes(tag),'the preview shows the tagged link');
  await new LinkTracking(f.db,f.scope,KEY).configure({enabled:false,connectionId:null});
- const untagged=await reviews.get('mail-1');assert.equal(untagged.ctaUrl,'https://example.com/basla');assert.notEqual(untagged.digest,tagged.digest,'turning tagging off asks for a new approval');
+ const untagged=await reviews.get('mail-1');assert.equal(untagged.ctaUrl,'https://example.org/basla');assert.notEqual(untagged.digest,tagged.digest,'turning tagging off asks for a new approval');
  await f.store.saveCampaign({id:'mail-2',name:'Mail 2',status:'draft',updatedAt:new Date().toISOString(),content:{subject:'Merhaba',text:'Selam',ctaUrl:'https://other.org/x'},channels:{email:true,social:[],whatsapp:false,telegram:false,paidAds:[]}},true);
  await new LinkTracking(f.db,f.scope,KEY).configure({enabled:true,connectionId:null});
  assert.equal((await reviews.get('mail-2')).ctaUrl,'https://other.org/x');

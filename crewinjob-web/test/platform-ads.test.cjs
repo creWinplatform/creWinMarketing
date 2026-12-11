@@ -108,6 +108,13 @@ test('cost per result: spend read from every ad account against the latest goal 
   insert(1,9,new Date(Date.now()-40*86400000).toISOString());insert(1,10,new Date(Date.now()-3600000).toISOString());insert(1,17,new Date().toISOString());insert(0,0,new Date().toISOString());
   results=plain((await ads(f,g).read()).results);
   assert.deepEqual(results.goals[0].stages.map(stage=>[stage.label.tr,stage.value,stage.costMinor]),[['Ziyaret',0,null],['Talep',17,385]],'the latest figure since the start; nothing divided by zero');
+  assert.equal(results.bookings,null,'no booking page, no booking line');
+  // Bookings from the project's own booking page count by themselves: before the first plan and cancelled ones do not.
+  const now=new Date().toISOString(),booking=(id,state,created)=>f.db.prepare("INSERT INTO platform_bookings(id,organization_id,project_id,starts_at,ends_at,encrypted_contact,email_domain,prospect_id,state,task_id,created_at,updated_at) VALUES(?,?,?,?,?,'x','',NULL,?,NULL,?,?)").run(id,f.a.organizationId,f.a.projectId,now,now,state,created,created);
+  f.db.prepare("INSERT INTO platform_booking_settings(organization_id,project_id,booking_key,enabled,title,duration_min,weekdays,start_hour,end_hour,notice_hours,horizon_days,owner_id,updated_at) VALUES(?,?,'k1',1,'Muayene',30,'1,2,3,4,5',9,17,2,14,?,?)").run(f.a.organizationId,f.a.projectId,f.scope.subject,now);
+  assert.deepEqual(plain((await ads(f,g).read()).results.bookings),{count:0,costMinor:null},'a page without bookings yet: nothing divided by zero');
+  booking('b1','booked',now);booking('b2','booked',now);booking('b3','cancelled',now);booking('b4','booked',new Date(Date.now()-40*86400000).toISOString());
+  assert.deepEqual(plain((await ads(f,g).read()).results.bookings),{count:2,costMinor:3275});
   // Spend in two currencies is not added up.
   f.db.prepare("UPDATE platform_ad_plans SET currency='EUR' WHERE id=?").run(item.id);const other=(await ads(f,g).savePlan(plan({name:'Second',startDate:day(0)}))).plans.find(row=>row.name==='Second');
   f.db.prepare('UPDATE platform_ad_plans SET spend_minor=100 WHERE id=?').run(other.id);assert.equal((await ads(f,g).read()).results,null);

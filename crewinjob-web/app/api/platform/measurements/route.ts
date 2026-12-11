@@ -6,6 +6,7 @@ import { ProjectMeasurements } from '@/lib/platform/measurements';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic = 'force-dynamic', maxDuration = 45;
 async function handle(request: NextRequest) {
   const headers = { 'Cache-Control': 'private, no-store' };
@@ -23,7 +24,7 @@ async function handle(request: NextRequest) {
     if (input.action === 'run') return NextResponse.json(await service.run(input.id), { headers });
     if (input.action === 'cancel') return NextResponse.json(await service.cancel(input.id), { headers });
     throw new MarketingStoreError('Geçersiz ölçüm işlemi.');
-  } catch (error) {
+  } catch (error) {logUnexpected('api/platform/measurements',error);
     return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'Ölçüm tamamlanamadı.' }, { status: error instanceof MarketingStoreError ? error.status : 400, headers });
   }
 }

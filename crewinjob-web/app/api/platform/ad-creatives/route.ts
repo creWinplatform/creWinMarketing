@@ -7,6 +7,7 @@ import { readBoundedJsonBytes } from '@/lib/platform/request-json';
 import { MarketingStoreError } from '@/lib/platform/errors';
 import { AdCreatives } from '@/lib/platform/ad-creatives';
 import type { AdProvider } from '@/lib/platform/ad-providers';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic';
 export const maxDuration=60;
 // Ad images of a created plan: saved and approved here, sent to Meta or TikTok only on an explicit go-ahead.
@@ -30,6 +31,6 @@ async function handle(request:NextRequest){
       default:throw new MarketingStoreError('Geçersiz reklam görseli işlemi.');
     }
     return NextResponse.json(result,{headers});
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Reklam görseli işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/ad-creatives',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Reklam görseli işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

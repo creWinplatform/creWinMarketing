@@ -5,6 +5,7 @@ import { readBoundedJsonBytes } from '@/lib/platform/request-json';
 import { platformDatabase } from '@/lib/platform/database';
 import { MarketingStoreError } from '@/lib/platform/errors';
 import { aiPicture, geminiImageGenerator, searchStock, stockPicture } from '@/lib/platform/design-assets';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 90;
 
@@ -24,7 +25,7 @@ export async function POST(request: NextRequest) {
     if (raw.action === 'stock-image') return NextResponse.json(await stockPicture(db, scope, raw), { headers });
     if (raw.action === 'ai-image') return NextResponse.json(await aiPicture(db, scope, raw, geminiImageGenerator()), { headers });
     throw new MarketingStoreError('Geçersiz görsel işlemi.');
-  } catch (error) {
+  } catch (error) {logUnexpected('api/platform/design/assets',error);
     return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'Görsel işlemi tamamlanamadı.' }, { status: error instanceof MarketingStoreError ? error.status : 500, headers });
   }
 }

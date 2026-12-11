@@ -6,6 +6,7 @@ import { MarketingStoreError } from '@/lib/platform/errors';
 import { authenticateMobileHook } from '@/lib/platform/mobile-ingestion';
 import { MobileDelivery } from '@/lib/platform/mobile-delivery';
 import { mobileRecord,mobileText } from '@/lib/platform/mobile-validation';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic';
 export async function POST(request:NextRequest,{params}:{params:Promise<{id:string}>}){
   const headers={'Cache-Control':'no-store'};
@@ -19,5 +20,5 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
       result=input.action==='feed'?await delivery.feed(hook.app.id,entityId):await delivery.feedback(hook.app.id,entityId,mobileText(input.messageId,80),mobileText(input.event,20));
     }else result=await hook.commit(raw);
     return NextResponse.json(result,{headers});
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Mobil webhook isteği kabul edilmedi.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/mobile-hooks/[id]',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Mobil webhook isteği kabul edilmedi.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }

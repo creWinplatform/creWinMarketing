@@ -5,6 +5,7 @@ import {ProjectUsage} from '@/lib/platform/project-usage';
 import {MarketingStoreError} from '@/lib/platform/marketing-store';
 import {hasSameRequestOrigin} from '@/lib/platform/request-origin';
 import {readAuthenticationJson} from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 
 export const dynamic='force-dynamic';
 async function handle(request:NextRequest){
@@ -20,6 +21,6 @@ async function handle(request:NextRequest){
     if(!await access.repository.can(access.subject,organizationId,projectId,'billing.manage'))return NextResponse.json({error:'Paket tercihini yalnız proje sahibi değiştirebilir.'},{status:403,headers});
     let input;try{input=await readAuthenticationJson(request);}catch{return NextResponse.json({error:'Geçersiz istek.'},{status:400,headers});}
     return NextResponse.json(await service.savePreference(input),{headers});
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Plan bilgisi alınamadı.'},{status:error instanceof MarketingStoreError?error.status:500,headers});}
+  }catch(error){logUnexpected('api/platform/plan',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Plan bilgisi alınamadı.'},{status:error instanceof MarketingStoreError?error.status:500,headers});}
 }
 export const GET=handle,POST=handle;

@@ -15,6 +15,7 @@ import { crewinDraftsIn, crewinPostsIn } from './coach-activity';
 import { outreachReady, salesMonth } from './prospect-outreach';
 import { ProjectAttribution } from './attribution';
 import { mobileMonthFacts } from './mobile-month';
+import { realWebsite } from './site';
 
 type Row = { id: string; month: string; state: 'draft' | 'approved'; note: string; facts_json: string | null; digest: string | null; approved_by: string | null; approved_at: string | null; revision: number };
 type Need = 'read' | 'content.write' | 'campaign.approve';
@@ -87,7 +88,7 @@ export class MonthlyReports {
     })));
     const drafts = crewin ? await crewinDraftsIn(from, to) : await count("SELECT COUNT(*) n FROM platform_content_history WHERE organization_id=? AND project_id=? AND json_extract(payload,'$.timestamp')>=? AND json_extract(payload,'$.timestamp')<? AND json_extract(payload,'$.starter') IS NULL", Date.parse(from), Date.parse(to));
     return {
-      version: 1, month, from, to, timezone: zone, language: project.language === 'en' ? 'en' : 'tr', project: { name: project.name, website: project.website },
+      version: 1, month, from, to, timezone: zone, language: project.language === 'en' ? 'en' : 'tr', project: { name: project.name, website: realWebsite(project.website) },
       publications: { total: items.length, byChannel: [...channels].map(([channel, value]) => ({ channel, count: value })).sort((a, b) => b.count - a.count || a.channel.localeCompare(b.channel)), top },
       site, engagement: observed ? { observed, interactions } : null,
       inbox: inbox.received || inboxAccounts ? { received: inbox.received || 0, comments: inbox.comments || 0, messages: inbox.messages || 0, replied: inbox.replied || 0, messagesInWindow: inbox.in_window || 0, open: inbox.open || 0, dismissed: inbox.dismissed || 0 } : null,

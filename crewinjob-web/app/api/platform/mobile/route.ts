@@ -14,6 +14,7 @@ import { mobileRecord } from '@/lib/platform/mobile-validation';
 import { MobileAso,listingPublishEnabled } from '@/lib/platform/mobile-aso';
 import { MobileReviews } from '@/lib/platform/mobile-reviews';
 import { coachGemini } from '../coach/shared';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic';
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store'};
@@ -68,6 +69,6 @@ async function handle(request:NextRequest){
       default:throw new MarketingStoreError('Geçersiz mobil işlem.');
     }
     return NextResponse.json(result,{headers});
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Mobil işlem tamamlanamadı. Ayarları kontrol edip yeniden deneyin.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/mobile',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Mobil işlem tamamlanamadı. Ayarları kontrol edip yeniden deneyin.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

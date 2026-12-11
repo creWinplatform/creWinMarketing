@@ -7,12 +7,13 @@ const {seedCoachFirstWeek,coachStarterDraft}=load('coach-first-week.ts'),{Projec
 const starters=async f=>(await new ProjectMarketingStore(f.db,f.scope).history()).filter(item=>item.starter);
 
 test('approving the brief leads to this month’s starter plan and three drafts in the library',coachRun(async f=>{
+  const project=(await f.repo.workspace(f.scope.subject,f.a.organizationId,f.a.projectId)).project;await f.repo.updateProject(f.scope.subject,f.a.organizationId,f.a.projectId,{name:project.name,website:'https://example.org',timezone:project.timezone,language:'tr',brandVoice:'',goals:project.goals});
   await f.approve({goal:'social',market:'b2c',current:['website','instagram']});
   assert.equal((await seedCoachFirstWeek(f.db,f.scope)).drafts,3);
   const drafts=await starters(f),plan=await new CoachContentPlan(f.db,f.scope).read();
   assert.equal(drafts.length,3);assert.ok(plan.items.length>=3,'the month’s plan was prepared');
   assert.ok(drafts.every(item=>/^content:/.test(item.coachRef)&&plan.items.some(p=>`content:${p.id}`===item.coachRef)),'each draft points to its plan item');
-  assert.ok(drafts.every(item=>item.content.includes('https://example.com')&&item.prompt.length>0),'the team’s instructions stay in the brief field, not in the post');
+  assert.ok(drafts.every(item=>item.content.includes('https://example.org')&&item.prompt.length>0),'the team’s instructions stay in the brief field, not in the post');
   assert.equal(new Set(drafts.map(item=>item.content.split('\n\n')[0])).size,3,'each draft starts with its own topic');
   assert.ok(new Set(drafts.map(item=>item.platform)).size>=2,'the first week spreads over the brief’s channels');
   assert.equal(f.db.prepare('SELECT COUNT(*) n FROM platform_social_publications').get().n,0,'nothing is published or queued');
@@ -54,4 +55,12 @@ test('no brief, no write right or a full library: approval still stands and no s
   await f.approve({goal:'leads'});
   const viewer=await f.member('viewer');assert.equal((await seedCoachFirstWeek(f.db,viewer)).drafts,0);
   assert.equal((await starters(f)).length,0);
+}));
+
+test('a business without a website gets starter drafts without a placeholder link',coachRun(async f=>{
+  // The fixture project keeps the no-website placeholder (example.com): no draft may point people to it.
+  await f.approve({goal:'social',market:'b2c',sales:'local',current:['instagram']});
+  assert.equal((await seedCoachFirstWeek(f.db,f.scope)).drafts,3);
+  const drafts=await starters(f);assert.equal(drafts.length,3);
+  assert.ok(drafts.every(item=>!item.content.includes('example.com')&&!/Ayrıntılar:|Details:/.test(item.content)),'no link line without a real site');
 }));

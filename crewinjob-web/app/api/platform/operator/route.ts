@@ -10,6 +10,7 @@ import { goLiveChecklist, setChecklistItem } from '@/lib/platform/go-live-checkl
 import { agentModule } from '@/lib/agent-bridge';
 import { operatorResetPassword } from '@/lib/platform/account';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
+import { logUnexpected } from '@/lib/platform/server-log';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -53,7 +54,7 @@ export async function POST(request: NextRequest) {
   // A forgotten password: a one-time temporary password for the user (shown only in this answer, never stored).
   if (body.action === 'reset-password') {
     try { return NextResponse.json(await operatorResetPassword(platformDatabase(), access.subject, (body as { identifier?: unknown }).identifier), { headers }); }
-    catch (error) { return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'İşlem tamamlanamadı.' }, { status: error instanceof MarketingStoreError ? error.status : 500, headers }); }
+    catch (error) { logUnexpected('api/platform/operator', error); return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'İşlem tamamlanamadı.' }, { status: error instanceof MarketingStoreError ? error.status : 500, headers }); }
   }
   if (body.action === 'checklist') {
     try { return NextResponse.json(setChecklistItem(checklistFile(), body.id, body.done, access.subject), { headers }); }

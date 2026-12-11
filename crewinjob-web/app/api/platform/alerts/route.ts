@@ -5,6 +5,7 @@ import { TeamAlerts } from '@/lib/platform/team-alerts';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic',maxDuration=15;
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store'};
@@ -18,6 +19,6 @@ async function handle(request:NextRequest){
     if(input.action==='weekly')return NextResponse.json(await service.setWeekly(input),{headers});
     if(input.action==='unsubscribe')return NextResponse.json(await service.unsubscribe(),{headers});
     throw new MarketingStoreError('Geçersiz işlem.');
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Uyarılar alınamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/alerts',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Uyarılar alınamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

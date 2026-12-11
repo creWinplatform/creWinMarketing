@@ -7,6 +7,7 @@ import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import type {UsageReservation} from '@/lib/platform/plan-types';
 import { approvedCoachContext } from '@/lib/platform/coach';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const maxDuration = 40;
 export async function POST(request: NextRequest) {
   let operations: ProjectOperations | undefined, reservation: UsageReservation | undefined;
@@ -85,7 +86,7 @@ export async function POST(request: NextRequest) {
       { content, source: 'ai_draft', requiresReview: true },
       { headers: { 'Cache-Control': 'private, no-store' } },
     );
-  } catch (error) {
+  } catch (error) {logUnexpected('api/platform/generate',error);
     if (reservation && operations){try{await operations.refundAi(reservation);}catch{console.error('platform_usage_release_failed');}}
     return NextResponse.json(
       {

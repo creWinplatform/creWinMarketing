@@ -23,7 +23,8 @@ export type AdCreativeStats={from:string;to:string;impressions:number;clicks:num
 export type AdCreativeView={id:string;planId:string;thumbnail:string;width:number;height:number;headline:string;primaryText:string;cta:string;pageId:string;videoUrl:string|null;videoBytes:number|null;videoRef:string|null;state:'draft'|'approved'|'uploading'|'uploaded'|'failed';approved:boolean;revision:number;imageRef:string|null;adRef:string|null;lastError:string|null;uploadedAt:string|null;updatedAt:string;stats:AdCreativeStats|null;best:boolean;statsCheckedAt:string|null};
 // The TikTok ad group and identity Ryzevo sets up once per plan, so video ads can be made in it.
 export type TikTokAdSetupView={ready:boolean;adgroupId:string|null;displayName:string|null;needsAppId:boolean;createdAt:string|null};
-export type AdResults={currency:string;minorUnit:number;spendMinor:number;since:string;goals:{id:string;label:{tr:string;en:string};stages:{label:{tr:string;en:string};value:number;observedAt:string;costMinor:number|null}[]}[]};
+// bookings: appointments made on the project's own booking page since then, counted without any manual entry.
+export type AdResults={currency:string;minorUnit:number;spendMinor:number;since:string;bookings:{count:number;costMinor:number|null}|null;goals:{id:string;label:{tr:string;en:string};stages:{label:{tr:string;en:string};value:number;observedAt:string;costMinor:number|null}[]}[]};
 export type AdsSnapshot={
   account:AdAccountView|null;policy:AdPolicyView|null;plans:AdPlanView[];minorUnit:number;
   plannedActiveMinor:number;launchEnabled:boolean;canWrite:boolean;canManage:boolean;canApprove:boolean;

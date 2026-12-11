@@ -8,6 +8,7 @@ import { MarketingStoreError, type MarketingScope } from './marketing-store';
 import { extraContacts, suppressedHosts } from './prospect-contacts';
 import { joinSegment, segmentExists } from './prospect-segments';
 import { isNoSite } from './prospect-types';
+import { realWebsite } from './site';
 import {
   FINDER_LIMITS, FINDER_SECTORS, MAPS_QUOTA, type MapsQuota, FINDER_TERMS_VERSION, SIGNALS, SIGNAL_KEYS,
   type FinderSearch, type FinderSettings, type FinderSnapshot, type ProspectAnalysis, type ProspectContact, type ProspectInsight, type ProspectScore, type Signal, type SignalKey, type SignalWish,
@@ -462,7 +463,7 @@ export class ProspectFinder {
     const findings = signals.sort((a, b) => wished(a.key) - wished(b.key) || Number(a.present) - Number(b.present)).map(item => ({ key: item.key, present: item.present, text: SIGNALS[item.key][item.present ? 'yes' : 'no'][idx] }));
     const now = new Date(), expires = new Date(now.getTime() + FINDER_LIMITS.reportDays * 86400000).toISOString(), token = randomBytes(32).toString('base64url');
     const content: ProspectAnalysis = { language, company: prospect.company, website: prospect.website, scannedAt: insight.scanned_at, expiresAt: expires, findings,
-      sender: { name: project.name, website: project.website, tagline: clean(brand.tagline, 80), primary: /^#[0-9a-f]{6}$/i.test(brand.colors?.primary || '') ? brand.colors!.primary! : '#191f16', accent: /^#[0-9a-f]{6}$/i.test(brand.colors?.accent || '') ? brand.colors!.accent! : '#baf331',
+      sender: { name: project.name, website: realWebsite(project.website), tagline: clean(brand.tagline, 80), primary: /^#[0-9a-f]{6}$/i.test(brand.colors?.primary || '') ? brand.colors!.primary! : '#191f16', accent: /^#[0-9a-f]{6}$/i.test(brand.colors?.accent || '') ? brand.colors!.accent! : '#baf331',
         logo: kit?.logo_data && kit.logo_mime ? `data:${kit.logo_mime};base64,${kit.logo_data}` : null } };
     await this.db.transaction(async () => {
       await this.db.prepare('DELETE FROM platform_prospect_reports WHERE prospect_id=? AND organization_id=? AND project_id=?').run(prospect.id, ...this.args());

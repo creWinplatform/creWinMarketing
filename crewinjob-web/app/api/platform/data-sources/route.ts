@@ -7,6 +7,7 @@ import { credentialEncryptionKey } from '@/lib/platform/credential-key';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 
 export const dynamic='force-dynamic',maxDuration=60;
 async function handle(request:NextRequest) {
@@ -41,7 +42,7 @@ async function handle(request:NextRequest) {
       } else throw new MarketingStoreError('Geçersiz kaynak işlemi.');
     }
     return NextResponse.json(result,{headers});
-  } catch(error) {
+  } catch(error) {logUnexpected('api/platform/data-sources',error);
     return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Kaynak işlemi tamamlanamadı. Ayarları ve sunucu yapılandırmasını kontrol edin.'},{status:error instanceof MarketingStoreError?error.status:400,headers});
   }
 }

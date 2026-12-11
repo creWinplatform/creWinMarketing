@@ -10,6 +10,7 @@ import { ProjectOperations } from './operations';
 import { recordAiUsage } from './coach-ai';
 import { AI_VISIBILITY_LIMITS as LIMITS, type AiVisibilityCheck, type AiVisibilityView, type GroundedAnswer, type GroundedGenerator } from './ai-visibility-types';
 import { ryzevoFeature } from './ryzevo-features';
+import { realWebsite } from './site';
 
 type CheckRow = { question_id: string; status: 'ok' | 'failed'; brand_mentioned: number | null; site_cited: number | null; competitors_json: string; sources_json: string; queries_json: string; excerpt: string | null; via: 'manual' | 'schedule'; asked_at: string };
 const DAY = 86400000;
@@ -47,7 +48,7 @@ export class AiVisibility {
     const checks = this.db.prepare('SELECT * FROM platform_ai_visibility_checks WHERE question_id=? AND organization_id=? AND project_id=? ORDER BY asked_at DESC LIMIT ?');
     const list = await mapSeries(questions, async item => { const rows = await checks.all(item.id, ...this.args(), LIMITS.history) as CheckRow[]; return { id: item.id, question: item.question, createdAt: item.created_at, latest: rows[0] ? view(rows[0]) : null, history: rows.map(row => ({ askedAt: row.asked_at, status: row.status, brandMentioned: row.brand_mentioned === null ? null : Boolean(row.brand_mentioned), siteCited: row.site_cited === null ? null : Boolean(row.site_cited) })) }; });
     const answered = list.map(item => item.latest).filter((item): item is AiVisibilityCheck => Boolean(item && item.status === 'ok'));
-    return { brand: project.name, domain: host(project.website), competitors: await this.competitors(), questions: list,
+    return { brand: project.name, domain: host(realWebsite(project.website)), competitors: await this.competitors(), questions: list,
       weekly: { on: Boolean(settings), nextAt: settings?.next_at || null, lastError: settings?.last_error || null, ownedByYou: settings?.owner_id === this.scope.subject },
       summary: { asked: answered.length, mentioned: answered.filter(item => item.brandMentioned).length, cited: answered.filter(item => item.siteCited).length },
       canWrite: await this.can('content.write'), aiConfigured: Boolean(provider), provider };
@@ -96,7 +97,7 @@ export class AiVisibility {
       await this.db.prepare("INSERT INTO platform_ai_visibility_checks(id,organization_id,project_id,question_id,provider,model,status,asked_by,via,asked_at) VALUES(?,?,?,?,'unknown','unknown','failed',?,?,?)").run(`aic_${randomUUID()}`, ...this.args(), row.id, this.scope.subject, via, at());
       throw new MarketingStoreError('AI cevabı alınamadı. Biraz sonra yeniden deneyin.', 502);
     }
-    const judged = judgeAnswer(answer, project.name, project.website, await this.competitors());
+    const judged = judgeAnswer(answer, project.name, realWebsite(project.website), await this.competitors());
     const sources = answer.sources.filter(item => item.domain).slice(0, 10).map(item => ({ domain: item.domain.slice(0, 120), title: item.title.slice(0, 160) }));
     await this.db.transaction(async () => {
       await this.db.prepare("INSERT INTO platform_ai_visibility_checks(id,organization_id,project_id,question_id,provider,model,status,brand_mentioned,site_cited,competitors_json,sources_json,queries_json,excerpt,asked_by,via,asked_at) VALUES(?,?,?,?,?,?,'ok',?,?,?,?,?,?,?,?,?)")

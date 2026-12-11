@@ -5,6 +5,7 @@ import { AgencyClient } from '@/lib/platform/agency';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic';
 // The client project's owner: agency requests and links for the current project.
 async function handle(request:NextRequest){
@@ -18,6 +19,6 @@ async function handle(request:NextRequest){
     if(input.action==='decide')return NextResponse.json({items:await service.decide(input)},{headers});
     if(input.action==='remove')return NextResponse.json({items:await service.remove(input)},{headers});
     throw new MarketingStoreError('Geçersiz işlem.');
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Ajans bağlantısı işlenemedi.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/agency-links',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Ajans bağlantısı işlenemedi.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

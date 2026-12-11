@@ -5,13 +5,14 @@ import { readBoundedJsonBytes } from '@/lib/platform/request-json';
 import { platformDatabase } from '@/lib/platform/database';
 import { MarketingStoreError } from '@/lib/platform/errors';
 import { Experts, partnerDirectory } from '@/lib/platform/experts';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic = 'force-dynamic';
 
 // "Ask an expert": GET the project's requests (and, for a partner home, its profile and incoming work); GET
 // ?directory=1[&service=] lists partners. POST actions (small JSON); delivery files go up in parts through ./file.
 const scopeOf = async () => { const access = await getRyzevoAccess(); return access ? { subject: access.subject, organizationId: access.identity.organizationId, projectId: access.identity.projectId } : null; };
 const headers = { 'Cache-Control': 'private, no-store' };
-const fail = (error: unknown) => NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'Uzman talebi işlemi tamamlanamadı.' }, { status: error instanceof MarketingStoreError ? error.status : 500, headers });
+const fail = (error: unknown) => (logUnexpected('api/platform/experts', error), NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'Uzman talebi işlemi tamamlanamadı.' }, { status: error instanceof MarketingStoreError ? error.status : 500, headers }));
 export async function GET(request: NextRequest) {
   try {
     const scope = await scopeOf(); if (!scope) return NextResponse.json({ error: 'Proje oturumu gerekli.' }, { status: 403, headers });

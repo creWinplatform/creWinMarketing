@@ -5,6 +5,7 @@ import { ProjectAttribution } from '@/lib/platform/attribution';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic',maxDuration=30;
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store'};
@@ -19,6 +20,6 @@ async function handle(request:NextRequest){
     const input=await readAuthenticationJson(request);if(!input||typeof input!=='object'||Array.isArray(input))throw new MarketingStoreError('Geçersiz istek.');
     if(input.action==='save_settings')return NextResponse.json(await service.saveSettings(input),{headers});
     throw new MarketingStoreError('Geçersiz işlem.');
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Kaynak atfı okunamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/attribution',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Kaynak atfı okunamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

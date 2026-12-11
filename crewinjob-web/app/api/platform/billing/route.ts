@@ -7,6 +7,7 @@ import {MarketingStoreError} from '@/lib/platform/marketing-store';
 import {hasSameRequestOrigin} from '@/lib/platform/request-origin';
 import {readAuthenticationJson} from '@/lib/platform/request-json';
 import {isIP} from 'node:net';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic',maxDuration=30;
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'};
@@ -24,6 +25,6 @@ async function handle(request:NextRequest){
     const forwarded=request.headers.get('x-forwarded-for')||'';
     if(!isIP(forwarded))throw new MarketingStoreError('Güvenilir istemci IP bilgisi gerekli.',503);
     return NextResponse.json(await service.start(input,forwarded),{headers});
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'PayTR test işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/billing',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'PayTR test işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

@@ -36,7 +36,7 @@ export default function ProspectAnalysisPage({ lang }: { lang: 'tr' | 'en' }) {
         <ul className="analysis-list">{present.map(item => <li key={item.key}><CheckCircle2 size={18} aria-hidden="true" className="analysis-icon-ok" /><span>{item.text}</span></li>)}</ul></>}
     </section>
     <footer className="analysis-foot">
-      <p>{t(`Hazırlayan: ${data.sender.name}`, `Prepared by ${data.sender.name}`)} · <a href={data.sender.website} target="_blank" rel="noreferrer noopener">{host(data.sender.website)}</a></p>
+      <p>{t(`Hazırlayan: ${data.sender.name}`, `Prepared by ${data.sender.name}`)}{data.sender.website && <> · <a href={data.sender.website} target="_blank" rel="noreferrer noopener">{host(data.sender.website)}</a></>}</p>
       <p className="analysis-muted">{t(`Bağlantı ${day(data.expiresAt)} tarihine kadar geçerlidir. Ryzevo ile hazırlandı.`, `This link is valid until ${day(data.expiresAt)}. Prepared with Ryzevo.`)}</p>
     </footer>
   </main>;

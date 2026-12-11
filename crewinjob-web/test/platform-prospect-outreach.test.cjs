@@ -67,6 +67,7 @@ test('a sequence is drafted, approved by a person and sent from the project send
   snap=plain(await sales.approve({id,expectedRevision:item.revision,acknowledged:true},'https://ryzevo.example'));item=snap.outreach[id];
   assert.equal(f.mails.length,1);assert.equal(item.state,'active');assert.equal(item.sentSteps,1);assert.equal(snap.pipeline[id].stage,'contacted');assert.equal(item.sends[0].state,'accepted');
   const mail=f.mails[0];assert.equal(mail.to,'info@gulus.example');assert.equal(mail.from.address,'hello@example.com');assert.equal(mail.subject,'Gülüş için kısa not');
+  assert.ok(!/https:\/\/(www\.)?example\.com/.test(String(mail.text||'')+String(mail.html||'')),'a project without a website signs off without the placeholder address');
   const link=/https:\/\/ryzevo\.example\/analiz#token=([A-Za-z0-9_-]{43})/.exec(mail.text);assert.ok(link,'the analysis link replaces the token');assert.ok(!mail.text.includes('{{analiz}}'));
   assert.match(mail.text,/https:\/\/ryzevo\.example\/unsubscribe\?token=rzvs1_/);assert.match(mail.headers['List-Unsubscribe'],/^<https:\/\/ryzevo\.example\/unsubscribe/);assert.equal(mail.headers['List-Unsubscribe-Post'],'List-Unsubscribe=One-Click');
   assert.match(mail.headers['X-SES-MESSAGE-TAGS'],new RegExp(`ryzevoOutreach=${item.id}, ryzevoAttempt=osend_`));assert.ok(mail.html.includes('<a href="https://ryzevo.example/analiz#token='));

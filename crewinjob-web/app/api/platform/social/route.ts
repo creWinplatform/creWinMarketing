@@ -8,6 +8,7 @@ import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
 import { socialPublishingEnabled } from '@/lib/platform/linkedin-publishing';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic = 'force-dynamic';
 export async function GET() {
   const access = await getPlatformAccess('connections.manage');
@@ -30,7 +31,7 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({ authorizationUrl: result.authorizationUrl }, { headers: { 'Cache-Control': 'private, no-store' } });
     response.cookies.set(LINKEDIN_BROWSER_COOKIE, result.browser, { httpOnly: true, sameSite: 'lax', secure: new URL(configuration.redirectUri).protocol === 'https:', path: '/api/platform/social/callback', maxAge: 600 });
     return response;
-  } catch (error) {
+  } catch (error) {logUnexpected('api/platform/social',error);
     return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'LinkedIn OAuth sunucuda yapılandırılmalı.' }, { status: error instanceof MarketingStoreError ? error.status : 503 });
   }
 }

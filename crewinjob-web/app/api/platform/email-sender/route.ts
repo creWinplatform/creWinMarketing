@@ -6,6 +6,7 @@ import {EmailSenders} from '@/lib/platform/email-sender';
 import {MarketingStoreError} from '@/lib/platform/marketing-store';
 import {hasSameRequestOrigin} from '@/lib/platform/request-origin';
 import {readAuthenticationJson} from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic';
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store'};
@@ -17,6 +18,6 @@ async function handle(request:NextRequest){
     const input=await readAuthenticationJson(request);if(!input||typeof input!=='object'||Array.isArray(input))throw new MarketingStoreError('Geçersiz gönderen isteği.');
     const value=input.action==='select'?await senders.select(input):input.action==='renew'?await senders.renew(input.expectedRevision):input.action==='verify'?await senders.verify(input.expectedRevision):input.action==='allow'?await senders.allow(input):input.action==='remove'?await senders.remove(input):null;
     if(!value)throw new MarketingStoreError('Geçersiz gönderen işlemi.');return NextResponse.json(value,{headers});
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Gönderen işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/email-sender',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Gönderen işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

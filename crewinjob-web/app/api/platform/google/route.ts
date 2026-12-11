@@ -6,6 +6,7 @@ import { googleConfiguration } from '@/lib/platform/google-client';
 import { credentialEncryptionKey } from '@/lib/platform/credential-key';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { callbackOnPanel, hasSameRequestOrigin } from '@/lib/platform/request-origin';
+import { logUnexpected } from '@/lib/platform/server-log';
 
 export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
@@ -29,7 +30,7 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({ authorizationUrl: result.authorizationUrl }, { headers: { 'Cache-Control': 'private, no-store' } });
     response.cookies.set(GOOGLE_BROWSER_COOKIE, result.browser, { httpOnly: true, sameSite: 'lax', secure: new URL(configuration.redirectUri).protocol === 'https:', path: '/api/platform/google/callback', maxAge: 600 });
     return response;
-  } catch (error) {
+  } catch (error) {logUnexpected('api/platform/google',error);
     return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'Google OAuth sunucuda yapılandırılmalı.' }, { status: error instanceof MarketingStoreError ? error.status : 503 });
   }
 }

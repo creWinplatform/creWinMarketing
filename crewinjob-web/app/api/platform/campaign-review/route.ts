@@ -6,6 +6,7 @@ import {MarketingStoreError} from '@/lib/platform/marketing-store';
 import {readAuthenticationJson} from '@/lib/platform/request-json';
 import {hasSameRequestOrigin} from '@/lib/platform/request-origin';
 import {credentialEncryptionKey} from '@/lib/platform/credential-key';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic';
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store'};
@@ -20,6 +21,6 @@ async function handle(request:NextRequest){
     if(input.action==='check')return NextResponse.json(await reviews.check(input.id,input.expectedDigest),{headers});
     if(input.action==='decide')return NextResponse.json(await reviews.decide(input.id,input),{headers});
     throw new MarketingStoreError('Geçersiz inceleme işlemi.');
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'İnceleme tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/campaign-review',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'İnceleme tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

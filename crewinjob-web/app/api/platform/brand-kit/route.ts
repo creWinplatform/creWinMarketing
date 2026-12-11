@@ -5,6 +5,7 @@ import { readBoundedJsonBytes } from '@/lib/platform/request-json';
 import { platformDatabase } from '@/lib/platform/database';
 import { MarketingStoreError } from '@/lib/platform/errors';
 import { BrandKits } from '@/lib/platform/brand-kit';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic = 'force-dynamic';
 
 // GET: the project's brand kit. PUT: save it (the logo travels as base64, at most 400 KB, so the body is bounded at 600 KB).
@@ -20,7 +21,7 @@ async function handle(request: NextRequest) {
     try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readBoundedJsonBytes(request, 600 * 1024))); } catch { throw new MarketingStoreError('Geçersiz istek.'); }
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new MarketingStoreError('Geçersiz istek.');
     return NextResponse.json(await kits.save(body as Record<string, unknown>), { headers });
-  } catch (error) {
+  } catch (error) {logUnexpected('api/platform/brand-kit',error);
     return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'Marka kiti şu anda yüklenemedi.' }, { status: error instanceof MarketingStoreError ? error.status : 500, headers });
   }
 }

@@ -6,6 +6,7 @@ import type { MarketingScope } from './marketing-store';
 import { recordAgencyCustomer } from './prospect-outreach';
 import { MarketingStoreError } from './errors';
 import { PlatformRepository } from './repository';
+import { realWebsite } from './site';
 import {
   EXPERT_FILE_MAX_BYTES, EXPERT_FILE_MIMES, EXPERT_FILES_PER_REQUEST, EXPERT_MAX_REVISIONS, EXPERT_PART_BYTES, EXPERT_SERVICES,
   type ExpertBrief, type ExpertFileMime, type ExpertNote, type ExpertRequestView, type ExpertService, type ExpertState, type ExpertsSnapshot, type PartnerCard, type PartnerProfileView,
@@ -133,7 +134,7 @@ export class Experts {
     const value = kit ? JSON.parse(kit.kit_json) as { colors?: Record<string, string>; font?: string; handle?: string; tagline?: string } : null;
     const goals = (project.goals as { label?: { tr?: string; en?: string } | string }[]).map(goal => typeof goal.label === 'string' ? goal.label : goal.label?.[tr ? 'tr' : 'en'] || '').filter(Boolean).slice(0, 5);
     const lines = [
-      `${tr ? 'Marka' : 'Brand'}: ${project.name} (${project.website})`,
+      `${tr ? 'Marka' : 'Brand'}: ${project.name}${realWebsite(project.website) ? ` (${realWebsite(project.website)})` : ''}`,
       value?.tagline ? `${tr ? 'Slogan' : 'Tagline'}: ${value.tagline}` : '',
       value?.handle ? `${tr ? 'Sosyal hesap' : 'Social handle'}: @${value.handle.replace(/^@/, '')}` : '',
       value?.colors ? `${tr ? 'Renkler' : 'Colours'}: ${Object.values(value.colors).join(', ')}` : '',
@@ -141,7 +142,7 @@ export class Experts {
       goals.length ? `${tr ? 'Hedefler' : 'Goals'}: ${goals.join('; ')}` : '',
       project.brandVoice ? `${tr ? 'Marka dili' : 'Brand voice'}: ${project.brandVoice.replace(/\s+/g, ' ').slice(0, 700)}` : '',
     ].filter(Boolean);
-    return { brand: lines.join('\n').slice(0, 1500), website: project.website, language: tr ? 'tr' : 'en' };
+    return { brand: lines.join('\n').slice(0, 1500), website: realWebsite(project.website), language: tr ? 'tr' : 'en' };
   }
   async create(raw: Record<string, unknown>) {
     await this.need('campaign.approve', 'Uzman talebini onay yetkisi olan ekip üyeleri gönderir.');
@@ -155,7 +156,7 @@ export class Experts {
       title: within(line(raw.title, 120), 3, 120, 'Başlık 3–120 karakter olmalı.'), details: within(text(raw.details, 2000), 20, 2000, 'İş tanımı 20–2000 karakter olmalı.'),
       deliverables: within(text(raw.deliverables, 600), 3, 600, 'Teslim edilecekleri yazın (en çok 600 karakter).'), dueDate: due, budgetNote: within(line(raw.budgetNote, 120), 0, 120, 'Bütçe notu en çok 120 karakter.'),
       brand: within(text(raw.brand, 1500), 0, 1500, 'Marka bilgisi en çok 1500 karakter.'), contact: within(line(raw.contact, 120), 5, 120, 'Size ulaşılacak iletişim bilgisini yazın (5–120 karakter).'),
-      website: project.website, language: project.language === 'en' ? 'en' : 'tr',
+      website: realWebsite(project.website), language: project.language === 'en' ? 'en' : 'tr',
     };
     return await this.db.transaction(async () => {
       const partner = await this.db.prepare('SELECT * FROM platform_partner_profiles WHERE project_id=? AND listed=1').get(String(raw.partnerId || '')) as ProfileRow | undefined;

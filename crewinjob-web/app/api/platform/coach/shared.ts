@@ -7,6 +7,7 @@ import { MarketingStoreError } from '@/lib/platform/errors';
 import type { CoachGenerator } from '@/lib/platform/coach';
 import type { AiVisibilitySource, GroundedGenerator } from '@/lib/platform/ai-visibility-types';
 import type { MarketingScope } from '@/lib/platform/marketing-store';
+import { logUnexpected } from '@/lib/platform/server-log';
 // Shared by the growth coach routes: session scope, same-origin writes, bounded JSON and the optional Gemini generator.
 export async function coachBody(request:NextRequest){
   let input:unknown;try{input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedJsonBytes(request,98304)));}catch{throw new MarketingStoreError('Geçersiz istek.');}
@@ -28,7 +29,7 @@ export function coachRoute(run:(scope:MarketingScope,request:NextRequest)=>Promi
     const access=await getRyzevoAccess();if(!access)return NextResponse.json({error:'Proje oturumu gerekli.'},{status:403,headers});
     if(request.method!=='GET'&&!hasSameRequestOrigin(request))return NextResponse.json({error:'İstek kaynağı geçersiz.'},{status:403,headers});
     return NextResponse.json(await run({subject:access.subject,organizationId:access.identity.organizationId,projectId:access.identity.projectId},request),{headers});
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Büyüme koçu şu anda yüklenemedi. Mevcut araçlarınızı kullanmaya devam edebilirsiniz.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}};
+  }catch(error){logUnexpected('api/platform/coach',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Büyüme koçu şu anda yüklenemedi. Mevcut araçlarınızı kullanmaya devam edebilirsiniz.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}};
 }
 // AI search visibility: the question is asked as a person would ask it, with Google Search grounding (Gemini 2 and
 // later), so the answer and its cited sources resemble what an assistant shows. The brand is never named in the prompt.

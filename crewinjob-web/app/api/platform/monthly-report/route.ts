@@ -5,6 +5,7 @@ import { MonthlyReports } from '@/lib/platform/monthly-report';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic',maxDuration=20;
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store'};
@@ -20,6 +21,6 @@ async function handle(request:NextRequest){
     if(input.action==='share')return NextResponse.json(await service.share(input),{headers});
     if(input.action==='revoke')return NextResponse.json(await service.revoke(input),{headers});
     throw new MarketingStoreError('Geçersiz rapor işlemi.');
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Rapor işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/monthly-report',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Rapor işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

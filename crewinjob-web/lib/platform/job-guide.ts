@@ -14,6 +14,7 @@ import { iysEnabled } from './iys-types';
 import { outreachIysState } from './iys';
 import { SesProvider } from './ses-provider';
 import { outreachSendEnabled } from './prospect-outreach';
+import { logUnexpected } from './server-log';
 
 const l = (tr: string, en: string): LocalizedText => ({ tr, en });
 const SOCIAL = "('linkedin','facebook','instagram','twitter','telegram')";
@@ -45,7 +46,7 @@ export async function jobGuide(db: Db, scope: MarketingScope): Promise<JobGuideV
   };
   const jobs: Omit<JobGuideItem, 'done' | 'total' | 'nextStepId' | 'complete' | 'relevance'>[] = [];
   const add = async (id: JobId, title: LocalizedText, outcome: LocalizedText, keywords: string[], build: () => Promise<{ steps: JobStep[]; badge?: JobGuideItem['badge'] }>) => {
-    try { const { steps, badge = null } = await build(); jobs.push({ id, title, outcome, keywords, steps, badge }); } catch { /* a job whose records cannot be read is left out, never shown half-checked */ }
+    try { const { steps, badge = null } = await build(); jobs.push({ id, title, outcome, keywords, steps, badge }); } catch (error) { logUnexpected(`job-guide:${id}`, error); /* a job whose records cannot be read is left out, never shown half-checked */ }
   };
   const connections = async (providers: string[]) => await count(`SELECT COUNT(*) n FROM platform_connections WHERE organization_id=? AND project_id=? AND active=1 AND provider IN (${providers.map(() => '?').join(',')})`, ...providers);
   const draft = async () => await count(`SELECT COUNT(*) n FROM platform_content_history WHERE organization_id=? AND project_id=? AND json_extract(payload,'$.platform') IN ${SOCIAL} AND COALESCE(LOWER(json_extract(payload,'$.starter')),'0') NOT IN ('1','true')`) > 0

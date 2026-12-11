@@ -6,6 +6,7 @@ import { WebPush } from '@/lib/platform/web-push';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic',maxDuration=15;
 // Phone notifications: the browser's push address is sent in the body only, never in the URL.
 async function handle(request:NextRequest){
@@ -20,6 +21,6 @@ async function handle(request:NextRequest){
     if(input.action==='subscribe')return NextResponse.json(await service.subscribe(input),{headers});
     if(input.action==='unsubscribe')return NextResponse.json(await service.unsubscribe(input),{headers});
     throw new MarketingStoreError('Geçersiz işlem.');
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Bildirim ayarı alınamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/push',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Bildirim ayarı alınamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

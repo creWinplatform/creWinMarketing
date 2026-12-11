@@ -36,10 +36,12 @@ test('asking records the answer, uses one AI credit and never turns a failure in
   competitors(f,['Moda Kafe']);const service=new AiVisibility(f.db,f.scope);
   await service.add({action:'add',question:'Kadıköy’de iyi kafeler hangileri?'});const id=(await service.read()).questions[0].id;
   await assert.rejects(service.ask({id},undefined),error=>error.status===503,'no grounded model, no question');
-  let view=await service.ask({id},answer('alpha ve Moda Kafe sakin mekanlar.',['example.com','moda.example']));
+  // The project's own site (example.com would be the no-website placeholder).
+  const project=(await f.repo.workspace(f.scope.subject,f.a.organizationId,f.a.projectId)).project;await f.repo.updateProject(f.scope.subject,f.a.organizationId,f.a.projectId,{name:project.name,website:'https://example.org',timezone:project.timezone,language:project.language,brandVoice:project.brandVoice||'',goals:project.goals});
+  let view=await service.ask({id},answer('alpha ve Moda Kafe sakin mekanlar.',['example.org','moda.example']));
   assert.equal(ai(f),1);
   let latest=view.questions[0].latest;assert.equal(latest.status,'ok');assert.equal(latest.brandMentioned,true);assert.equal(latest.siteCited,true);assert.deepEqual(plain(latest.competitors),['Moda Kafe']);
-  assert.deepEqual(plain(latest.sources.map(item=>item.domain)),['example.com','moda.example']);assert.equal(view.summary.mentioned,1);assert.equal(view.summary.cited,1);
+  assert.deepEqual(plain(latest.sources.map(item=>item.domain)),['example.org','moda.example']);assert.equal(view.summary.mentioned,1);assert.equal(view.summary.cited,1);
   await assert.rejects(service.ask({id},async()=>{throw new Error('provider down');}),error=>error.status===502);
   assert.equal(ai(f),1,'the failed ask is refunded');
   latest=(await service.read()).questions[0].latest;assert.equal(latest.status,'failed');assert.equal(latest.brandMentioned,null);

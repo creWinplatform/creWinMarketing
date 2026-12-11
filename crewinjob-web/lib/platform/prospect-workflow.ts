@@ -10,6 +10,7 @@ import { decryptCredentials, encryptCredentials } from './credential-envelope';
 import { emailAddress, publicEmailOrigin } from './email-safety';
 import { SIGNALS, type Signal } from './prospect-finder-types';
 import { PERSONAL_MAIL } from './prospect-sources-types';
+import { realWebsite } from './site';
 import {
   BOOKING_LIMITS, DEFAULT_BOOKING, PROPOSAL_LIMITS,
   type BookingSettings, type BookingSnapshot, type BookingView, type ProposalContent, type ProposalView, type PublicBooking, type PublicProposal,
@@ -107,7 +108,7 @@ export async function bookingTenant(db: Db, key: unknown): Promise<{ organizatio
 }
 export async function publicBooking(db: Db, key: unknown): Promise<PublicBooking | null> {
   const row = await bookingRow(db, key); if (!row) return null;
-  return { title: row.title, project: row.name, website: row.website, durationMin: Number(row.duration_min), timezone: row.timezone, slots: bookingSlots(settingsOf(row), row.timezone, await taken(db, row)), language: (row.language || 'tr') === 'en' ? 'en' : 'tr', ...await brand(db, row.organization_id, row.project_id), consumer: await consumerBooking(db, row) };
+  return { title: row.title, project: row.name, website: realWebsite(row.website), durationMin: Number(row.duration_min), timezone: row.timezone, slots: bookingSlots(settingsOf(row), row.timezone, await taken(db, row)), language: (row.language || 'tr') === 'en' ? 'en' : 'tr', ...await brand(db, row.organization_id, row.project_id), consumer: await consumerBooking(db, row) };
 }
 // A visitor books a time. The slot must still be free; the team gets a Calendar task and, when the address belongs to
 // a company in the pipeline, the company moves to "meeting".
@@ -248,7 +249,7 @@ export async function openProposal(db: Db, token: string, preview = false): Prom
   if (!row || !row.shared_at || row.revoked_at || !row.expires_at || row.expires_at <= now) return null;
   if (!preview) await db.prepare('UPDATE platform_prospect_proposals SET views=views+1,last_viewed_at=? WHERE id=?').run(now, row.id);
   const booking = await db.prepare('SELECT booking_key FROM platform_booking_settings WHERE organization_id=? AND project_id=? AND enabled=1').get(row.organization_id, row.project_id) as { booking_key: string } | undefined;
-  return { language: row.language === 'en' ? 'en' : 'tr', company: row.company, content: JSON.parse(row.content_json), createdAt: row.shared_at, sender: { name: row.name, website: row.website, ...await brand(db, row.organization_id, row.project_id) }, booking: booking ? bookingLink(booking.booking_key) : null };
+  return { language: row.language === 'en' ? 'en' : 'tr', company: row.company, content: JSON.parse(row.content_json), createdAt: row.shared_at, sender: { name: row.name, website: realWebsite(row.website), ...await brand(db, row.organization_id, row.project_id) }, booking: booking ? bookingLink(booking.booking_key) : null };
 }
 export async function bookingUrlFor(db: Db, scope: { organizationId: string; projectId: string }) {
   try { const row = await db.prepare('SELECT booking_key FROM platform_booking_settings WHERE organization_id=? AND project_id=? AND enabled=1').get(scope.organizationId, scope.projectId) as { booking_key: string } | undefined; return row ? bookingLink(row.booking_key) : null; } catch { return null; }

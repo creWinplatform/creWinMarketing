@@ -8,6 +8,7 @@ import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { queueIysUnsubscribe } from '@/lib/platform/email-recipients';
 import { isProspectUnsubscribe, processProspectUnsubscribe } from '@/lib/platform/prospect-outreach';
 import { credentialEncryptionKey } from '@/lib/platform/credential-key';
+import { logUnexpected } from '@/lib/platform/server-log';
 const privateHeaders={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow'};
 
 export const dynamic = 'force-dynamic';
@@ -64,7 +65,7 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json({ result });
   } catch (error) {
-    if(ryzevo){const invalid=error instanceof MarketingStoreError&&error.status===400;return NextResponse.json({error:invalid?INVALID_LINK:GENERIC_ERROR},{status:invalid?400:503,headers:privateHeaders});}
+    if(ryzevo){logUnexpected('api/unsubscribe',error);const invalid=error instanceof MarketingStoreError&&error.status===400;return NextResponse.json({error:invalid?INVALID_LINK:GENERIC_ERROR},{status:invalid?400:503,headers:privateHeaders});}
     const status = Number((error as { status?: number }).status || 0);
     console.error('[unsubscribe] ProcessUnsubscribe başarısız:', status || '-', error instanceof Error ? error.message : error);
     const clientError = status >= 400 && status < 500;

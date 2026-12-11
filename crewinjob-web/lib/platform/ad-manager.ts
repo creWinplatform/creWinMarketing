@@ -265,10 +265,11 @@ export class ProjectAds{
     const geo=targeting?.near?{custom_locations:[{latitude:targeting.near.lat,longitude:targeting.near.lng,radius:targeting.near.km,distance_unit:'kilometer'}]}:{countries};
     let campaignId='',adsetId='',error:string|null=null;
     try{
-      const campaign=await this.graph('POST',`${credentials.adAccountId}/campaigns`,credentials.accessToken,{name:row.name,objective:row.objective,status:'PAUSED',special_ad_categories:JSON.stringify(special),...(special.length?{special_ad_category_country:JSON.stringify(countries)}:{}),is_adset_budget_sharing_enabled:'false'});
+      const campaign=await this.graph('POST',`${credentials.adAccountId}/campaigns`,credentials.accessToken,{name:row.name,objective:whatsapp?'OUTCOME_ENGAGEMENT':row.objective,status:'PAUSED',special_ad_categories:JSON.stringify(special),...(special.length?{special_ad_category_country:JSON.stringify(countries)}:{}),is_adset_budget_sharing_enabled:'false'});
       campaignId=typeof campaign.id==='string'&&/^\d{1,25}$/.test(campaign.id)?campaign.id:'';if(!campaignId)throw new Error('no campaign');
-      const adset=await this.graph('POST',`${credentials.adAccountId}/adsets`,credentials.accessToken,{name:`${row.name} · Ad set`,campaign_id:campaignId,daily_budget:String(row.daily_budget_minor),billing_event:'IMPRESSIONS',optimization_goal:row.objective==='OUTCOME_TRAFFIC'?'LINK_CLICKS':row.objective==='OUTCOME_APP_PROMOTION'?'APP_INSTALLS':'REACH',bid_strategy:'LOWEST_COST_WITHOUT_CAP',...(row.objective==='OUTCOME_TRAFFIC'?{destination_type:whatsapp?'WHATSAPP':'WEBSITE'}:{}),
-        // Click-to-WhatsApp: the Page linked to the WhatsApp number.
+      const adset=await this.graph('POST',`${credentials.adAccountId}/adsets`,credentials.accessToken,{name:`${row.name} · Ad set`,campaign_id:campaignId,daily_budget:String(row.daily_budget_minor),billing_event:'IMPRESSIONS',optimization_goal:whatsapp?'CONVERSATIONS':row.objective==='OUTCOME_TRAFFIC'?'LINK_CLICKS':row.objective==='OUTCOME_APP_PROMOTION'?'APP_INSTALLS':'REACH',bid_strategy:'LOWEST_COST_WITHOUT_CAP',...(row.objective==='OUTCOME_TRAFFIC'?{destination_type:whatsapp?'WHATSAPP':'WEBSITE'}:{}),
+        // Click-to-WhatsApp: an engagement campaign that optimises for started conversations (Meta: OUTCOME_ENGAGEMENT +
+        // CONVERSATIONS, destination WHATSAPP), promoting the Page linked to the WhatsApp number. Stored here as a traffic plan.
         ...(whatsapp?{promoted_object:JSON.stringify({page_id:whatsapp.pageId})}:{}),
         // App installs: the promoted app (Meta's app id and its store address).
         ...(row.objective==='OUTCOME_APP_PROMOTION'&&app?.metaApplicationId?{promoted_object:JSON.stringify({application_id:app.metaApplicationId,object_store_url:app.storeUrl})}:{}),
@@ -369,7 +370,11 @@ export class ProjectAds{
     const latest=new Map<string,{value:number;observed_at:string}>();
     for(const row of await this.db.prepare('SELECT goal_id,stage_index,value,observed_at FROM platform_metric_entries WHERE organization_id=? AND project_id=? AND observed_at>=? ORDER BY observed_at DESC,id').all(...this.args(),since) as {goal_id:string;stage_index:number;value:number;observed_at:string}[]){const key=`${row.goal_id}:${row.stage_index}`;if(!latest.has(key))latest.set(key,row);}
     const list=goals.map(goal=>({id:goal.id,label:goal.label,stages:goal.stages.flatMap((label,index)=>{const row=latest.get(`${goal.id}:${index}`);return row?[{label,value:row.value,observedAt:row.observed_at,costMinor:row.value>0?Math.round(spendMinor/row.value):null}]:[];})})).filter(goal=>goal.stages.length);
-    return {currency:plans[0].currency,minorUnit:adMinorUnit(plans[0].currency),spendMinor,since,goals:list};
+    // Appointments from Ryzevo's booking page are results the team never has to type in; cancelled ones do not count.
+    const page=await this.db.prepare('SELECT enabled FROM platform_booking_settings WHERE organization_id=? AND project_id=?').get(...this.args()) as {enabled:number}|undefined;
+    const booked=Number((await this.db.prepare("SELECT COUNT(*) n FROM platform_bookings WHERE organization_id=? AND project_id=? AND state='booked' AND created_at>=?").get(...this.args(),since) as {n:number}).n);
+    const bookings=page?.enabled||booked?{count:booked,costMinor:booked>0?Math.round(spendMinor/booked):null}:null;
+    return {currency:plans[0].currency,minorUnit:adMinorUnit(plans[0].currency),spendMinor,since,bookings,goals:list};
   }
   private async apps(){
     try{return (await this.db.prepare('SELECT id,config_json FROM platform_mobile_apps WHERE organization_id=? AND project_id=? ORDER BY created_at').all(...this.args()) as {id:string;config_json:string}[]).map(row=>{const config=JSON.parse(row.config_json) as Record<string,unknown>;return {id:row.id,name:String(config.name||''),appleId:String(config.appleId||''),packageName:String(config.packageName||'')};});}catch{return [];}

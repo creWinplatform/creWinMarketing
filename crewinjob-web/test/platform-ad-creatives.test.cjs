@@ -158,7 +158,10 @@ test('creative figures: daily provider numbers per sent ad, the best click-throu
 }));
 
 test('Meta click-to-WhatsApp: the plan keeps the Page linked to WhatsApp, the ad set opens WhatsApp and the ad says “Send WhatsApp message”',env(async f=>{
-  const g=graph(),ads=()=>new ProjectAds(f.db,f.scope,KEY,g);await ads().connect({adAccountId:'123456',accessToken:TOKEN});await ads().setPolicy({dailyCapMinor:5000,monthlyCapMinor:60000,expectedRevision:0});
+  // Per-ad figures: a started WhatsApp conversation is the result of a chat plan.
+  const chatDays=[{date_start:new Date().toISOString().slice(0,10),impressions:'2000',clicks:'40',spend:'60.00',actions:[{action_type:'link_click',value:'40'},{action_type:'onsite_conversion.messaging_conversation_started_7d',value:'12'}]}];
+  const base=graph(),g=async(method,path,token,params={})=>/^\d+\/insights$/.test(path)?(base.calls.push({method,path,token,params}),{data:chatDays}):base(method,path,token,params);g.calls=base.calls;
+  const ads=()=>new ProjectAds(f.db,f.scope,KEY,g);await ads().connect({adAccountId:'123456',accessToken:TOKEN});await ads().setPolicy({dailyCapMinor:5000,monthlyCapMinor:60000,expectedRevision:0});
   const wa=(extra={})=>plan({name:'Clinic chats',linkUrl:'https://wa.me/905000000000',destination:'whatsapp',whatsappPageId:'112233445566',...extra});
   await assert.rejects(ads().savePlan(wa({whatsappPageId:'page'})),/Sayfası kimliğini/);
   await assert.rejects(ads().savePlan(wa({linkUrl:'https://example.com/ink'})),/wa\.me/);
@@ -168,7 +171,9 @@ test('Meta click-to-WhatsApp: the plan keeps the Page linked to WhatsApp, the ad
   const changed=(await ads().savePlan({...wa({whatsappPageId:'998877665544'}),id:item.id,expectedRevision:item.revision})).plans[0];assert.equal(changed.approved,false,'another Page needs a new approval');
   item=(await ads().approve({id:changed.id,expectedRevision:changed.revision})).plans[0];item=(await ads().create({id:item.id})).plans[0];assert.equal(item.state,'created');
   const adset=g.calls.find(call=>call.method==='POST'&&call.path.endsWith('/adsets')).params;
-  assert.equal(adset.destination_type,'WHATSAPP');assert.deepEqual(JSON.parse(adset.promoted_object),{page_id:'998877665544'});assert.equal(adset.optimization_goal,'LINK_CLICKS');
+  assert.equal(adset.destination_type,'WHATSAPP');assert.deepEqual(JSON.parse(adset.promoted_object),{page_id:'998877665544'});
+  assert.equal(adset.optimization_goal,'CONVERSATIONS','optimised for started conversations, not clicks');
+  assert.equal(g.calls.find(call=>call.method==='POST'&&call.path.endsWith('/campaigns')).params.objective,'OUTCOME_ENGAGEMENT');
   // A website plan stays as it was.
   const web=(await ads().savePlan(plan({name:'Site visits'}))).plans.find(row=>row.name==='Site visits');assert.equal(web.whatsapp,null);
   const creatives=new AdCreatives(f.db,f.scope,KEY,'meta',g);
@@ -180,4 +185,9 @@ test('Meta click-to-WhatsApp: the plan keeps the Page linked to WhatsApp, the ad
   const made=g.calls.slice(before).find(call=>call.path.endsWith('/adcreatives'));
   assert.deepEqual(plain(JSON.parse(made.params.object_story_spec)).link_data.call_to_action,{type:'WHATSAPP_MESSAGE',value:{app_destination:'WHATSAPP'}});
   assert.equal(JSON.parse(made.params.object_story_spec).link_data.link,'https://api.whatsapp.com/send');
+  const stats=(await creatives.refreshStats({planId:item.id})).creatives[0].stats;
+  assert.equal(stats.conversions,12,'started conversations are counted');assert.equal(stats.cpaMinor,500,'cost per conversation');
+  // A website plan on Meta keeps its traffic campaign and link clicks.
+  const site=(await ads().approve({id:web.id,expectedRevision:web.revision})).plans.find(row=>row.id===web.id),from=g.calls.length;await ads().create({id:site.id});
+  const created=g.calls.slice(from);assert.equal(created.find(call=>call.path.endsWith('/campaigns')).params.objective,'OUTCOME_TRAFFIC');assert.equal(created.find(call=>call.path.endsWith('/adsets')).params.optimization_goal,'LINK_CLICKS');
 }));

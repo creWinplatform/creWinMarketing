@@ -7,6 +7,7 @@ import { CHANNEL_CALLBACK, CHANNEL_PLATFORMS, channelConfiguration, channelConfi
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 
 export const dynamic='force-dynamic';
 // TikTok, Pinterest and YouTube: which ones this server is set up for, and starting an account connection.
@@ -28,5 +29,5 @@ export async function POST(request:NextRequest) {
     const response=NextResponse.json({authorizationUrl:result.authorizationUrl},{headers:{'Cache-Control':'private, no-store'}});
     response.cookies.set(CHANNEL_BROWSER_COOKIE,result.browser,{httpOnly:true,sameSite:'lax',secure:redirect.protocol==='https:',path:CHANNEL_CALLBACK,maxAge:600});
     return response;
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Kanal bağlantısı başlatılamadı.'},{status:error instanceof MarketingStoreError?error.status:400});}
+  }catch(error){logUnexpected('api/platform/channels',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Kanal bağlantısı başlatılamadı.'},{status:error instanceof MarketingStoreError?error.status:400});}
 }

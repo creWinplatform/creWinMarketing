@@ -17,6 +17,7 @@ import {SesProvider} from './ses-provider';
 import {linkTag,linkTrackingEnabled,tagOwnLinks} from './link-tracking';
 import {iysSendBlock} from './iys';
 import {iysEnabled} from './iys-types';
+import { realWebsite } from './site';
 
 type Receipt={content_digest:string;data_revision:string;counts_json:string;checked_at:string};
 type Review={id:number;content_digest:string;data_revision:string;decision:ReviewDecision;note:string;actor_id:string;created_at:string};
@@ -36,7 +37,7 @@ export class CampaignReviews {
     if(typeof id!=='string'||!id||id.length>120)throw new MarketingStoreError('Geçerli kampanya kimliği gerekli.');
     const campaign=await new ProjectMarketingStore(this.db,this.scope).campaign(id);
     if(!campaign)throw new MarketingStoreError('Kampanya bulunamadı.',404);
-    const website=(await this.repo().workspace(this.scope.subject,...this.args()))?.project.website||'';
+    const website=realWebsite((await this.repo().workspace(this.scope.subject,...this.args()))?.project.website);
     if(!website||!await linkTrackingEnabled(this.db,this.scope))return campaign;
     const tag=linkTag(this.scope,'campaign',campaign.id),text=tagOwnLinks(campaign.content.text||'',website,'email',tag,'email'),cta=tagOwnLinks(campaign.content.ctaUrl||'',website,'email',tag,'email');
     return text.tagged||cta.tagged?{...campaign,content:{...campaign.content,text:text.tagged?text.text:campaign.content.text,ctaUrl:cta.tagged?cta.text:campaign.content.ctaUrl}}:campaign;

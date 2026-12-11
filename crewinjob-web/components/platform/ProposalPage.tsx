@@ -33,6 +33,6 @@ export default function ProposalPage({ lang }: { lang: 'tr' | 'en' }) {
     </article>
     <div className="proposal-actions">{data.booking && <a className="booking-button" href={data.booking}><CalendarCheck size={16} aria-hidden="true" />{t('Görüşme planla', 'Book a meeting')}</a>}
       <button type="button" className="booking-button is-quiet" onClick={() => window.print()}><Printer size={16} aria-hidden="true" />{t('Yazdır / PDF', 'Print / PDF')}</button></div>
-    <footer className="analysis-foot"><p><strong>{data.sender.name}</strong> · <a href={data.sender.website} target="_blank" rel="noreferrer">{data.sender.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}</a></p></footer>
+    <footer className="analysis-foot"><p><strong>{data.sender.name}</strong>{data.sender.website && <> · <a href={data.sender.website} target="_blank" rel="noreferrer">{data.sender.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}</a></>}</p></footer>
   </main>;
 }

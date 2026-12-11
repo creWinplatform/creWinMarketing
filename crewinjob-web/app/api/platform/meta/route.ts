@@ -7,6 +7,7 @@ import { metaConfiguration } from '@/lib/platform/meta-client';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin, callbackOnPanel } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic = 'force-dynamic';
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
 export async function GET(request: NextRequest) {
@@ -21,7 +22,7 @@ export async function GET(request: NextRequest) {
   try {
     const oauth = new ProjectMetaOAuth(platformDatabase(), { subject: access.subject, organizationId: access.identity.organizationId, projectId: access.identity.projectId }, credentialEncryptionKey());
     return json({ configured, ...origin, selection: await oauth.list(cookie, request.nextUrl.searchParams.get('more') === 'true') });
-  } catch (error) { return json({ configured, ...origin, selection: null, error: error instanceof MarketingStoreError ? error.message : 'Meta sayfaları alınamadı.' }, error instanceof MarketingStoreError ? error.status : 400); }
+  } catch (error) { logUnexpected('api/platform/meta', error); return json({ configured, ...origin, selection: null, error: error instanceof MarketingStoreError ? error.message : 'Meta sayfaları alınamadı.' }, error instanceof MarketingStoreError ? error.status : 400); }
 }
 export async function POST(request: NextRequest) {
   if (!hasSameRequestOrigin(request)) return json({ error: 'İstek kaynağı geçersiz.' }, 403);
@@ -46,5 +47,5 @@ export async function POST(request: NextRequest) {
     response.cookies.set(META_BROWSER_COOKIE, result.browser, { httpOnly: true, sameSite: 'lax', secure: new URL(configuration.redirectUri).protocol === 'https:', path: '/api/platform/meta/callback', maxAge: 600 });
     response.cookies.set(META_SELECTION_COOKIE, '', { httpOnly: true, sameSite: 'lax', secure: new URL(configuration.redirectUri).protocol === 'https:', path: '/api/platform/meta', maxAge: 0 });
     return response;
-  } catch (error) { return json({ error: error instanceof MarketingStoreError ? error.message : 'Meta OAuth sunucuda yapılandırılmalı.' }, error instanceof MarketingStoreError ? error.status : 503); }
+  } catch (error) { logUnexpected('api/platform/meta', error); return json({ error: error instanceof MarketingStoreError ? error.message : 'Meta OAuth sunucuda yapılandırılmalı.' }, error instanceof MarketingStoreError ? error.status : 503); }
 }

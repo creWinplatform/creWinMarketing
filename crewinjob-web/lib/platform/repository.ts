@@ -183,7 +183,8 @@ export class PlatformRepository {
       const current = await this.workspace(actor, organizationId, projectId);
       if (!current || current.project.productPack !== 'standard') throw new Error('Legacy project configuration is managed by its existing adapter.');
       if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 160 || typeof input.brandVoice !== 'string' || input.brandVoice.length > 2000 || !['tr', 'en'].includes(input.language)) throw new Error('Invalid project settings.');
-      const website = new URL(input.website);
+      // An empty address keeps the placeholder: the business has no website (screens say so, nothing links to it).
+      const website = new URL(typeof input.website === 'string' && input.website.trim() ? input.website : NO_WEBSITE);
       if (!['https:', 'http:'].includes(website.protocol) || website.username || website.password) throw new Error('Invalid website.');
       new Intl.DateTimeFormat('en', { timeZone: input.timezone });
       const localized = (value: unknown) => {

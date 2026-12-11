@@ -7,6 +7,7 @@ import { readAuthenticationJson } from '@/lib/platform/request-json';
 import { MarketingStoreError } from '@/lib/platform/errors';
 import { GrowthCompass } from '@/lib/platform/guidance';
 import type { GuideId } from '@/lib/platform/guidance-catalog';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic';
 async function handle(request:NextRequest){const headers={'Cache-Control':'private, no-store'};try{
   const access=await getRyzevoAccess();if(!access)return NextResponse.json({error:'Proje oturumu gerekli.'},{status:403,headers});
@@ -19,5 +20,5 @@ async function handle(request:NextRequest){const headers={'Cache-Control':'priva
   else if(raw.action==='handoff')result=await compass.handoff(raw.provider as GuideId);
   else throw new MarketingStoreError('Geçersiz pusula işlemi.');
   return NextResponse.json(result,{headers});
-}catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Pusula şu anda yüklenemedi. Mevcut araçlarınız kullanılmaya devam edebilir.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}}
+}catch(error){logUnexpected('api/platform/compass',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Pusula şu anda yüklenemedi. Mevcut araçlarınız kullanılmaya devam edebilir.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}}
 export const GET=handle,POST=handle;

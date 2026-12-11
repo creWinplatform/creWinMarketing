@@ -6,6 +6,7 @@ import { SocialPublications } from '@/lib/platform/social-publications';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic',maxDuration=45;
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store'};
@@ -21,6 +22,6 @@ async function handle(request:NextRequest){
     if(input.action==='run')return NextResponse.json(await service.run(input.id),{headers});
     if(input.action==='cancel')return NextResponse.json(await service.cancel(input.id),{headers});
     throw new MarketingStoreError('Geçersiz yayın işlemi.');
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Sosyal yayın tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/publications',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Sosyal yayın tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

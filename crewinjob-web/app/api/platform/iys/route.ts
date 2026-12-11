@@ -13,6 +13,7 @@ import { whatsAppContactPhones } from '@/lib/platform/whatsapp';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
+import { logUnexpected } from '@/lib/platform/server-log';
 export const dynamic='force-dynamic',maxDuration=60;
 async function handle(request:NextRequest){
   const headers={'Cache-Control':'private, no-store'};
@@ -44,6 +45,6 @@ async function handle(request:NextRequest){
     if(input.action==='query'&&isLegacyScope(scope.organizationId,scope.projectId))return NextResponse.json(await service.query((await crewinKnownIysPhones(db,key)).map(value=>({channel:'MESAJ' as const,value}))),{headers});
     if(input.action==='query')return NextResponse.json(await service.query([...(await allowlistedEmails(db,scope,key)).map(value=>({channel:'EPOSTA' as const,value})),...(await whatsAppContactPhones(db,scope,key)).map(value=>({channel:'MESAJ' as const,value}))]),{headers});
     throw new MarketingStoreError('Geçersiz işlem.');
-  }catch(error){return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'İYS işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
+  }catch(error){logUnexpected('api/platform/iys',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'İYS işlemi tamamlanamadı.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}
 }
 export const GET=handle,POST=handle;

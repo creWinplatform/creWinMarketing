@@ -7,6 +7,7 @@ import { COACH_BANNED, coachObject, type CoachGenerator } from './coach';
 import { parseCoachJson, runCoachAi } from './coach-ai';
 import { SIGNALS, SIGNAL_KEYS, type SignalKey } from './prospect-finder-types';
 import { SEGMENT_LIMITS as LIMITS, segmentAdvice, type SegmentView, type SegmentsSnapshot } from './prospect-segments-types';
+import { realWebsite } from './site';
 
 // Sales assistant: customer groups (see prospect-segments-types.ts). A suggestion rests on what the project already
 // knows: the growth coach's customer profile and positioning, the competitors the team listed, and the sectors of the
@@ -176,7 +177,7 @@ export class ProspectSegments {
 Use ONLY the facts below; never name real companies, never invent numbers or results; no percentages in the text, no "guarantee", no links, addresses or phone numbers.
 Suggest ${LIMITS.suggestions} concrete customer groups. Each: "name" (at most ${LIMITS.name} characters, specific: a type of business plus a situation, e.g. "dental clinics without online booking"), "reason" (one sentence, at most 200 characters, why this group needs what we sell, based on the facts), "fit" (an integer 1-95, your honest estimate of fit; lower when the facts are thin), "keyword" (the business type to type into a Google Maps search, 1-4 words, e.g. "diş kliniği"), "signals" (0-3 keys from this list that, seen on their website, show the opportunity: ${SIGNAL_KEYS.map(key => `${key} (${SIGNALS[key].label[1]})`).join(', ')}).
 Do not repeat these existing groups: ${JSON.stringify(existing.map(row => row.name))}.
-Facts: ${JSON.stringify({ business: project.name, website: project.website, positioning, customerProfile: profile, pains: (basis.brief?.icp?.pains || []).slice(0, 5).map(item => line(item, 160)), competitors: basis.competitors.map(item => ({ name: line(item.name, 80), says: line(item.says, 200) })), approvedSectors: [...bySector].map(([sector, item]) => ({ sector, approved: item.count, won: item.won })) })}
+Facts: ${JSON.stringify({ business: project.name, website: realWebsite(project.website), positioning, customerProfile: profile, pains: (basis.brief?.icp?.pains || []).slice(0, 5).map(item => line(item, 160)), competitors: basis.competitors.map(item => ({ name: line(item.name, 80), says: line(item.says, 200) })), approvedSectors: [...bySector].map(([sector, item]) => ({ sector, approved: item.count, won: item.won })) })}
 Return JSON only: {"segments":[{"name":"...","reason":"...","fit":0,"keyword":"...","signals":["..."]}]}`;
     return await runCoachAi(this.db, this.scope, generator, prompt, output => {
       const list = coachObject(parseCoachJson(output)).segments, fail = () => new MarketingStoreError('AI önerisi kurallara uymadı. Grubu kendiniz ekleyebilir veya tekrar deneyebilirsiniz.', 422);
