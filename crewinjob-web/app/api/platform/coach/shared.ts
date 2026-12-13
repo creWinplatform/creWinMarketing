@@ -24,12 +24,13 @@ export const coachGemini=(maxOutputTokens=6000):CoachGenerator|undefined=>{
   return async prompt=>{const {response}=await model.generateContent(prompt,{timeout:30000}),meta=response.usageMetadata as {promptTokenCount?:number;candidatesTokenCount?:number;thoughtsTokenCount?:number;totalTokenCount?:number}|undefined;
     return {text:response.text(),usage:meta?{provider:'gemini',model:modelId,prompt:meta.promptTokenCount??0,output:meta.candidatesTokenCount??0,thinking:meta.thoughtsTokenCount??0,total:meta.totalTokenCount??0}:null};};
 };
-export function coachRoute(run:(scope:MarketingScope,request:NextRequest)=>Promise<unknown>){
+// Unexpected errors are logged under the route's own path (30 routes share this wrapper).
+export function coachRoute(run:(scope:MarketingScope,request:NextRequest)=>Promise<unknown>,where?:string){
   return async (request:NextRequest)=>{const headers={'Cache-Control':'private, no-store'};try{
     const access=await getRyzevoAccess();if(!access)return NextResponse.json({error:'Proje oturumu gerekli.'},{status:403,headers});
     if(request.method!=='GET'&&!hasSameRequestOrigin(request))return NextResponse.json({error:'İstek kaynağı geçersiz.'},{status:403,headers});
     return NextResponse.json(await run({subject:access.subject,organizationId:access.identity.organizationId,projectId:access.identity.projectId},request),{headers});
-  }catch(error){logUnexpected('api/platform/coach',error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Büyüme koçu şu anda yüklenemedi. Mevcut araçlarınızı kullanmaya devam edebilirsiniz.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}};
+  }catch(error){logUnexpected(where||request.nextUrl.pathname.replace(/^\//,''),error);return NextResponse.json({error:error instanceof MarketingStoreError?error.message:'Büyüme koçu şu anda yüklenemedi. Mevcut araçlarınızı kullanmaya devam edebilirsiniz.'},{status:error instanceof MarketingStoreError?error.status:400,headers});}};
 }
 // AI search visibility: the question is asked as a person would ask it, with Google Search grounding (Gemini 2 and
 // later), so the answer and its cited sources resemble what an assistant shows. The brand is never named in the prompt.

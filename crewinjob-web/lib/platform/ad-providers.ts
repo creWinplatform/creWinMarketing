@@ -194,6 +194,17 @@ export const planApp=(plan:{app_json?:string|null})=>{const value=plan.app_json?
 // number in the same column as an app plan's app; both are part of the approved content.
 export const planMessaging=(plan:{app_json?:string|null}):{pageId:string}|null=>{const value=plan.app_json?JSON.parse(plan.app_json) as {whatsapp?:{pageId?:unknown}}:null;return typeof value?.whatsapp?.pageId==='string'?{pageId:value.whatsapp.pageId}:null;};
 export const isWhatsAppLink=(url:string)=>/^https:\/\/(wa\.me|api\.whatsapp\.com)\//i.test(url);
+// Lead ads (Meta instant forms): the person fills a short form inside Facebook or Instagram; the Page owns the form and
+// the business's privacy notice is linked from it. Meta's lead ads use this fixed link in the ad itself.
+export const LEAD_QUESTIONS=['FULL_NAME','PHONE','EMAIL','CITY'] as const;
+export type LeadQuestion=typeof LEAD_QUESTIONS[number];
+export type LeadFormPlan={pageId:string;privacyUrl:string;questions:LeadQuestion[]};
+export const LEAD_FORM_LINK='https://fb.me/';
+export const planLeadForm=(plan:{app_json?:string|null}):LeadFormPlan|null=>{
+  const value=plan.app_json?JSON.parse(plan.app_json) as {leadForm?:{pageId?:unknown;privacyUrl?:unknown;questions?:unknown}}:null,form=value?.leadForm;
+  if(typeof form?.pageId!=='string'||typeof form.privacyUrl!=='string'||!Array.isArray(form.questions))return null;
+  return {pageId:form.pageId,privacyUrl:form.privacyUrl,questions:LEAD_QUESTIONS.filter(item=>(form.questions as unknown[]).includes(item))};
+};
 
 // TikTok Marketing API (v1.3). The campaign is created DISABLE with its daily budget; ad groups and ads are added by
 // the team in TikTok Ads Manager. The token is a long-lived Business API access token for the advertiser.

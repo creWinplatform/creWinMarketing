@@ -1,0 +1,76 @@
+# Ryzevo web: every push and pull request runs the same checks as a local batch release.
+#   checks       type check, unit suite (SQLite), translations, production build
+#   sql-server   smoke flows and the SQL audit on a throwaway SQL Server (the live database is never touched)
+name: web-ci
+
+on:
+  push:
+    branches: [main]
+    paths: ['crewinjob-web/**', '.github/workflows/web-ci.yml']
+  pull_request:
+    paths: ['crewinjob-web/**', '.github/workflows/web-ci.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: web-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: crewinjob-web
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crewinjob-web/package-lock.json
+      - run: npm ci
+      - name: Type check
+        run: npx tsc --noEmit -p .
+      - name: Unit suite
+        run: npm run test:platform
+      - name: Translations
+        run: npm run test:i18n
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+
+  sql-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          # A throwaway container that lives only for this job; the password never leaves the runner.
+          MSSQL_SA_PASSWORD: Ci-${{ github.run_id }}-${{ github.run_attempt }}-Rz!
+        ports:
+          - 14330:1433
+    env:
+      RELEASE_CHECK_SETTINGS: ${{ github.workspace }}/ci-appsettings.Test.json
+      CI_SA_PASSWORD: Ci-${{ github.run_id }}-${{ github.run_attempt }}-Rz!
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crewinjob-web/package-lock.json
+      - run: npm ci
+      - name: Test settings
+        run: node -e "require('fs').writeFileSync(process.env.RELEASE_CHECK_SETTINGS, JSON.stringify({ConnectionStrings:{Platform:'Server=127.0.0.1,14330;Database=RyzevoTest;User Id=sa;Password='+process.env.CI_SA_PASSWORD+';Encrypt=False;TrustServerCertificate=True'}}))"
+      - name: Wait for SQL Server
+        run: node scripts/mssql-wait.cjs
+      - name: Release check (smoke flows + SQL audit)
+        run: npm run db:release-check

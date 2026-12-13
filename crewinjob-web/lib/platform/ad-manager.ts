@@ -7,19 +7,20 @@ import { PlatformRepository } from './repository';
 import { MarketingStoreError, type MarketingScope } from './marketing-store';
 import { decryptCredentials, encryptCredentials } from './credential-envelope';
 import { AD_LIMITS, AD_OBJECTIVES, AD_SPECIAL_CATEGORIES, type AdPlanState, type AdPlanView, type AdTargeting, type AdsSnapshot } from './ad-types';
-import { AD_CONNECTION, GoogleAdsClient, LinkedInAdsClient, TikTokAdsClient, AppleSearchAdsClient, appleSearchToken, normalizeAppleSearch, tiktokAdvertiserId, planApp, planGeo, planMessaging, isWhatsAppLink, type AppleSearchCredentials, type PlanApp, adHttp, googleAdsConfigured, googleCustomerId, linkedInAccountId, type AdHttp, type AdProvider, type ProviderPlan } from './ad-providers';
+import { AD_CONNECTION, GoogleAdsClient, LinkedInAdsClient, TikTokAdsClient, AppleSearchAdsClient, appleSearchToken, normalizeAppleSearch, tiktokAdvertiserId, planApp, planGeo, planMessaging, isWhatsAppLink, planLeadForm, LEAD_QUESTIONS, LEAD_FORM_LINK, type LeadFormPlan, type AppleSearchCredentials, type PlanApp, adHttp, googleAdsConfigured, googleCustomerId, linkedInAccountId, type AdHttp, type AdProvider, type ProviderPlan } from './ad-providers';
 import { refreshGoogleCredentials } from './google-client';
 import type { StoredCredentials } from './credential-envelope';
+import { realWebsite } from './site';
 
 type AdCredentials={accessToken:string;refreshToken:string;adAccountId:string;currency:string;name:string;status:number|string|null;timezone:string|null;checkedAt:string;googleOAuth?:boolean;expiresAt?:number;apple?:AppleSearchCredentials};
 const PROVIDER_NAME:Record<AdProvider,string>={meta:'Meta',google:'Google Ads',linkedin:'LinkedIn',tiktok:'TikTok',apple_search:'Apple Search Ads'};
-export type AdPlanRow={app_json:string|null;id:string;provider:AdProvider;connection_id:string;name:string;objective:typeof AD_OBJECTIVES[number];special_category:typeof AD_SPECIAL_CATEGORIES[number];daily_budget_minor:number;currency:string;start_date:string;end_date:string;countries_json:string;link_url:string;state:AdPlanState;digest:string;approved_by:string|null;approved_digest:string|null;approved_at:string|null;provider_campaign_id:string|null;provider_adset_id:string|null;last_error:string|null;spend_minor:number|null;spend_checked_at:string|null;impressions:number|null;clicks:number|null;revision:number;updated_at:string};
+export type AdPlanRow={app_json:string|null;lead_form_id?:string|null;leads_synced_at?:string|null;id:string;provider:AdProvider;connection_id:string;name:string;objective:typeof AD_OBJECTIVES[number];special_category:typeof AD_SPECIAL_CATEGORIES[number];daily_budget_minor:number;currency:string;start_date:string;end_date:string;countries_json:string;link_url:string;state:AdPlanState;digest:string;approved_by:string|null;approved_digest:string|null;approved_at:string|null;provider_campaign_id:string|null;provider_adset_id:string|null;last_error:string|null;spend_minor:number|null;spend_checked_at:string|null;impressions:number|null;clicks:number|null;revision:number;updated_at:string};
 type Plan=AdPlanRow;
 // One Graph API call. The token travels only in the Authorization header; the host is fixed.
 export type AdGraph=(method:'GET'|'POST',path:string,token:string,params?:Record<string,string>)=>Promise<Record<string,unknown>>;
 const version=()=>{const value=process.env.PLATFORM_META_ADS_GRAPH_VERSION||'v25.0';return /^v\d{1,3}\.\d$/.test(value)?value:'v25.0';};
 export const metaAdsGraph:AdGraph=async(method,path,token,params={})=>{
-  if(!/^(act_\d{1,20}|\d{1,25})(\/(campaigns|adsets|insights|adimages|adcreatives|ads|advideos))?$/.test(path))throw new Error('Invalid ad path.');
+  if(!/^(act_\d{1,20}|\d{1,25})(\/(campaigns|adsets|insights|adimages|adcreatives|ads|advideos|leadgen_forms|leads))?$/.test(path))throw new Error('Invalid ad path.');
   const url=new URL(`https://graph.facebook.com/${version()}/${path}`);if(method==='GET')for(const [key,value] of Object.entries(params))url.searchParams.set(key,value);
   const response=await fetch(url,{method,headers:{Authorization:`Bearer ${token}`,Accept:'application/json',...(method==='POST'?{'Content-Type':'application/x-www-form-urlencoded'}:{})},body:method==='POST'?new URLSearchParams(params):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(12000)});
   const text=await response.text();let payload:Record<string,unknown>={};try{payload=JSON.parse(text.slice(0,65536));}catch{payload={};}
@@ -162,7 +163,7 @@ export class ProjectAds{
     const countries=Array.isArray(raw.countries)?[...new Set(raw.countries.map(item=>String(item).trim().toUpperCase()))]:[];
     if(!countries.length||countries.length>AD_LIMITS.countries||!countries.every(item=>COUNTRY.test(item)))throw new MarketingStoreError('1–10 geçerli ülke kodu girin (ör. TR).');
     const targeting=this.targeting(raw.targeting,raw.objective,category);
-    let link:URL;try{link=new URL(String(raw.linkUrl));}catch{throw new MarketingStoreError('Geçerli bir https hedef bağlantısı girin.');}
+    let link:URL;try{link=new URL(String(raw.destination==='lead_form'?LEAD_FORM_LINK:raw.linkUrl));}catch{throw new MarketingStoreError('Geçerli bir https hedef bağlantısı girin.');}
     if(link.protocol!=='https:'||link.username||link.password||link.href.length>1000)throw new MarketingStoreError('Geçerli bir https hedef bağlantısı girin.');
     // Click-to-WhatsApp (Meta traffic plans): the ad opens a chat with the number linked to the Facebook Page.
     let whatsapp:{pageId:string}|null=null;
@@ -172,7 +173,19 @@ export class ProjectAds{
       if(!isWhatsAppLink(link.href))throw new MarketingStoreError('WhatsApp sohbeti için hedef bağlantı https://wa.me/… biçiminde olmalı.');
       whatsapp={pageId};
     }
-    return {name,objective:raw.objective as typeof AD_OBJECTIVES[number],special_category:category as typeof AD_SPECIAL_CATEGORIES[number],daily_budget_minor:budget as number,currency,start_date:start,end_date:end,countries_json:JSON.stringify(targeting?{countries,...targeting}:countries),link_url:link.href,connection_id:connectionId,app_json:app?JSON.stringify(app):whatsapp?JSON.stringify({whatsapp}):null};
+    // Lead ads (Meta): an instant form on the Page instead of a destination address; the ad links to Meta's fixed fb.me.
+    let leadForm:LeadFormPlan|null=null;
+    if(raw.destination==='lead_form'){
+      if(this.provider!=='meta'||raw.objective!=='OUTCOME_TRAFFIC')throw new MarketingStoreError('Form reklamı yalnız Meta site trafiği planlarında seçilebilir.',409);
+      const value=(raw.leadForm&&typeof raw.leadForm==='object'?raw.leadForm:{}) as {pageId?:unknown;privacyUrl?:unknown;questions?:unknown};
+      const pageId=typeof value.pageId==='string'?value.pageId.trim():'';if(!/^\d{5,25}$/.test(pageId))throw new MarketingStoreError('Formun açılacağı Facebook Sayfası kimliğini (yalnız rakam) girin.');
+      let privacy:URL;try{privacy=new URL(String(value.privacyUrl||''));}catch{throw new MarketingStoreError('Form için gizlilik / aydınlatma metninizin https adresini girin.');}
+      if(privacy.protocol!=='https:'||privacy.username||privacy.password||privacy.href.length>500)throw new MarketingStoreError('Form için gizlilik / aydınlatma metninizin https adresini girin.');
+      const questions=Array.isArray(value.questions)?LEAD_QUESTIONS.filter(item=>(value.questions as unknown[]).includes(item)):[];
+      if(!questions.includes('FULL_NAME')||!(questions.includes('PHONE')||questions.includes('EMAIL')))throw new MarketingStoreError('Form en az ad soyad ile telefon veya e-posta sormalı.');
+      leadForm={pageId,privacyUrl:privacy.href,questions};link=new URL(LEAD_FORM_LINK);
+    }
+    return {name,objective:raw.objective as typeof AD_OBJECTIVES[number],special_category:category as typeof AD_SPECIAL_CATEGORIES[number],daily_budget_minor:budget as number,currency,start_date:start,end_date:end,countries_json:JSON.stringify(targeting?{countries,...targeting}:countries),link_url:link.href,connection_id:connectionId,app_json:app?JSON.stringify(app):whatsapp?JSON.stringify({whatsapp}):leadForm?JSON.stringify({leadForm}):null};
   }
   // Local targeting: a circle of 1–80 km around a point (Meta and Google Search) and an age range (Meta). Meta's special ad
   // categories do not allow narrow age or location targeting, so they keep whole countries.
@@ -225,7 +238,7 @@ export class ProjectAds{
   async planAccess(id:unknown){
     await this.authorize('manage');const row=await this.row(id);if(!row.provider_campaign_id)throw new MarketingStoreError('Plan reklam sağlayıcısında oluşturulmamış.',409);
     const {connection,credentials}=await this.credentials(row.connection_id);
-    return {plan:{id:row.id,name:row.name,objective:row.objective,link_url:row.link_url,provider_adset_id:row.provider_adset_id,provider_campaign_id:row.provider_campaign_id,app:planApp(row),whatsapp:planMessaging(row),approved:await this.approvedNow(row),currency:row.currency,daily_budget_minor:row.daily_budget_minor,start_date:row.start_date,end_date:row.end_date,countries:planGeo(row.countries_json).countries},adAccountId:credentials.adAccountId,token:this.provider==='meta'?credentials.accessToken:await this.token(connection,credentials)};
+    return {plan:{id:row.id,name:row.name,objective:row.objective,link_url:row.link_url,provider_adset_id:row.provider_adset_id,provider_campaign_id:row.provider_campaign_id,app:planApp(row),whatsapp:planMessaging(row),leadForm:(form=>form?{...form,formId:row.lead_form_id||null}:null)(planLeadForm(row)),approved:await this.approvedNow(row),currency:row.currency,daily_budget_minor:row.daily_budget_minor,start_date:row.start_date,end_date:row.end_date,countries:planGeo(row.countries_json).countries},adAccountId:credentials.adAccountId,token:this.provider==='meta'?credentials.accessToken:await this.token(connection,credentials)};
   }
   protected async row(id:unknown){const row=typeof id==='string'?await this.db.prepare('SELECT * FROM platform_ad_plans WHERE id=? AND organization_id=? AND project_id=? AND provider=?').get(id,...this.args(),this.provider) as Plan|undefined:undefined;if(!row)throw new MarketingStoreError('Reklam planı bulunamadı.',404);return row;}
   protected async approvedNow(row:Plan){return row.approved_digest===row.digest&&Boolean(row.approved_by&&await this.repo.can(row.approved_by,...this.args(),'campaign.approve'));}
@@ -260,17 +273,29 @@ export class ProjectAds{
         await this.db.prepare("UPDATE platform_ad_plans SET state=?,provider_campaign_id=?,provider_adset_id=?,last_error=?,revision=revision+1,updated_at=? WHERE id=? AND state='creating'").run(error?'failed':'created',campaignId,groupId,error,now,row.id);
         await this.audit(error?'ads.plan.create_failed':'ads.plan.created');return await this.read();});
     }
-    const {countries,targeting}=planGeo(row.countries_json),special=row.special_category==='NONE'?[]:[row.special_category],app=planApp(row),whatsapp=planMessaging(row);
+    const {countries,targeting}=planGeo(row.countries_json),special=row.special_category==='NONE'?[]:[row.special_category],app=planApp(row),whatsapp=planMessaging(row),leadForm=planLeadForm(row);
     // A local plan reaches the circle around its point; the age range narrows either.
     const geo=targeting?.near?{custom_locations:[{latitude:targeting.near.lat,longitude:targeting.near.lng,radius:targeting.near.km,distance_unit:'kilometer'}]}:{countries};
-    let campaignId='',adsetId='',error:string|null=null;
-    try{
-      const campaign=await this.graph('POST',`${credentials.adAccountId}/campaigns`,credentials.accessToken,{name:row.name,objective:whatsapp?'OUTCOME_ENGAGEMENT':row.objective,status:'PAUSED',special_ad_categories:JSON.stringify(special),...(special.length?{special_ad_category_country:JSON.stringify(countries)}:{}),is_adset_budget_sharing_enabled:'false'});
+    let campaignId='',adsetId='',error:string|null=null,formId=row.lead_form_id||'';
+    // Lead ads: the instant form is made on the Page first (with the Page's own token, which the account's access can read
+    // when its user advertises on the Page); a retry after a failure reuses the form already made.
+    if(leadForm&&!formId)try{
+      const page=await this.graph('GET',leadForm.pageId,credentials.accessToken,{fields:'access_token'}),pageToken=typeof page.access_token==='string'?page.access_token:'';if(!pageToken)throw new Error('no page token');
+      const site=realWebsite((await this.repo.workspace(this.scope.subject,...this.args()))?.project.website),english=(await this.repo.workspace(this.scope.subject,...this.args()))?.project.language==='en';
+      const form=await this.graph('POST',`${leadForm.pageId}/leadgen_forms`,pageToken,{name:`${row.name} · Form`.slice(0,100),questions:JSON.stringify(leadForm.questions.map(type=>({type}))),
+        privacy_policy:JSON.stringify({url:leadForm.privacyUrl,link_text:english?'Privacy notice':'Aydınlatma metni'}),block_display_for_non_targeted_viewer:'true',...(site?{follow_up_action_url:site}:{})});
+      formId=typeof form.id==='string'&&/^\d{1,25}$/.test(form.id)?form.id:'';if(!formId)throw new Error('no form');
+      await this.db.prepare('UPDATE platform_ad_plans SET lead_form_id=? WHERE id=?').run(formId,row.id);
+    }catch{error='Meta’da form oluşturulamadı. Sayfa kimliğini, erişim anahtarının sayfa izinlerini (pages_manage_ads, leads_retrieval) ve sayfadaki reklamveren rolünü kontrol edin.';}
+    if(!error)try{
+      const campaign=await this.graph('POST',`${credentials.adAccountId}/campaigns`,credentials.accessToken,{name:row.name,objective:whatsapp?'OUTCOME_ENGAGEMENT':leadForm?'OUTCOME_LEADS':row.objective,status:'PAUSED',special_ad_categories:JSON.stringify(special),...(special.length?{special_ad_category_country:JSON.stringify(countries)}:{}),is_adset_budget_sharing_enabled:'false'});
       campaignId=typeof campaign.id==='string'&&/^\d{1,25}$/.test(campaign.id)?campaign.id:'';if(!campaignId)throw new Error('no campaign');
-      const adset=await this.graph('POST',`${credentials.adAccountId}/adsets`,credentials.accessToken,{name:`${row.name} · Ad set`,campaign_id:campaignId,daily_budget:String(row.daily_budget_minor),billing_event:'IMPRESSIONS',optimization_goal:whatsapp?'CONVERSATIONS':row.objective==='OUTCOME_TRAFFIC'?'LINK_CLICKS':row.objective==='OUTCOME_APP_PROMOTION'?'APP_INSTALLS':'REACH',bid_strategy:'LOWEST_COST_WITHOUT_CAP',...(row.objective==='OUTCOME_TRAFFIC'?{destination_type:whatsapp?'WHATSAPP':'WEBSITE'}:{}),
+      const adset=await this.graph('POST',`${credentials.adAccountId}/adsets`,credentials.accessToken,{name:`${row.name} · Ad set`,campaign_id:campaignId,daily_budget:String(row.daily_budget_minor),billing_event:'IMPRESSIONS',optimization_goal:whatsapp?'CONVERSATIONS':leadForm?'LEAD_GENERATION':row.objective==='OUTCOME_TRAFFIC'?'LINK_CLICKS':row.objective==='OUTCOME_APP_PROMOTION'?'APP_INSTALLS':'REACH',bid_strategy:'LOWEST_COST_WITHOUT_CAP',...(row.objective==='OUTCOME_TRAFFIC'?{destination_type:whatsapp?'WHATSAPP':leadForm?'ON_AD':'WEBSITE'}:{}),
         // Click-to-WhatsApp: an engagement campaign that optimises for started conversations (Meta: OUTCOME_ENGAGEMENT +
         // CONVERSATIONS, destination WHATSAPP), promoting the Page linked to the WhatsApp number. Stored here as a traffic plan.
         ...(whatsapp?{promoted_object:JSON.stringify({page_id:whatsapp.pageId})}:{}),
+        // Lead ads: OUTCOME_LEADS + LEAD_GENERATION, the form opens on Meta (ON_AD), promoting the Page that owns the form.
+        ...(leadForm?{promoted_object:JSON.stringify({page_id:leadForm.pageId})}:{}),
         // App installs: the promoted app (Meta's app id and its store address).
         ...(row.objective==='OUTCOME_APP_PROMOTION'&&app?.metaApplicationId?{promoted_object:JSON.stringify({application_id:app.metaApplicationId,object_store_url:app.storeUrl})}:{}),
         start_time:`${row.start_date}T00:00:00+0000`,end_time:`${row.end_date}T23:59:59+0000`,targeting:JSON.stringify({geo_locations:geo,age_min:targeting?.ageMin??18,age_max:targeting?.ageMax??65}),status:'PAUSED'});
@@ -359,7 +384,7 @@ export class ProjectAds{
     const rows=await this.db.prepare("SELECT * FROM platform_ad_plans WHERE organization_id=? AND project_id=? AND provider=? ORDER BY CASE state WHEN 'active' THEN 0 WHEN 'created' THEN 1 WHEN 'paused' THEN 2 WHEN 'approved' THEN 3 WHEN 'draft' THEN 4 ELSE 5 END,updated_at DESC").all(...this.args(),this.provider) as Plan[];
     return {account,policy:policy?{currency:policy.currency,dailyCapMinor:policy.daily_cap_minor,monthlyCapMinor:policy.monthly_cap_minor,revision:policy.revision,updatedAt:policy.updated_at}:null,minorUnit:adMinorUnit(account?.currency||policy?.currency||'USD'),
       plans:await mapSeries(rows, async (row):Promise<AdPlanView>=>({id:row.id,name:row.name,objective:row.objective,specialCategory:row.special_category,dailyBudgetMinor:row.daily_budget_minor,currency:row.currency,startDate:row.start_date,endDate:row.end_date,days:days(row.start_date,row.end_date),totalMinor:row.daily_budget_minor*days(row.start_date,row.end_date),
-        countries:planGeo(row.countries_json).countries,targeting:planGeo(row.countries_json).targeting,linkUrl:row.link_url,app:planApp(row),whatsapp:planMessaging(row),state:row.state,approved:await this.approvedNow(row),approvedAt:row.approved_at,providerCampaignId:row.provider_campaign_id,lastError:row.last_error,spendMinor:row.spend_minor,impressions:row.impressions,clicks:row.clicks,spendCheckedAt:row.spend_checked_at,revision:row.revision,updatedAt:row.updated_at})),
+        countries:planGeo(row.countries_json).countries,targeting:planGeo(row.countries_json).targeting,linkUrl:row.link_url,app:planApp(row),whatsapp:planMessaging(row),leadForm:(form=>form?{...form,formId:row.lead_form_id||null,syncedAt:row.leads_synced_at||null}:null)(planLeadForm(row)),state:row.state,approved:await this.approvedNow(row),approvedAt:row.approved_at,providerCampaignId:row.provider_campaign_id,lastError:row.last_error,spendMinor:row.spend_minor,impressions:row.impressions,clicks:row.clicks,spendCheckedAt:row.spend_checked_at,revision:row.revision,updatedAt:row.updated_at})),
       plannedActiveMinor:await this.plannedActive(),launchEnabled:adsLaunchEnabled(),canWrite:await this.can('content.write'),canManage:await this.manager(),canApprove:await this.can('campaign.approve'),
       provider:this.provider,pendingVerification,providerReady:this.provider!=='google'||googleAdsConfigured(),apps:await this.apps(),results:await this.results()};
   }
@@ -374,7 +399,12 @@ export class ProjectAds{
     const page=await this.db.prepare('SELECT enabled FROM platform_booking_settings WHERE organization_id=? AND project_id=?').get(...this.args()) as {enabled:number}|undefined;
     const booked=Number((await this.db.prepare("SELECT COUNT(*) n FROM platform_bookings WHERE organization_id=? AND project_id=? AND state='booked' AND created_at>=?").get(...this.args(),since) as {n:number}).n);
     const bookings=page?.enabled||booked?{count:booked,costMinor:booked>0?Math.round(spendMinor/booked):null}:null;
-    return {currency:plans[0].currency,minorUnit:adMinorUnit(plans[0].currency),spendMinor,since,bookings,goals:list};
+    // Forms filled in Meta lead ads (ad-leads.ts); before db:upgrade adds schema 88 there is no table and no line.
+    const leads=await (async()=>{try{
+      const forms=Number((await this.db.prepare("SELECT COUNT(*) n FROM platform_ad_plans WHERE organization_id=? AND project_id=? AND lead_form_id IS NOT NULL").get(...this.args()) as {n:number}).n);
+      const got=Number((await this.db.prepare('SELECT COUNT(*) n FROM platform_ad_leads WHERE organization_id=? AND project_id=? AND lead_at>=?').get(...this.args(),since) as {n:number}).n);
+      return forms||got?{count:got,costMinor:got>0?Math.round(spendMinor/got):null}:null;}catch{return null;}})();
+    return {currency:plans[0].currency,minorUnit:adMinorUnit(plans[0].currency),spendMinor,since,bookings,leads,goals:list};
   }
   private async apps(){
     try{return (await this.db.prepare('SELECT id,config_json FROM platform_mobile_apps WHERE organization_id=? AND project_id=? ORDER BY created_at').all(...this.args()) as {id:string;config_json:string}[]).map(row=>{const config=JSON.parse(row.config_json) as Record<string,unknown>;return {id:row.id,name:String(config.name||''),appleId:String(config.appleId||''),packageName:String(config.packageName||'')};});}catch{return [];}

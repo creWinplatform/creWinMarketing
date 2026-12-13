@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { mssqlDb, sqliteDb, type Db } from '../db/client';
+import { setErrorSink } from './server-log';
+import { errorEventSink } from './error-events';
 
 export function openPlatformDatabase(file = process.env.PLATFORM_DATABASE_PATH || join(process.cwd(), 'data', 'platform.sqlite')) {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
@@ -2104,6 +2106,28 @@ export function openPlatformDatabase(file = process.env.PLATFORM_DATABASE_PATH |
     CREATE INDEX platform_iys_outbox_recipient ON platform_iys_outbox(organization_id,project_id,channel,recipient_key);
     INSERT INTO platform_migrations(version,applied_at) VALUES(87,datetime('now'));
   `))();
+  // Schema 88 — the operator's list of unexpected server errors (grouped, masked, kept 30 days) and leads from Meta
+  // instant forms (lead ads): the person's answers are encrypted with the credentials key, one row per Meta lead id.
+  if(!db.prepare('SELECT 1 FROM platform_migrations WHERE version=88').get())db.transaction(()=>db.exec(`
+    CREATE TABLE platform_error_events (
+      fingerprint TEXT PRIMARY KEY CHECK(length(fingerprint)=64), source TEXT NOT NULL, name TEXT NOT NULL, code TEXT,
+      message TEXT NOT NULL, frames_json TEXT NOT NULL, occurrences INTEGER NOT NULL DEFAULT 1 CHECK(occurrences>=1),
+      first_seen TEXT NOT NULL, last_seen TEXT NOT NULL
+    );
+    CREATE INDEX platform_error_events_recent ON platform_error_events(last_seen);
+    CREATE TABLE platform_ad_leads (
+      id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, project_id TEXT NOT NULL, plan_id TEXT NOT NULL REFERENCES platform_ad_plans(id),
+      provider_lead_id TEXT NOT NULL, form_id TEXT NOT NULL, provider_ad_id TEXT, encrypted_answers TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'new' CHECK(state IN ('new','contacted','won','lost')),
+      lead_at TEXT NOT NULL, fetched_at TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT,
+      UNIQUE(organization_id,project_id,provider_lead_id),
+      FOREIGN KEY(project_id,organization_id) REFERENCES platform_projects(id,organization_id)
+    );
+    CREATE INDEX platform_ad_leads_plan ON platform_ad_leads(organization_id,project_id,plan_id,lead_at);
+    ALTER TABLE platform_ad_plans ADD COLUMN lead_form_id TEXT;
+    ALTER TABLE platform_ad_plans ADD COLUMN leads_synced_at TEXT;
+    INSERT INTO platform_migrations(version,applied_at) VALUES(88,datetime('now'));
+  `))();
   return db;
 }
 
@@ -2121,7 +2145,9 @@ export function platformDatabase(): Db {
     const sql = require('mssql') as typeof import('mssql'), { connectionString } = require('../db/settings.cjs') as { connectionString(): string };
     const value = connectionString();
     if (!value) throw new Error('PLATFORM_DATABASE_PROVIDER=mssql needs ConnectionStrings.Platform in appsettings.json.');
-    return (globalDb.__marketingPlatformDb = mssqlDb(new sql.ConnectionPool(value), sql));
-  }
-  return (globalDb.__marketingPlatformDb = sqliteDb(openPlatformDatabase()));
+    globalDb.__marketingPlatformDb = mssqlDb(new sql.ConnectionPool(value), sql);
+  } else globalDb.__marketingPlatformDb = sqliteDb(openPlatformDatabase());
+  // Unexpected errors logged by routes also land in the operator's list (lib/platform/error-events.ts).
+  setErrorSink(errorEventSink(globalDb.__marketingPlatformDb));
+  return globalDb.__marketingPlatformDb;
 }

@@ -16,6 +16,8 @@ export type AdPlanView={
   approved:boolean;approvedAt:string|null;providerCampaignId:string|null;lastError:string|null;spendMinor:number|null;impressions:number|null;clicks:number|null;spendCheckedAt:string|null;revision:number;updatedAt:string;
   // Click-to-WhatsApp plans (Meta): the Facebook Page linked to the WhatsApp number.
   whatsapp:{pageId:string}|null;
+  // Lead ads (Meta instant form): the Page, the privacy notice, the questions; formId once the form exists on Meta.
+  leadForm:{pageId:string;privacyUrl:string;questions:string[];formId:string|null;syncedAt:string|null}|null;
 };
 // The last 14 days a provider reported for one sent ad; fatigue compares the last 3 delivery days with the days before.
 export type AdCreativeStats={from:string;to:string;impressions:number;clicks:number;spendMinor:number;currency:string;conversions:number|null;ctr:number|null;cpaMinor:number|null;fatigue:{recentCtr:number;earlierCtr:number}|null;days:{day:string;impressions:number;clicks:number;spendMinor:number}[]};
@@ -24,7 +26,8 @@ export type AdCreativeView={id:string;planId:string;thumbnail:string;width:numbe
 // The TikTok ad group and identity Ryzevo sets up once per plan, so video ads can be made in it.
 export type TikTokAdSetupView={ready:boolean;adgroupId:string|null;displayName:string|null;needsAppId:boolean;createdAt:string|null};
 // bookings: appointments made on the project's own booking page since then, counted without any manual entry.
-export type AdResults={currency:string;minorUnit:number;spendMinor:number;since:string;bookings:{count:number;costMinor:number|null}|null;goals:{id:string;label:{tr:string;en:string};stages:{label:{tr:string;en:string};value:number;observedAt:string;costMinor:number|null}[]}[]};
+// leads: forms filled in Meta lead ads since then (fetched from Meta, kept encrypted), also counted by themselves.
+export type AdResults={currency:string;minorUnit:number;spendMinor:number;since:string;bookings:{count:number;costMinor:number|null}|null;leads:{count:number;costMinor:number|null}|null;goals:{id:string;label:{tr:string;en:string};stages:{label:{tr:string;en:string};value:number;observedAt:string;costMinor:number|null}[]}[]};
 export type AdsSnapshot={
   account:AdAccountView|null;policy:AdPolicyView|null;plans:AdPlanView[];minorUnit:number;
   plannedActiveMinor:number;launchEnabled:boolean;canWrite:boolean;canManage:boolean;canApprove:boolean;

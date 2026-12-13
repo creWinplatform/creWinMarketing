@@ -8,6 +8,7 @@ import Msg from '@/components/Msg';
 import ServerSetupGuide from './ServerSetupGuide';
 import ManagedOperatorPanel from './ManagedOperator';
 import OperatorPasswordReset from './OperatorPasswordReset';
+import OperatorErrors from './OperatorErrors';
 
 const GROUPS: Record<ReadinessGroup, [string, string]> = { core: ['Temel ve güvenlik', 'Core and security'], email: ['E-posta', 'Email'], social: ['Sosyal medya', 'Social media'], messaging: ['Mesajlaşma', 'Messaging'], ads: ['Reklam', 'Ads'], ai: ['AI', 'AI'], billing: ['Ödeme', 'Billing'] };
 const STATES: Record<ReadinessState, [string, string]> = { ready: ['Hazır', 'Ready'], warning: ['Dikkat', 'Attention'], missing: ['Eksik', 'Missing'], off: ['Kapalı', 'Off'] };
@@ -45,6 +46,7 @@ export default function OperatorConsole({ lang }: { lang: Locale }) {
     <p className="studio-note">{tr ? 'Yalnız Ryzevo’yu işleten yönetici görür. Ayarların değeri değil, yalnız tanımlı olup olmadığı gösterilir; huni yalnız sayılardan oluşur, müşteri adı veya adresi içermez.' : 'Only the administrator running Ryzevo sees this. Settings are shown as present or missing, never their values; the funnel is counts only, with no customer names or addresses.'}</p>
     {error && <p role="alert" className="studio-error"><Msg text={error} /></p>}
 
+    <OperatorErrors lang={lang} />
     <ServerSetupGuide lang={lang} />
 
     {readiness && <div className="studio-band operator-readiness">

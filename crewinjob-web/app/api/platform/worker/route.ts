@@ -9,6 +9,7 @@ import { refreshDueCompetitors,refreshDueKeywordRanks } from '@/lib/platform/mob
 import { syncDueReviews } from '@/lib/platform/mobile-reviews';
 import { refreshDueAdSpend } from '@/lib/platform/ad-spend-refresh';
 import { runAdAutoPause } from '@/lib/platform/ad-auto-pause';
+import { runAdLeadSync } from '@/lib/platform/ad-leads';
 import { readDueWebMentions } from '@/lib/platform/web-mentions';
 import { refreshDueCreativeStats } from '@/lib/platform/ad-creatives';
 import { deliverNextWeeklySummary } from '@/lib/platform/weekly-summary';
@@ -156,5 +157,7 @@ async function runTick(db: ReturnType<typeof platformDatabase>) {
   const webMentions=Date.now()-startedAt<20000?await readDueWebMentions(db).catch(()=>0):0;
   // Ad image and video figures: one plan per tick, once a day, for the comparison and the fatigue warning.
   const creativeStats=Date.now()-startedAt<20000?await refreshDueCreativeStats(db,credentialEncryptionKey()).catch(()=>0):0;
-  return { checked, failed, pruned, expiredEmailTokens, scheduledMeasurements, identityEmail, coachDigest, contractEmail, seoPages, seoSchedules, aiVisibility, automations, messagingReads, whatsappBatches, inboxReads, linkResults, salesEmails, staleProspects, inboundReplies, alertEmail, pushes, iysOutbox, iysChanges, crewinIysEmail, keywordRanks, competitors, storeReviews, adSpend, adAutoPaused, webMentions, creativeStats, weeklySummary, weeklyPack, competitorSites };
+  // Meta lead ads: forms filled since the last fetch, every half hour per plan, a few plans per tick (ad-leads.ts).
+  const adLeads=Date.now()-startedAt<20000?await runAdLeadSync(db,credentialEncryptionKey()).catch(()=>0):0;
+  return { adLeads, checked, failed, pruned, expiredEmailTokens, scheduledMeasurements, identityEmail, coachDigest, contractEmail, seoPages, seoSchedules, aiVisibility, automations, messagingReads, whatsappBatches, inboxReads, linkResults, salesEmails, staleProspects, inboundReplies, alertEmail, pushes, iysOutbox, iysChanges, crewinIysEmail, keywordRanks, competitors, storeReviews, adSpend, adAutoPaused, webMentions, creativeStats, weeklySummary, weeklyPack, competitorSites };
 }

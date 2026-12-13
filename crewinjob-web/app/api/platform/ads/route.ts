@@ -28,5 +28,5 @@ const handle=coachRoute(async(scope,request)=>{
   if(raw.action==='pause')return withAlerts(ads.pause(raw));
   if(raw.action==='spend')return withAlerts(ads.refreshSpend(raw));
   throw new MarketingStoreError('Geçersiz reklam işlemi.');
-});
+},'api/platform/ads');
 export const GET=handle,POST=handle;

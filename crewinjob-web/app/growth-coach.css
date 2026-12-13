@@ -320,6 +320,10 @@
 .ads-check{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 @media(max-width:600px){.ads-creative-list li{flex-direction:column}.ads-creative-list img{flex-basis:auto}}
 .ads-creative-stats{display:grid;gap:4px}.ads-creative-badge{display:inline-block;font-size:12px;padding:2px 8px;border-radius:10px;border:1px solid var(--studio-border);width:fit-content}.ads-creative-best{border-color:#2f7d4f;color:#2f7d4f}.ads-creative-tired{border-color:#b4483c;color:#b4483c;border-radius:6px}
+.ads-leads{display:grid;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--studio-border)}.ads-leads h4{margin:0;font-size:14px}
+.ads-lead-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}.ads-lead-list>li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;border:1px solid var(--studio-border);border-radius:var(--rz-r-control,8px);padding:10px 12px}
+.ads-lead-answers{display:flex;flex-wrap:wrap;gap:4px 16px;min-width:0;font-size:13px}.ads-lead-answers span{overflow-wrap:anywhere}.ads-lead-answers small{color:var(--studio-muted);margin-right:4px}
+.ads-lead-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.ads-lead-meta select{font-size:12px}
 .coach-intro-site{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1 1 320px}.coach-intro-site input{flex:1 1 200px;min-width:0;min-height:42px;padding:0 12px;border:1px solid var(--rz-line-2);border-radius:var(--rz-r-control,10px);background:var(--rz-surface);color:var(--rz-ink);font:inherit}
 
 /* Google search content and budget suggestion on an ad plan card. */

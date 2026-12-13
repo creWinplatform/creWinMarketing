@@ -80,7 +80,7 @@ test('the Graph client keeps the token in the header, fixes the host and rejects
 test('schema44 is additive and repeatable',coachRun(async f=>{
   const fs=require('node:fs'),path=require('node:path'),{openPlatformDatabase}=load('database.ts'),file=path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'ads-')),'fixture.sqlite');
   await f.db.backup(file);let db=openPlatformDatabase(file);require('./schema-fixture.cjs').removeAdSchema(db);assert.equal(db.prepare('SELECT MAX(version) n FROM platform_migrations').get().n,43);db.close();
-  db=openPlatformDatabase(file);assert.equal(db.prepare('SELECT MAX(version) n FROM platform_migrations').get().n,87);assert.equal(db.pragma('foreign_key_check').length,0);db.close();
+  db=openPlatformDatabase(file);assert.equal(db.prepare('SELECT MAX(version) n FROM platform_migrations').get().n,88);assert.equal(db.pragma('foreign_key_check').length,0);db.close();
 }));
 test('a local plan reaches a circle around its point and an age range; the targeting is part of the approval',coachRun(async f=>{
   const g=graph();await ready(f,g);const near={lat:40.98712,lng:29.02541,km:6},local=(extra={})=>plan({startDate:day(0),targeting:{near,ageMin:25,ageMax:55},...extra});

@@ -293,6 +293,35 @@ async function resetDatabase() {
   await step('job guide', async () => { const { jobGuide } = load('job-guide.ts'); const view = await jobGuide(db, scope); return `${view.jobs.length} jobs`; });
   await step('team alerts', async () => { const { teamAlerts } = load('team-alerts.ts'); return `${(await teamAlerts(db, scope)).length} alerts`; });
   await step('billing view', async () => { const { ProjectBilling } = load('billing.ts'); const view = await new ProjectBilling(db, scope, KEY).read(); return `${view.orders.length} orders`; });
+  await step('operator error list (upsert, prune, dismiss)', async () => {
+    const { recordErrorEvent, readErrorEvents, dismissErrorEvent } = load('error-events.ts');
+    const event = { where: 'api/smoke', name: 'RequestError', code: '245', message: 'Conversion failed', frames: ['at smoke (x.ts:1:1)'] }, at = new Date().toISOString();
+    await recordErrorEvent(db, 'c'.repeat(64), event, 1, at, false); await recordErrorEvent(db, 'c'.repeat(64), event, 2, at, true);
+    const view = await readErrorEvents(db); if (view.total !== 1 || view.events[0].occurrences !== 3) throw new Error(`expected one row seen 3 times, got ${JSON.stringify(view.events)}`);
+    await dismissErrorEvent(db, 'all'); return 'one row, 3 times, dismissed';
+  });
+  await step('Meta lead ads: form plan, leads, state and results', async () => {
+    const { ProjectAds } = load('ad-manager.ts'), { AdLeads, runAdLeadSync } = load('ad-leads.ts');
+    const day = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+    let next = 900; const leads = [{ id: '7001', created_time: new Date(Date.now() - 600000).toISOString(), ad_id: '901', field_data: [{ name: 'full_name', values: ['Smoke Kişi'] }] }];
+    const graph = async (method, path, token, params = {}) => {
+      if (method === 'GET' && /^act_\d+$/.test(path)) return { id: path, name: 'Smoke ads', currency: 'USD', account_status: 1 };
+      if (method === 'GET' && path === '112233445566') return { access_token: 'smoke-page' };
+      if (path.endsWith('/leadgen_forms')) return { id: '555000111' };
+      if (path.endsWith('/leads')) return { data: leads };
+      if (method === 'POST') return { id: String(++next) }; return {};
+    };
+    const ads = new ProjectAds(db, scope, KEY, graph); await ads.connect({ adAccountId: '123456', accessToken: 'smoke-token' }); await ads.setPolicy({ dailyCapMinor: 5000, monthlyCapMinor: 60000, expectedRevision: 0 });
+    let plan = (await ads.savePlan({ name: 'Smoke form', objective: 'OUTCOME_TRAFFIC', dailyBudgetMinor: 2000, startDate: day(0), endDate: day(5), countries: ['TR'], destination: 'lead_form', leadForm: { pageId: '112233445566', privacyUrl: 'https://smoke.example.org/kvkk', questions: ['FULL_NAME', 'PHONE'] } })).plans[0];
+    plan = (await ads.approve({ id: plan.id, expectedRevision: plan.revision })).plans[0]; plan = (await ads.create({ id: plan.id })).plans[0];
+    if (plan.state !== 'created' || plan.leadForm.formId !== '555000111' || !plan.approved) throw new Error(`plan ${plan.state} ${plan.lastError}`);
+    const view = await new AdLeads(db, scope, KEY, graph).sync(plan.id); if (view.added !== 1 || view.leads[0].answers[0].value !== 'Smoke Kişi') throw new Error('lead not stored');
+    await new AdLeads(db, scope, KEY, graph).update({ id: view.leads[0].id, state: 'won' });
+    await db.prepare('UPDATE platform_ad_plans SET leads_synced_at=NULL,spend_minor=3000 WHERE id=?').run(plan.id);
+    const fetched = await runAdLeadSync(db, KEY, graph), results = (await ads.read()).results;
+    if (!results?.leads || results.leads.count !== 1 || results.leads.costMinor !== 3000) throw new Error(`results ${JSON.stringify(results?.leads)}`);
+    return `form ${plan.leadForm.formId}, 1 lead, worker added ${fetched}, cost per form ${results.leads.costMinor}`;
+  });
   await step('usage reservation (transaction + upsert)', async () => {
     const { ProjectUsage } = load('project-usage.ts');
     const usage = new ProjectUsage(db, scope), reservation = await usage.reserve('ai'); await usage.complete(reservation);
