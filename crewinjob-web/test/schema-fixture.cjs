@@ -13,8 +13,10 @@
 // Reverts schema 84: the sales sending domain and the customer groups.
 // Reverts schema 87 (İYS ARAMA channel checks): forgetting the version is enough; migration 87 rebuilds the two tables
 // again with the wider check, with or without it.
+// Reverts schema 89: the error email marks on the operator's error list.
+exports.removeErrorAlertSchema=db=>db.exec("ALTER TABLE platform_error_events DROP COLUMN notified_at; ALTER TABLE platform_error_events DROP COLUMN notified_occurrences; DELETE FROM platform_migrations WHERE version=89;");
 // Reverts schema 88: the operator's error list, Meta lead-ad leads and the plan's lead form columns.
-exports.removeLeadErrorSchema=db=>db.exec("DROP TABLE platform_ad_leads; DROP TABLE platform_error_events; ALTER TABLE platform_ad_plans DROP COLUMN lead_form_id; ALTER TABLE platform_ad_plans DROP COLUMN leads_synced_at; DELETE FROM platform_migrations WHERE version=88;");
+exports.removeLeadErrorSchema=db=>{exports.removeErrorAlertSchema(db);db.exec("DROP TABLE platform_ad_leads; DROP TABLE platform_error_events; ALTER TABLE platform_ad_plans DROP COLUMN lead_form_id; ALTER TABLE platform_ad_plans DROP COLUMN leads_synced_at; DELETE FROM platform_migrations WHERE version=88;");};
 exports.removeIysCallSchema=db=>{exports.removeLeadErrorSchema(db);db.exec("DELETE FROM platform_migrations WHERE version=87;");};
 // Reverts schema 86: the sales follow-up columns and network contacts (the widened step limits stay; they are harmless here).
 exports.removeSalesFollowUpSchema=db=>{exports.removeIysCallSchema(db);db.exec("DROP TABLE platform_network_contacts; ALTER TABLE platform_prospect_pipeline DROP COLUMN qual_problem; ALTER TABLE platform_prospect_pipeline DROP COLUMN qual_budget; ALTER TABLE platform_prospect_pipeline DROP COLUMN qual_signer; ALTER TABLE platform_prospect_pipeline DROP COLUMN next_step; ALTER TABLE platform_prospect_pipeline DROP COLUMN next_step_at; ALTER TABLE platform_prospect_pipeline DROP COLUMN stage_changed_at; ALTER TABLE platform_prospect_pipeline DROP COLUMN feature_gap; ALTER TABLE platform_outreach_settings DROP COLUMN weekly_goal; DELETE FROM platform_migrations WHERE version=86;");};

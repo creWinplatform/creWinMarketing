@@ -5,7 +5,7 @@ import type { Locale } from '@/lib/platform/catalog';
 import type { ErrorEventRow } from '@/lib/platform/error-events';
 import { localeTag } from '@/lib/i18n/shared';
 
-type Snapshot = { events: ErrorEventRow[]; total: number; keepDays: number };
+type Snapshot = { events: ErrorEventRow[]; total: number; keepDays: number; alertEmail?: boolean };
 
 // Operator console: unexpected server errors, newest first. Each row is one place and cause with how often it happened;
 // "Çözüldü" removes it, and it comes back as a new row if the error happens again.
@@ -30,6 +30,9 @@ export default function OperatorErrors({ lang }: { lang: Locale }) {
     <div className="plan-section-heading"><h3>{tr ? 'Son hatalar' : 'Recent errors'}</h3>
       <button type="button" className="icon-button" onClick={() => void load()} disabled={busy} aria-label={tr ? 'Hata listesini yenile' : 'Refresh the error list'} title={tr ? 'Yenile' : 'Refresh'}><RefreshCw size={16} /></button></div>
     <p className="coach-muted">{tr ? `Sunucuda beklenmeyen hatalar, yer ve nedene göre gruplanır. Mesajdaki e-posta, telefon ve uzun numaralar maskelenir; kayıtlar ${data?.keepDays || 30} gün tutulur. Kullanıcıya gösterilen doğrulama ve izin uyarıları burada yer almaz.` : `Unexpected server errors, grouped by place and cause. Email addresses, phone numbers and long numbers in the message are masked; entries are kept for ${data?.keepDays || 30} days. Validation and permission messages shown to users are not listed.`}</p>
+    {data && <p className="coach-muted">{data.alertEmail
+      ? (tr ? 'E-posta uyarısı açık: yeni bir hata türü görülünce ya da bir hata 20 kez daha tekrarlanınca yöneticiye e-posta gider (en fazla 30 dakikada bir).' : 'Email alerts are on: a new kind of error, or one that happens 20 more times, is emailed to the operator (at most every 30 minutes).')
+      : (tr ? 'E-posta uyarısı kapalı. Açmak için sunucuya PLATFORM_OPERATOR_ALERT_EMAIL (alıcı adresi) eklenmeli; hesap e-postası (SES) ayarları da tanımlı olmalı.' : 'Email alerts are off. To turn them on, set PLATFORM_OPERATOR_ALERT_EMAIL (the recipient) on the server; the account email (SES) settings must be set too.')}</p>}
     {error && <p role="alert" className="studio-error">{error}</p>}
     {data && (data.events.length === 0
       ? <p className="operator-summary"><span className="operator-state ready"><CheckCircle2 size={14} aria-hidden="true" /> {tr ? 'Kayıtlı hata yok' : 'No errors recorded'}</span></p>

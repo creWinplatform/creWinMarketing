@@ -12,6 +12,7 @@ import { operatorResetPassword } from '@/lib/platform/account';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { logUnexpected } from '@/lib/platform/server-log';
 import { dismissErrorEvent, readErrorEvents } from '@/lib/platform/error-events';
+import { errorAlertConfiguration } from '@/lib/platform/error-alerts';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest) {
   // browser back to the same place).
   if (view === 'setup') return NextResponse.json(await serverSetup(platformDatabase(), panelOrigin(request), process.env, Date.now(), setupExtra()), { headers });
   if (view === 'checklist') return NextResponse.json(goLiveChecklist(checklistFile()), { headers });
-  if (view === 'errors') return NextResponse.json(await readErrorEvents(platformDatabase()), { headers });
+  if (view === 'errors') return NextResponse.json({ ...await readErrorEvents(platformDatabase()), alertEmail: Boolean(errorAlertConfiguration()) }, { headers });
   if (view === 'funnel') {
     const days = Number(request.nextUrl.searchParams.get('days') || 90);
     return NextResponse.json(await operatorFunnel(platformDatabase(), [30, 90, 365].includes(days) ? days : 90), { headers });
@@ -60,7 +61,7 @@ export async function POST(request: NextRequest) {
   }
   if (body.action === 'error-dismiss') {
     if (!await dismissErrorEvent(platformDatabase(), body.id)) return NextResponse.json({ error: 'Geçersiz kayıt.' }, { status: 400, headers });
-    return NextResponse.json(await readErrorEvents(platformDatabase()), { headers });
+    return NextResponse.json({ ...await readErrorEvents(platformDatabase()), alertEmail: Boolean(errorAlertConfiguration()) }, { headers });
   }
   if (body.action === 'checklist') {
     try { return NextResponse.json(setChecklistItem(checklistFile(), body.id, body.done, access.subject), { headers }); }

@@ -92,6 +92,13 @@ export async function teamAlerts(db: Db, scope: Scope, now = Date.now()): Promis
     const tired = await fatiguedCreatives(db, scope, now);
     if (tired.length) alerts.push({ kind: 'ad_fatigue', severity: 'warning', count: tired.length, at: null, href: '/?tab=campaigns&campaignView=ads', plans: [...new Set(tired.map(item => item.planName))].slice(0, 5), keys: tired.map(item => `ad_fatigue:${item.creativeId}:${item.day}`) });
   }
+  // People who filled in a Meta lead form and whom nobody has marked as contacted yet. Who they are stays in the leads
+  // panel (the same right that reads it); the alert, email and push carry only the count.
+  if (await can('connections.manage') && project.productPack === 'standard') {
+    let rows: { id: string; lead_at: string }[] = [];
+    try { rows = await db.prepare("SELECT id,lead_at FROM platform_ad_leads WHERE organization_id=? AND project_id=? AND state='new' AND lead_at>=? ORDER BY lead_at DESC,id LIMIT 200").all(...args(scope), iso(now - LIMITS.leadDays * DAY)) as typeof rows; } catch { rows = []; }
+    if (rows.length) alerts.push({ kind: 'ad_lead', severity: 'urgent', count: rows.length, at: rows[0].lead_at, href: '/?tab=campaigns&campaignView=ads', keys: rows.map(row => `ad_lead:${row.id}`) });
+  }
   // New or returning findings from a scheduled site scan (a scan someone starts by hand is looked at right away).
   // Competitor apps that shipped a version, changed their name or moved in rating in the last week.
   if (await can('content.write')) {
@@ -169,6 +176,7 @@ export function alertMessage(alerts: TeamAlert[], lang: Lang, project: { name: s
       case 'billing_period': return alert.phase === 'grace' ? (tr ? `Ücretli dönem bitti; ek süre ${time(alert.at)} tarihinde sona eriyor. Sonra yeni üretim durur, kayıtlar korunur.` : `The paid period has ended; the grace period ends at ${time(alert.at)}. After that, new work stops and records are kept.`)
         : alert.phase === 'trial_ending' ? (tr ? `Deneme süresi ${time(alert.at)} tarihinde bitiyor.` : `The trial ends at ${time(alert.at)}.`)
         : (tr ? `Ücretli dönem ${time(alert.at)} tarihinde bitiyor. Yenileme otomatik değildir.` : `The paid period ends at ${time(alert.at)}. Renewal is not automatic.`);
+      case 'ad_lead': return tr ? `Meta form reklamından gelen ${n(alert.count)} kişi aranmayı bekliyor (son: ${time(alert.at)}). Kişi bilgileri yalnız Ryzevo’daki form kayıtlarında.` : `${n(alert.count)} people from your Meta lead form are waiting for a call (latest: ${time(alert.at)}). Their details are only in the lead list in Ryzevo.`;
       case 'ad_error': return tr ? `${n(alert.count)} reklam planında sağlayıcı hatası var. Harcamanın durumunu reklam hesabından kontrol edin.` : `${n(alert.count)} ad plan(s) have a provider error. Check the spend status in the ad account.`;
       case 'iys_deadline': return tr ? `${n(alert.count)} izin veya ret kaydının İYS bildirim süresi doluyor ya da gönderilemedi (ilk son tarih: ${time(alert.at)}).` : `${n(alert.count)} consent or opt-out record(s) are close to their IYS deadline or could not be sent (first deadline: ${time(alert.at)}).`;
       case 'iys_sync': return tr ? 'İYS değişiklikleri 6 saattir okunamadı; okunana kadar durumu eski alıcılara canlı gönderim yapılmaz.' : 'IYS changes have not been read for 6 hours; until they are, live messages skip recipients with an old status.';
@@ -250,7 +258,12 @@ export async function deliverNextAlertEmail(db: Db, deliver: DigestDelivery = de
     const email = (await db.prepare('SELECT email FROM platform_account_emails WHERE user_id=?').get(row.user_id) as { email: string } | undefined)?.email;
     if (!workspace || !ryzevoFeature(workspace.project.productPack, 'alerts') || !email) return null;
     const recent = await db.prepare("SELECT MAX(created_at) AS last,SUM(CASE WHEN created_at>=? THEN 1 ELSE 0 END) AS today FROM platform_alert_deliveries WHERE user_id=? AND organization_id=? AND project_id=?").get(new Date(now - DAY).toISOString(), row.user_id, row.organization_id, row.project_id) as { last: string | null; today: number | null };
-    if (recent.last && now - Date.parse(recent.last) < LIMITS.emailGapHours * HOUR || (recent.today || 0) >= LIMITS.emailsPerDay) return null;
+    // A person who left a form is called within minutes, so a new lead shortens the wait to 15 minutes (12 emails a day).
+    let lead = false;
+    if (recent.last && now - Date.parse(recent.last) < LIMITS.emailGapHours * HOUR || (recent.today || 0) >= LIMITS.emailsPerDay) {
+      try { lead = Boolean(recent.last && await db.prepare("SELECT 1 FROM platform_ad_leads WHERE organization_id=? AND project_id=? AND state='new' AND fetched_at>? LIMIT 1").get(row.organization_id, row.project_id, recent.last)); } catch { lead = false; }
+      if (!lead || now - Date.parse(recent.last!) < LIMITS.leadEmailGapMinutes * 60000 || (recent.today || 0) >= LIMITS.leadEmailsPerDay) return null;
+    }
     const alerts = await teamAlerts(db, scope, now), seen = db.prepare('SELECT 1 FROM platform_alert_notices WHERE user_id=? AND organization_id=? AND project_id=? AND alert_key=?');
     const fresh = await filterSeries(alerts.flatMap(item => item.keys), async key => !await seen.get(row.user_id, row.organization_id, row.project_id, key));
     if (!fresh.length) return null;

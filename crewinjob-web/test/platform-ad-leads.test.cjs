@@ -82,3 +82,30 @@ test('lead ads: a Page without a token fails before any campaign; the worker fet
   assert.equal(await runAdLeadSync(f.db,KEY,g,new Date(Date.now()+31*60000)),0,'nothing new after half an hour');
   assert.equal((await new AdLeads(f.db,f.scope,KEY,g).list(item.id)).leads[0].answers[0].value,'Ali Veli');
 }));
+
+test('lead ads: new leads are an urgent team alert with the count only; a new lead shortens the email wait to 15 minutes',env(async f=>{
+  const {teamAlerts,TeamAlerts,deliverNextAlertEmail}=load('team-alerts.ts');
+  const CONFIG={origin:'https://ryzevo.example',region:'eu-central-1',from:'alerts@ryzevo.example',accessKeyId:'AKIAFIXTUREONLY00000',secretAccessKey:'x'.repeat(40),revision:'fixture'};
+  const g=graph(),ads=new ProjectAds(f.db,f.scope,KEY,g);await ads.connect({adAccountId:'123456',accessToken:TOKEN});await ads.setPolicy({dailyCapMinor:5000,monthlyCapMinor:60000,expectedRevision:0});
+  let item=(await ads.savePlan(plan())).plans[0];item=(await ads.approve({id:item.id,expectedRevision:item.revision})).plans[0];item=(await ads.create({id:item.id})).plans[0];
+  const leads=new AdLeads(f.db,f.scope,KEY,g),fetchedAt=(id,at)=>f.db.prepare('UPDATE platform_ad_leads SET fetched_at=? WHERE provider_lead_id=?').run(new Date(at).toISOString(),id);
+  g.state.leads=[lead('9201',40,null,'Ayşe Kaya'),lead('9202',20,null,'Mehmet Demir')];await leads.sync(item.id);
+  let alert=(await teamAlerts(f.db,f.scope)).find(row=>row.kind==='ad_lead');
+  assert.equal(alert.count,2);assert.equal(alert.severity,'urgent');assert.equal(alert.href,'/?tab=campaigns&campaignView=ads');assert.ok(alert.keys.every(key=>/^ad_lead:/.test(key)));
+  const viewer=await f.member('viewer');assert.ok(!(await teamAlerts(f.db,viewer)).some(row=>row.kind==='ad_lead'),'only those who may read the leads');
+  // Email: subscribed after the two arrived, so the first email is about a later lead.
+  f.db.prepare('INSERT OR REPLACE INTO platform_account_emails VALUES(?,?,?)').run(f.scope.subject,'owner@ryzevo.example',new Date().toISOString());
+  await new TeamAlerts(f.db,f.scope).subscribe({action:'subscribe',language:'tr'});
+  const sent=[],deliver=async mail=>{sent.push(mail);};let now=Date.now()+11*60000;
+  assert.equal(await deliverNextAlertEmail(f.db,deliver,CONFIG,now),false,'already open at opt-in');
+  g.state.leads.push(lead('9203',1,null,'Zeynep Ak'));await leads.sync(item.id);fetchedAt('9203',now);now+=11*60000;
+  assert.equal(await deliverNextAlertEmail(f.db,deliver,CONFIG,now),true);assert.match(sent[0].text,/Meta form reklamından gelen 3 kişi aranmayı bekliyor/);
+  assert.doesNotMatch(sent[0].text,/Ayşe|Mehmet|Zeynep|\+90532/,'no names or phone numbers in the email');
+  g.state.leads.push(lead('9204',1,null,'Can Yıldız'));await leads.sync(item.id);fetchedAt('9204',now+60000);
+  assert.equal(await deliverNextAlertEmail(f.db,deliver,CONFIG,now+11*60000),false,'not within 15 minutes of the last email');
+  assert.equal(await deliverNextAlertEmail(f.db,deliver,CONFIG,now+22*60000),true,'a new lead does not wait 3 hours');assert.equal(sent.length,2);
+  assert.equal(await deliverNextAlertEmail(f.db,deliver,CONFIG,now+60*60000),false,'nothing new: the usual 3-hour wait');
+  // Marking them as called clears the alert.
+  for(const row of (await leads.list(item.id)).leads)await leads.update({id:row.id,state:'contacted'});
+  assert.ok(!(await teamAlerts(f.db,f.scope)).some(row=>row.kind==='ad_lead'));
+}));

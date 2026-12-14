@@ -97,11 +97,24 @@ function plainRows(result: import('mssql').IResult<any>, sql: MssqlModule): any[
   });
 }
 
-export function mssqlDb(pool: import('mssql').ConnectionPool, sql: MssqlModule = require('mssql')): Db {
+// A connection that could not be opened or handed out: the statement never reached the server, so trying again is safe.
+const TRANSIENT_CONNECT = new Set(['ETIMEOUT', 'ESOCKET', 'ECONNCLOSED', 'ECONNRESET', 'ENOTOPEN', 'EINSTLOOKUP']);
+export function transientConnectionError(error: unknown) {
+  const item = error as { name?: string; code?: string } | null;
+  return Boolean(item && item.name === 'ConnectionError' && TRANSIENT_CONNECT.has(String(item.code)));
+}
+
+export function mssqlDb(pool: import('mssql').ConnectionPool, sql: MssqlModule = require('mssql'), retryDelayMs = 1000): Db {
   const scope = new AsyncLocalStorage<TxState>();
   // The pool connects on first use; a failed connect is retried by the next statement.
   let connecting: Promise<unknown> | null = null;
-  const connected = () => (pool.connected ? Promise.resolve() : (connecting ??= pool.connect().catch(error => { connecting = null; throw error; })));
+  const connectOnce = () => (pool.connected ? Promise.resolve() : (connecting ??= pool.connect().catch(error => { connecting = null; throw error; })));
+  // A short network or server hiccup (a restart, a failover) gets one more try after a pause instead of an error page.
+  const connected = () => connectOnce().catch(async error => {
+    if (!transientConnectionError(error)) throw error;
+    await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+    return connectOnce();
+  });
   const bind = (request: import('mssql').Request, params: Param[], count: number) => {
     if (params.length !== count) throw new Error(`The statement has ${count} parameter(s) but ${params.length} value(s) were given.`);
     params.forEach((value, i) => {
@@ -123,8 +136,14 @@ export function mssqlDb(pool: import('mssql').ConnectionPool, sql: MssqlModule =
       bind(request, params, translated.count);
       return request.query(translated.sql);
     };
-    // A transaction's requests share one connection and must run one at a time.
-    if (!tx) return run();
+    // A transaction's requests share one connection and must run one at a time. Outside one, a request that could not
+    // get a connection was never sent and is tried once more.
+    if (!tx) return run().catch(async error => {
+      if (!transientConnectionError(error)) throw error;
+      await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+      await connected();
+      return run();
+    });
     const result = tx.queue.then(run, run);
     tx.queue = result.catch(() => undefined);
     return result;

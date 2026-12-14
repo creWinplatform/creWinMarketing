@@ -42,3 +42,38 @@ test('the operator error list groups the same fault, masks personal data and fol
     assert.equal(await dismissErrorEvent(db,'all'),true);assert.equal((await readErrorEvents(db)).total,0);
   }finally{setErrorSink(undefined);db.close();}
 });
+
+test('operator error email: new kinds right away, repeats after 20 more, at most every 30 minutes, masked text only', async () => {
+  const { recordErrorEvent } = load('error-events.ts'), { deliverErrorAlert, errorAlertConfiguration } = load('error-alerts.ts');
+  const db = openPlatformDatabase(':memory:');
+  try {
+    const CONFIG = { to: 'ops@ryzevo.example', origin: 'https://ryzevo.example', region: 'eu-central-1', from: 'alerts@ryzevo.example', accessKeyId: 'AKIAFIXTUREONLY00000', secretAccessKey: 'x'.repeat(40), revision: 'fixture' };
+    const saved = process.env.PLATFORM_OPERATOR_ALERT_EMAIL; delete process.env.PLATFORM_OPERATOR_ALERT_EMAIL;
+    try { assert.equal(errorAlertConfiguration(), null, 'off without an address'); } finally { if (saved !== undefined) process.env.PLATFORM_OPERATOR_ALERT_EMAIL = saved; }
+    const sent = [], deliver = async mail => { sent.push(mail); };
+    let now = Date.parse('2026-12-14T09:00:00Z');
+    const at = offset => new Date(now + offset).toISOString(), event = (where, message) => ({ where, name: 'ConnectionError', code: 'ETIMEOUT', message, frames: ['at x (a.ts:1:1)'] });
+    assert.equal(await deliverErrorAlert(db, deliver, CONFIG, now), 0, 'nothing listed');
+    await recordErrorEvent(db, 'a'.repeat(64), event('api/platform/compass', 'Failed to connect to [e-posta] in 15000ms'), 1, at(0), false);
+    assert.equal(await deliverErrorAlert(db, deliver, CONFIG, now), 1);
+    assert.equal(sent[0].to, 'ops@ryzevo.example'); assert.match(sent[0].subject, /1 yeni hata · api\/platform\/compass/);
+    assert.match(sent[0].text, /ConnectionError · ETIMEOUT · 1 kez \(yeni\)/); assert.match(sent[0].text, /https:\/\/ryzevo\.example\/\?tab=project&settings=operations/);
+    await recordErrorEvent(db, 'a'.repeat(64), event('api/platform/compass', 'Failed'), 5, at(60000), false);
+    await recordErrorEvent(db, 'b'.repeat(64), event('api/platform/ads', 'Other'), 1, at(60000), false);
+    assert.equal(await deliverErrorAlert(db, deliver, CONFIG, now + 10 * 60000), 0, 'not within 30 minutes');
+    now += 31 * 60000;
+    assert.equal(await deliverErrorAlert(db, deliver, CONFIG, now), 1, 'only the new kind; 5 repeats are not enough');
+    assert.match(sent[1].subject, /api\/platform\/ads/);
+    await recordErrorEvent(db, 'a'.repeat(64), event('api/platform/compass', 'Failed'), 20, at(0), false);
+    now += 31 * 60000;
+    assert.equal(await deliverErrorAlert(db, deliver, CONFIG, now), 1); assert.match(sent[2].subject, /1 tekrarlayan hata/); assert.match(sent[2].text, /26 kez \(son e-postadan beri 25\)/);
+    now += 31 * 60000; assert.equal(await deliverErrorAlert(db, deliver, CONFIG, now), 0, 'nothing new');
+    // A provider failure is not retried; the rows stay marked.
+    await recordErrorEvent(db, 'c'.repeat(64), event('api/platform/coach', 'x'), 1, new Date(now).toISOString(), false);
+    assert.equal(await deliverErrorAlert(db, async () => { throw new Error('ses down'); }, CONFIG, now), 0);
+    now += 31 * 60000; assert.equal(await deliverErrorAlert(db, deliver, CONFIG, now), 0, 'not sent again');
+    // At most 12 emails a day.
+    for (let i = 0; i < 12; i++) { now += 31 * 60000; await recordErrorEvent(db, (i.toString(16) + 'd').padStart(64, 'e'), event(`api/x${i}`, 'y'), 1, new Date(now).toISOString(), false); await deliverErrorAlert(db, deliver, CONFIG, now); }
+    assert.ok(sent.length <= 3 + 12 && db.prepare('SELECT COUNT(DISTINCT notified_at) n FROM platform_error_events WHERE notified_at>=?').get(new Date(now - 86400000).toISOString()).n <= 12);
+  } finally { db.close?.(); }
+});

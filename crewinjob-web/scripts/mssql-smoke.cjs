@@ -298,7 +298,10 @@ async function resetDatabase() {
     const event = { where: 'api/smoke', name: 'RequestError', code: '245', message: 'Conversion failed', frames: ['at smoke (x.ts:1:1)'] }, at = new Date().toISOString();
     await recordErrorEvent(db, 'c'.repeat(64), event, 1, at, false); await recordErrorEvent(db, 'c'.repeat(64), event, 2, at, true);
     const view = await readErrorEvents(db); if (view.total !== 1 || view.events[0].occurrences !== 3) throw new Error(`expected one row seen 3 times, got ${JSON.stringify(view.events)}`);
-    await dismissErrorEvent(db, 'all'); return 'one row, 3 times, dismissed';
+    const { deliverErrorAlert } = load('error-alerts.ts'), mails = [], CONFIG = { to: 'ops@smoke.example', origin: 'https://smoke.example', region: 'eu-central-1', from: 'a@smoke.example', accessKeyId: 'AKIAFIXTUREONLY00000', secretAccessKey: 'x'.repeat(40), revision: 'smoke' };
+    if (await deliverErrorAlert(db, async mail => { mails.push(mail); }, CONFIG) !== 1 || await deliverErrorAlert(db, async mail => { mails.push(mail); }, CONFIG) !== 0) throw new Error(`error email ${mails.length}`);
+    const { databaseReady } = load('database-ready.ts'); if (await databaseReady(5000, () => db) !== 'ok') throw new Error('readiness');
+    await dismissErrorEvent(db, 'all'); return 'one row, 3 times, emailed once, ready, dismissed';
   });
   await step('Meta lead ads: form plan, leads, state and results', async () => {
     const { ProjectAds } = load('ad-manager.ts'), { AdLeads, runAdLeadSync } = load('ad-leads.ts');
@@ -320,7 +323,9 @@ async function resetDatabase() {
     await db.prepare('UPDATE platform_ad_plans SET leads_synced_at=NULL,spend_minor=3000 WHERE id=?').run(plan.id);
     const fetched = await runAdLeadSync(db, KEY, graph), results = (await ads.read()).results;
     if (!results?.leads || results.leads.count !== 1 || results.leads.costMinor !== 3000) throw new Error(`results ${JSON.stringify(results?.leads)}`);
-    return `form ${plan.leadForm.formId}, 1 lead, worker added ${fetched}, cost per form ${results.leads.costMinor}`;
+    const { teamAlerts } = load('team-alerts.ts'); await db.prepare("UPDATE platform_ad_leads SET state='new'").run();
+    const alert = (await teamAlerts(db, scope)).find(item => item.kind === 'ad_lead'); if (!alert || alert.count !== 1) throw new Error('lead alert');
+    return `form ${plan.leadForm.formId}, 1 lead, worker added ${fetched}, cost per form ${results.leads.costMinor}, lead alert`;
   });
   await step('usage reservation (transaction + upsert)', async () => {
     const { ProjectUsage } = load('project-usage.ts');

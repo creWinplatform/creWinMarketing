@@ -2128,6 +2128,12 @@ export function openPlatformDatabase(file = process.env.PLATFORM_DATABASE_PATH |
     ALTER TABLE platform_ad_plans ADD COLUMN leads_synced_at TEXT;
     INSERT INTO platform_migrations(version,applied_at) VALUES(88,datetime('now'));
   `))();
+  // Schema 89 — the operator's error email: when an error row was last mailed and how many times it had happened then.
+  if(!db.prepare('SELECT 1 FROM platform_migrations WHERE version=89').get())db.transaction(()=>db.exec(`
+    ALTER TABLE platform_error_events ADD COLUMN notified_at TEXT;
+    ALTER TABLE platform_error_events ADD COLUMN notified_occurrences INTEGER NOT NULL DEFAULT 0;
+    INSERT INTO platform_migrations(version,applied_at) VALUES(89,datetime('now'));
+  `))();
   return db;
 }
 
