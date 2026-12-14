@@ -410,6 +410,7 @@ export const UI_PAIRS: Record<string, string> = {
   "Sunucuya bağlanılamadı. Tekrar deneyin.": "Could not connect to the server. Try again.",
   "Suppression durumları güncellendi.": "Suppression statuses updated.",
   "Suppression kontrolü başarısız.": "Couldn't check suppression status.",
+  "Sürüm bilgisi alınamadı.": "Could not load the version.",
   "Şablon görseli taslağa eklendi. Taslağı kaydetmeyi unutmayın.": "The template image was added to the draft. Remember to save the draft.",
   "Şifreler eşleşmiyor.": "Passwords do not match.",
   "Şirket": "Company",

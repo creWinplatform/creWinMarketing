@@ -41,6 +41,17 @@ test('monolith HTTP: login, provisioning, cross-scope denial, revocation and leg
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     assert.ok(ready, 'Test server started');
+    // A browser that signed in before is told that its session ended; a first visit just sees the sign-in page.
+    const firstVisit = new URL((await request('/?tab=campaigns')).headers.get('location'), base);
+    assert.equal(firstVisit.pathname, '/login'); assert.equal(firstVisit.searchParams.get('from'), '/?tab=campaigns'); assert.equal(firstVisit.searchParams.get('expired'), null);
+    assert.equal(new URL((await request('/?tab=campaigns', 'rz_signed_in=1')).headers.get('location'), base).searchParams.get('expired'), '1');
+    assert.equal(new URL((await request('/?tab=campaigns', 'crm_auth=ended.token')).headers.get('location'), base).searchParams.get('expired'), '1');
+    const marked = await request('/api/auth/login', '', 'POST', { username: 'fixture-admin', password: 'fixture-admin-password' });
+    assert.ok(marked.headers.getSetCookie().some(cookie => /^rz_signed_in=1;.*Max-Age=2592000/i.test(cookie)), 'sign-in leaves the content-free marker');
+    assert.ok((await request('/api/auth/logout', '', 'POST')).headers.getSetCookie().some(cookie => /^rz_signed_in=;/.test(cookie)), 'sign-out clears it');
+    const version = await (await request('/api/platform/operator?view=version', marked.headers.get('set-cookie').split(';')[0])).json();
+    assert.ok(Number.isSafeInteger(version.schema.code) && version.schema.database === version.schema.code, 'the Version card shows a matching schema');
+    assert.ok(Date.parse(version.builtAt) <= Date.now() && Date.parse(version.startedAt) <= Date.now());
     assert.equal((await request('/api/workspace')).status, 401);
     assert.equal((await request('/api/platform/data-sources')).status,401);
     assert.equal((await request('/api/platform/ses')).status,401);
@@ -219,7 +230,7 @@ test('monolith HTTP: login, provisioning, cross-scope denial, revocation and leg
     assert.match(googleStart.headers.get('set-cookie'), /HttpOnly/i);
     const wrongProject = await request(`/api/platform/google/callback?state=${authorization.searchParams.get('state')}&code=fixture-code`, `${beta}; ${browserCookie}`);
     assert.equal(wrongProject.status, 307);
-    assert.equal(new URL(wrongProject.headers.get('location')).searchParams.get('googleConnection'), 'failed');
+    assert.equal(new URL(wrongProject.headers.get('location'), base).searchParams.get('googleConnection'), 'failed');
     assert.equal(wrongProject.headers.get('referrer-policy'), 'no-referrer');
     assert.deepEqual((await (await request('/api/marketing/connections', alpha)).json()).items.map(item => item.id), [source.id]);
     assert.equal((await request('/api/platform/data-sources',beta,'POST',{action:'revoke',id:source.id,version:1})).status,404);
@@ -331,7 +342,7 @@ test('monolith HTTP: login, provisioning, cross-scope denial, revocation and leg
     const linkedinCookie = linkedinStart.headers.get('set-cookie').split(';')[0];
     const linkedinWrong = await request(`/api/platform/social/callback?state=${linkedinUrl.searchParams.get('state')}&code=fixture-code`, `${beta}; ${linkedinCookie}`);
     assert.equal(linkedinWrong.status, 307);
-    assert.equal(new URL(linkedinWrong.headers.get('location')).searchParams.get('socialConnection'), 'failed');
+    assert.equal(new URL(linkedinWrong.headers.get('location'), base).searchParams.get('socialConnection'), 'failed');
     assert.equal(linkedinWrong.headers.get('referrer-policy'), 'no-referrer');
     assert.equal((await request('/api/social/status', alpha)).status, 403);
     assert.equal((await request('/api/platform/linkedin-organizations')).status,401);assert.equal((await request('/api/platform/linkedin-organizations',admin)).status,403);
@@ -350,7 +361,7 @@ test('monolith HTTP: login, provisioning, cross-scope denial, revocation and leg
     for(const publishing of [false,true]){
       const started=await request('/api/platform/x',alpha,'POST',{accountName:'X HTTP QA',publishing});assert.equal(started.status,200);
       const body=await started.json(),url=new URL(body.authorizationUrl);assert.equal(url.origin,'https://x.com');assert.equal(url.searchParams.get('code_challenge_method'),'S256');assert.equal(url.searchParams.get('scope').includes('tweet.write'),publishing);assert.ok(!body.authorizationUrl.includes('fixture-x-secret'));assert.ok(!body.authorizationUrl.includes('offline.access'));assert.match(started.headers.get('set-cookie'),/HttpOnly/i);
-      const wrong=await request(`/api/platform/x/callback?state=${url.searchParams.get('state')}&code=fixture-code`,`${beta}; ${started.headers.get('set-cookie').split(';')[0]}`);assert.equal(wrong.status,307);assert.equal(new URL(wrong.headers.get('location')).searchParams.get('xConnection'),'failed');assert.ok(!wrong.headers.get('location').includes('fixture-code'));assert.equal(wrong.headers.get('referrer-policy'),'no-referrer');
+      const wrong=await request(`/api/platform/x/callback?state=${url.searchParams.get('state')}&code=fixture-code`,`${beta}; ${started.headers.get('set-cookie').split(';')[0]}`);assert.equal(wrong.status,307);assert.equal(new URL(wrong.headers.get('location'), base).searchParams.get('xConnection'),'failed');assert.ok(!wrong.headers.get('location').includes('fixture-code'));assert.equal(wrong.headers.get('referrer-policy'),'no-referrer');
     }
     assert.equal((await request('/api/platform/x',alpha,'POST',{accountName:'X',publishing:'true'})).status,400);
     assert.equal((await request('/api/platform/x/callback/extra')).status,401);
@@ -368,7 +379,7 @@ test('monolith HTTP: login, provisioning, cross-scope denial, revocation and leg
     const metaCookie = metaStart.headers.get('set-cookie').split(';')[0];
     const metaWrong = await request(`/api/platform/meta/callback?state=${metaUrl.searchParams.get('state')}&code=fixture-code`, `${beta}; ${metaCookie}`);
     assert.equal(metaWrong.status, 307);
-    assert.equal(new URL(metaWrong.headers.get('location')).searchParams.get('metaConnection'), 'failed');
+    assert.equal(new URL(metaWrong.headers.get('location'), base).searchParams.get('metaConnection'), 'failed');
     assert.equal(metaWrong.headers.get('referrer-policy'), 'no-referrer');
     assert.equal((await request('/api/platform/meta', alpha, 'POST', { action: 'select', pageId: '100' })).status, 403);
     const fbOptIn=await request('/api/platform/meta',alpha,'POST',{action:'start',target:'facebook',publishing:true});assert.equal(fbOptIn.status,200);const fbOAuthUrl=new URL((await fbOptIn.json()).authorizationUrl);assert.ok(fbOAuthUrl.searchParams.get('scope').includes('pages_manage_posts'));assert.ok(!fbOAuthUrl.searchParams.get('scope').includes('instagram_basic'));

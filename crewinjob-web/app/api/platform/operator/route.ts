@@ -13,6 +13,7 @@ import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { logUnexpected } from '@/lib/platform/server-log';
 import { dismissErrorEvent, readErrorEvents } from '@/lib/platform/error-events';
 import { errorAlertConfiguration } from '@/lib/platform/error-alerts';
+import { versionSnapshot } from '@/lib/platform/build-info';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -40,6 +41,7 @@ export async function GET(request: NextRequest) {
   if (view === 'setup') return NextResponse.json(await serverSetup(platformDatabase(), panelOrigin(request), process.env, Date.now(), setupExtra()), { headers });
   if (view === 'checklist') return NextResponse.json(goLiveChecklist(checklistFile()), { headers });
   if (view === 'errors') return NextResponse.json({ ...await readErrorEvents(platformDatabase()), alertEmail: Boolean(errorAlertConfiguration()) }, { headers });
+  if (view === 'version') return NextResponse.json(await versionSnapshot(platformDatabase()), { headers });
   if (view === 'funnel') {
     const days = Number(request.nextUrl.searchParams.get('days') || 90);
     return NextResponse.json(await operatorFunnel(platformDatabase(), [30, 90, 365].includes(days) ? days : 90), { headers });

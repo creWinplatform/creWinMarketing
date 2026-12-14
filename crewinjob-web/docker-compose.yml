@@ -11,6 +11,8 @@ services:
       dockerfile: crewinjob-web/Dockerfile
       args:
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://marketing.crewin.org}
+        # Commit shown on the Operations page; deployment/windows/Publish-Ryzevo.ps1 sets it from git.
+        RYZEVO_BUILD_COMMIT: ${RYZEVO_BUILD_COMMIT:-}
     image: crewinjob-marketing:latest
     container_name: crewinjob-marketing
     restart: unless-stopped

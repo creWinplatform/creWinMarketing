@@ -1,0 +1,50 @@
+# Blue/green slots for releases without downtime. deployment/windows/Publish-Ryzevo.ps1 drives them
+# (deployment/windows/KESINTISIZ-YAYIN.md): the new image starts in the free slot while the live one keeps serving,
+# IIS is pointed at it once /api/health?ready=1 answers, then the old one is stopped.
+# Same settings as docker-compose.yml (env file, environment, volumes); the volumes are the ones the live container
+# already uses (external, names passed in by the script), so no data moves.
+x-slot: &slot
+  image: ${RYZEVO_IMAGE:-crewinjob-marketing:latest}
+  pull_policy: never
+  restart: unless-stopped
+  env_file:
+    - ${RYZEVO_SLOT_ENV_FILE:-.env.local}
+  environment:
+    NODE_ENV: production
+    PORT: 3033
+    HOSTNAME: 0.0.0.0
+    CREWINJOB_AGENT_DIR: /crewinjob-agent
+    NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://marketing.crewin.org}
+  volumes:
+    - data:/app/data
+    - blog:/app/public/images/blog
+    - agent:/crewinjob-agent/data
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3033/api/health"]
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 20s
+
+services:
+  blue:
+    <<: *slot
+    container_name: ${RYZEVO_BLUE_NAME:-ryzevo-blue}
+    ports:
+      - "${RYZEVO_BLUE_PORT:-3033}:3033"
+  green:
+    <<: *slot
+    container_name: ${RYZEVO_GREEN_NAME:-ryzevo-green}
+    ports:
+      - "${RYZEVO_GREEN_PORT:-3034}:3033"
+
+volumes:
+  data:
+    external: true
+    name: ${RYZEVO_VOLUME_DATA:-crewinjob-web_crewinjob_data}
+  blog:
+    external: true
+    name: ${RYZEVO_VOLUME_BLOG:-crewinjob-web_crewinjob_blog_images}
+  agent:
+    external: true
+    name: ${RYZEVO_VOLUME_AGENT:-crewinjob-web_crewinjob_agent_data}

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse }                                             from 'next/server';
 import { preferredWorkspace } from '@/lib/platform/user-preferences';
-import { validateCredentials, createSessionToken, createPlatformSessionToken, authConfigured, COOKIE_NAME, SESSION_HOURS } from '@/lib/auth';
+import { validateCredentials, createSessionToken, createPlatformSessionToken, authConfigured, COOKIE_NAME, SESSION_HOURS, SIGNED_IN_MARK, SIGNED_IN_MARK_DAYS } from '@/lib/auth';
 import { platformRepository } from '@/lib/platform/workspace-server';
 import { consumeLoginAttempt, securityVersion } from '@/lib/platform/account';
 import { platformDatabase } from '@/lib/platform/database';
@@ -49,6 +49,7 @@ export async function POST(req: NextRequest) {
     maxAge:   SESSION_HOURS * 60 * 60,
     secure:   req.nextUrl.protocol === 'https:',
   });
+  res.cookies.set(SIGNED_IN_MARK, '1', { httpOnly: true, sameSite: 'lax', path: '/', maxAge: SIGNED_IN_MARK_DAYS * 86400, secure: req.nextUrl.protocol === 'https:' });
 
   return res;
 }

@@ -78,6 +78,13 @@ function LoginForm() {
             ? 'Projelerinize ve ekibinizin çalışmalarına devam edin.'
             : 'Continue with your projects and your team’s work.'}
         </p>
+        {params.get('expired') === '1' && params.get('updated') !== '1' && (
+          <p className="studio-note" role="status">
+            {tr
+              ? 'Oturumunuz 8 saat işlem yapılmadığı için kapandı. Kaldığınız ekrana dönmek için tekrar giriş yapın.'
+              : 'Your session ended after 8 hours without activity. Sign in again to return to where you were.'}
+          </p>
+        )}
         {params.get('updated') === '1' && (
           <p className="studio-success" role="status">
             {tr

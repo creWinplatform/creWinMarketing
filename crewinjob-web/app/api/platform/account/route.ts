@@ -4,7 +4,7 @@ import { PlatformAccounts } from '@/lib/platform/account';
 import { platformDatabase } from '@/lib/platform/database';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
-import { COOKIE_NAME } from '@/lib/auth';
+import { COOKIE_NAME, SIGNED_IN_MARK } from '@/lib/auth';
 import { readAuthenticationJson } from '@/lib/platform/request-json';
 import { logUnexpected } from '@/lib/platform/server-log';
 export async function POST(request: NextRequest) {
@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
         path: '/',
         maxAge: 0,
       });
+      response.cookies.set(SIGNED_IN_MARK, '', { httpOnly: true, path: '/', maxAge: 0 });
       return response;
     }
     throw new MarketingStoreError('Geçersiz hesap işlemi.');

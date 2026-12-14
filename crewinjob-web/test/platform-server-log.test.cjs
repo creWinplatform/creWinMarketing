@@ -77,3 +77,20 @@ test('operator error email: new kinds right away, repeats after 20 more, at most
     assert.ok(sent.length <= 3 + 12 && db.prepare('SELECT COUNT(DISTINCT notified_at) n FROM platform_error_events WHERE notified_at>=?').get(new Date(now - 86400000).toISOString()).n <= 12);
   } finally { db.close?.(); }
 });
+
+test('version card: the code schema equals the last migration; commit and build time come from the build', async () => {
+  const { versionSnapshot, PLATFORM_SCHEMA_VERSION } = load('build-info.ts');
+  const db = openPlatformDatabase(':memory:');
+  try {
+    const saved = { commit: process.env.RYZEVO_BUILD_COMMIT, time: process.env.RYZEVO_BUILD_TIME };
+    try {
+      process.env.RYZEVO_BUILD_COMMIT = 'c82d0f5a1b2c'; process.env.RYZEVO_BUILD_TIME = '2026-12-14T18:30:00.000Z';
+      let view = await versionSnapshot(db);
+      assert.equal(view.schema.database, PLATFORM_SCHEMA_VERSION, 'bump PLATFORM_SCHEMA_VERSION with every new migration');
+      assert.equal(view.commit, 'c82d0f5a1b2c'); assert.equal(view.builtAt, '2026-12-14T18:30:00.000Z'); assert.ok(Date.parse(view.startedAt) <= Date.now()); assert.match(view.node, /^v\d+/);
+      process.env.RYZEVO_BUILD_COMMIT = 'not a commit'; process.env.RYZEVO_BUILD_TIME = 'later';
+      view = await versionSnapshot(db); assert.equal(view.commit, null); assert.equal(view.builtAt, null);
+      db.prepare('DROP TABLE platform_migrations').run(); assert.equal((await versionSnapshot(db)).schema.database, null, 'an unreadable database is not a crash');
+    } finally { for (const [key, value] of [['RYZEVO_BUILD_COMMIT', saved.commit], ['RYZEVO_BUILD_TIME', saved.time]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
+  } finally { db.close?.(); }
+});

@@ -7,6 +7,10 @@ import { NextRequest } from 'next/server';
 import { isLegacyScope, LEGACY_SCOPE } from './platform/access';
 
 export const COOKIE_NAME   = 'crm_auth';
+// A content-free marker that this browser signed in before (30 days): a later visit without a valid session is told
+// that the session ended (8 hours without activity) instead of seeing a bare sign-in page. Cleared on sign-out.
+export const SIGNED_IN_MARK = 'rz_signed_in';
+export const SIGNED_IN_MARK_DAYS = 30;
 export const SESSION_HOURS = 8;
 
 const enc = new TextEncoder();

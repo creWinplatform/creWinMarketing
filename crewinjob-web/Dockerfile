@@ -30,6 +30,9 @@ WORKDIR /repo/crewinjob-web
 # Build sırasında env gerektiren değişkenler (public olanlar)
 ARG NEXT_PUBLIC_APP_URL
 ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL
+# The commit shown on the Operations page ("Sürüm"); .git is not in the build context, so the host passes it.
+ARG RYZEVO_BUILD_COMMIT=""
+ENV RYZEVO_BUILD_COMMIT=$RYZEVO_BUILD_COMMIT
 # next.config.mjs → output: 'standalone'
 ENV DOCKER_BUILD=1
 ENV NEXT_TELEMETRY_DISABLED=1

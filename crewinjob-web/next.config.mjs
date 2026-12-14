@@ -1,4 +1,13 @@
 import { fileURLToPath } from 'node:url';
+import { execSync } from 'node:child_process';
+
+// Shown on the Operations page ("Sürüm"): the commit and the time of this build. RYZEVO_BUILD_COMMIT wins (a build
+// without a git checkout); otherwise git is asked; neither means "unknown".
+function buildCommit() {
+  const given = (process.env.RYZEVO_BUILD_COMMIT || '').trim();
+  if (/^[a-f0-9]{7,40}$/.test(given)) return given.slice(0, 12);
+  try { const head = execSync('git rev-parse --short=12 HEAD', { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).toString().trim(); return /^[a-f0-9]{7,40}$/.test(head) ? head : ''; } catch { return ''; }
+}
 
 const BASE_CSP = "frame-ancestors 'self'; object-src 'none'; base-uri 'self'";
 // Voice features (off by default; docs/voice/ENABLE-CHECKLIST.md). Only with VOICE_FEATURES_ENABLED and
@@ -17,6 +26,7 @@ function voiceHeaders(env = process.env) {
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  env: { RYZEVO_BUILD_COMMIT: buildCommit(), RYZEVO_BUILD_TIME: new Date().toISOString() },
   // Aktif dev sunucusunun .next klasörünü bozmadan CI/build doğrulaması yapılabilir.
   distDir: process.env.NEXT_DIST_DIR || '.next',
 

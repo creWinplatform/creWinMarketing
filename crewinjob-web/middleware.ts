@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse }                              from 'next/server';
-import { verifySessionIdentity, createPlatformSessionToken, createSessionToken, COOKIE_NAME, SESSION_HOURS } from '@/lib/auth';
+import { verifySessionIdentity, createPlatformSessionToken, createSessionToken, COOKIE_NAME, SESSION_HOURS, SIGNED_IN_MARK } from '@/lib/auth';
 import { loginLocation } from '@/lib/platform/login-location';
 
 // /api/track/* : e-posta alıcılarının tarayıcısı/mail istemcisi (açılma piksel'i + tıklama
@@ -94,6 +94,8 @@ export async function middleware(req: NextRequest) {
     const loginUrl = loginLocation(req.url, req.headers.get('host'), process.env.PLATFORM_AUTH_ORIGIN);
     // Keep the query (?tab=…) so sign-in returns to the exact screen; the login page accepts only same-origin paths.
     loginUrl.searchParams.set('from', pathname + req.nextUrl.search);
+    // Signed in on this browser before (or an ended session cookie): say that the session ended.
+    if (token || req.cookies.get(SIGNED_IN_MARK)?.value) loginUrl.searchParams.set('expired', '1');
     return NextResponse.redirect(loginUrl);
   }
 
