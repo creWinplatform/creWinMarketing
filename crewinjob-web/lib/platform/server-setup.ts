@@ -2,6 +2,7 @@ import type { Db } from '../db/client';
 import 'server-only';
 import type Database from 'better-sqlite3';
 import type { LocalizedText } from './catalog';
+import { TEXT_MODEL } from './gemini-models';
 import type { SetupGuide, SetupSection, SetupState, SetupStep } from './server-setup-types';
 import type { ProbeResult } from './operator-types';
 
@@ -81,7 +82,7 @@ function meta(env: Env, origin: string, isLocal: boolean): SetupSection {
 
 function gemini(env: Env, isLocal: boolean): SetupSection {
   const absent = missing(env, ['PLATFORM_GEMINI_API_KEY', 'PLATFORM_GEMINI_MODEL']), model = env.PLATFORM_GEMINI_MODEL || '';
-  const invalid = model && !/gemini-(?:2|[3-9])/.test(model) ? [l('Model Google aramasıyla cevap veremiyor: gemini-2 veya üstü bir model gerekir (ör. gemini-2.5-flash).', 'The model cannot answer with Google Search: a gemini-2 or later model is needed (e.g. gemini-2.5-flash).')] : [];
+  const invalid = model && !/gemini-(?:2|[3-9])/.test(model) ? [l(`Model Google aramasıyla cevap veremiyor: gemini-2 veya üstü bir model gerekir (ör. ${TEXT_MODEL}).`, `The model cannot answer with Google Search: a gemini-2 or later model is needed (e.g. ${TEXT_MODEL}).`)] : [];
   return { id: 'gemini', group: 'connections', title: l('AI modeli (Google aramalı Gemini)', 'AI model (search-grounded Gemini)'), state: state(absent, invalid),
     unlocks: [l('AI görünürlüğü: sorular Google araması açık bir asistana sorulur, markanın anılıp anılmadığı kaydedilir', 'AI visibility: questions are asked to an assistant with Google Search on and whether the brand is named is recorded'), l('Büyüme koçunun AI ile strateji taslağı ve içerik önerileri', 'The growth coach’s AI strategy drafts and content suggestions')],
     problems: [...missingText(absent), ...invalid],
@@ -91,7 +92,7 @@ function gemini(env: Env, isLocal: boolean): SetupSection {
       { text: l('Fiyatlandırma sayfası.', 'Pricing page.'), link: { href: 'https://ai.google.dev/pricing', label: l('Fiyatlar', 'Pricing') } },
       envFile(isLocal), restart(isLocal),
     ],
-    env: `PLATFORM_GEMINI_API_KEY=<Google AI Studio API anahtarı>\nPLATFORM_GEMINI_MODEL=gemini-2.5-flash`,
+    env: `PLATFORM_GEMINI_API_KEY=<Google AI Studio API anahtarı>\nPLATFORM_GEMINI_MODEL=${TEXT_MODEL}`,
     verify: { text: l('“Dene” anahtarın ve modelin çalıştığını doğrular; içerik üretmez ve arama yapmaz. Sonra SEO & Blog → AI görünürlüğü’nde bir soru ekleyip tek bir soruyla deneyin.', '“Check” confirms the key and model work; it generates nothing and runs no search. Then add one question in SEO & Blog → AI visibility and try it.'), href: '/?tab=seo&view=visibility', probe: 'gemini' } };
 }
 

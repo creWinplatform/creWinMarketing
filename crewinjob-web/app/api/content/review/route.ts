@@ -8,6 +8,7 @@
  * Returns: { score: number, strengths: string[], weaknesses: string[], improved: string }
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { LIGHT_TEXT_MODEL, TEXT_MODEL, textConfig } from '@/lib/platform/gemini-models';
 
 // Next 14 route içindeki fetch'leri (agent modülleri dahil) veri önbelleğine alabilir → bayat login token'ı; kapat.
 export const fetchCache = 'force-no-store';
@@ -68,10 +69,9 @@ export async function POST(req: NextRequest) {
   const lang = language === 'en' ? 'en' : 'tr';
   const plat = platform || 'instagram';
 
-  // Önce 2.5-flash dene; kota/sunucu hatasında (429/5xx) 2.5-flash-lite'a düş.
-  // (1.5-flash ve 2.0-flash emekliye ayrıldı.)
-  const MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
-  const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+  // Önce varsayılan model; kota/sunucu hatasında ya da model kapandıysa (404) ucuz modele geç
+  const MODELS = [TEXT_MODEL, LIGHT_TEXT_MODEL];
+  const RETRYABLE = new Set([404, 429, 500, 502, 503, 504]);
   let res: Response | null = null;
   for (const model of MODELS) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
@@ -85,11 +85,8 @@ export async function POST(req: NextRequest) {
           }],
         },
         contents: [{ parts: [{ text: REVIEW_PROMPT(content, plat, lang) }] }],
-        generationConfig: {
-          temperature:      0.3,   // Düşük temperature → tutarlı puanlama
-          maxOutputTokens:  2048,
-          responseMimeType: 'application/json',
-        },
+        // Puanlama biraz muhakeme ister; düşük sıcaklık → tutarlı puan
+        generationConfig: textConfig(model, { maxOutputTokens: 2048, think: true, json: true, temperature: 0.3 }),
       }),
     }).catch(() => null);   // ağ hatası → sonraki model
     if (res && (res.ok || !RETRYABLE.has(res.status))) break;

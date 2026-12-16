@@ -7,6 +7,7 @@ import { PlatformRepository } from './repository';
 import { ProjectOperations } from './operations';
 import { ryzevoFeature } from './ryzevo-features';
 import { recordAiUsage } from './coach-ai';
+import { imageModels, imageThinking } from './gemini-models';
 
 // Pictures for the design studio, besides the person's own photos:
 // - Stock: Openverse (WordPress's open image search), only CC0 and public-domain works, so they can be used
@@ -140,14 +141,14 @@ export async function aiPicture(db: Db, scope: MarketingScope, raw: Record<strin
 export function geminiImageGenerator(): ImageGenerator | undefined {
   const key = process.env.PLATFORM_GEMINI_API_KEY;
   if (!key) return undefined;
-  const models = [process.env.PLATFORM_GEMINI_IMAGE_MODEL, 'gemini-2.5-flash-image', 'gemini-3.1-flash-image-preview'].filter((value, index, list): value is string => Boolean(value) && list.indexOf(value) === index);
+  const models = imageModels(process.env.PLATFORM_GEMINI_IMAGE_MODEL, true);
   return async (prompt, aspect, source) => {
     let last: unknown = null;
     for (const model of models) {
       for (const imageConfig of [{ aspectRatio: aspect }, undefined]) {
         try {
           const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, signal: AbortSignal.timeout(60000),
-            body: JSON.stringify({ contents: [{ parts: [...(source ? [{ inlineData: { mimeType: source.mime, data: source.data } }] : []), { text: prompt }] }], generationConfig: { responseModalities: ['IMAGE', 'TEXT'], ...(imageConfig ? { imageConfig } : {}) } }) });
+            body: JSON.stringify({ contents: [{ parts: [...(source ? [{ inlineData: { mimeType: source.mime, data: source.data } }] : []), { text: prompt }] }], generationConfig: { responseModalities: ['IMAGE', 'TEXT'], ...(imageConfig ? { imageConfig, ...imageThinking(model) } : {}) } }) });
           if (!response.ok) { last = new Error(`${model} ${response.status}`); if (response.status === 400 && imageConfig) continue; break; }
           const value = await response.json() as { candidates?: { content?: { parts?: { inlineData?: { data: string; mimeType: string } }[] } }[]; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; totalTokenCount?: number } };
           const part = value.candidates?.[0]?.content?.parts?.find(item => item.inlineData)?.inlineData;

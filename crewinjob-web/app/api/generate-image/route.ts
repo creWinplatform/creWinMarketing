@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import sharp from 'sharp';
 import { ART_DIRECTIONS, pickArtDirection } from '@/lib/art-directions';
 import { fetchAllData } from '@/lib/agent-bridge';
+import { imageModels, imageThinking, LIGHT_TEXT_MODEL, TEXT_MODEL, textConfig } from '@/lib/platform/gemini-models';
 
 // Next 14 route içindeki fetch'leri (agent modülleri dahil) veri önbelleğine alabilir → bayat login token'ı; kapat.
 export const fetchCache = 'force-no-store';
@@ -160,12 +161,6 @@ async function resolveStatTokens(headline: string, suggestions: string[]): Promi
   return { headline: fix(headline), suggestions: suggestions.map(fix) };
 }
 
-const IMAGE_MODELS = [
-  'gemini-3.1-flash-image-preview',
-  'gemini-2.5-flash-image',
-  'gemini-3-pro-image-preview',
-];
-
 async function sleep(ms: number) {
   return new Promise(r => setTimeout(r, ms));
 }
@@ -177,12 +172,19 @@ interface GeminiPart {
 
 /**
  * Bu yardımcı çağrılar KISA ve YAPISAL işler (başlık üret, sahneyi revize et,
- * stili tarif et). gemini-2.5-flash'ta düşünme varsayılan olarak AÇIK ve
- * düşünme jetonları çıktı bütçesinden harcanıyor — bu işlerde ölçülebilir bir
- * kalite katkısı olmadan her istekte jeton yakıyor. Yaratıcılık zaten
- * sıcaklıkla sağlanıyor.
+ * stili tarif et) → ucuz model, düşünme en düşük seviyede. Düşünme jetonları çıktı
+ * fiyatından faturalanıyor ve bu işlerde ölçülebilir bir kalite katkısı yok.
+ * Kota/sunucu hatasında ya da model kapandıysa (404) varsayılan modele geçilir.
  */
-const NO_THINKING = { thinkingConfig: { thinkingBudget: 0 } };
+async function askHelper(parts: GeminiPart[], options: { maxOutputTokens: number; json?: boolean; temperature?: number }, apiKey: string): Promise<Response> {
+  const send = (model: string) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body:    JSON.stringify({ contents: [{ parts }], generationConfig: textConfig(model, options) }),
+  });
+  const res = await send(LIGHT_TEXT_MODEL);
+  return [404, 429, 500, 502, 503, 504].includes(res.status) ? send(TEXT_MODEL) : res;
+}
 
 /** Büyük metinleri tarayıp anahtar üretmeden ucuz parmak izi çıkarır. */
 function fingerprint(...parts: string[]): string {
@@ -273,9 +275,6 @@ async function generateHeadlineFromContent(
   apiKey: string,
   language = 'en',
 ): Promise<{ headline: string; suggestions: string[] }> {
-  const model = 'gemini-2.5-flash';
-  const url   = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
   const isTr = language === 'tr';
   const prompt = isTr
     ? `Bu sosyal medya içeriğinden görselin üstüne yazılacak 4 farklı Türkçe başlık öner.
@@ -323,14 +322,7 @@ ${textContent.slice(0, 400)}`;
   }
 
   try {
-    const res = await fetch(url, {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({
-        contents:         [{ parts: [{ text: prompt }] }],
-        generationConfig: { ...NO_THINKING, maxOutputTokens: 512, responseMimeType: 'application/json' },
-      }),
-    });
+    const res = await askHelper([{ text: prompt }], { maxOutputTokens: 512, json: true }, apiKey);
     if (!res.ok) {
       console.warn(`[headline] API ${res.status} — local fallback kullanılıyor`);
       return { headline: fallback, suggestions: [] };
@@ -375,9 +367,6 @@ async function generateScenesFromContent(
   textContent: string,
   apiKey: string,
 ): Promise<{ scene: string; alternatives: string[] }> {
-  const model = 'gemini-2.5-flash';
-  const url   = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
   const prompt = `You are a senior art director for CrewinJob, a maritime recruitment platform. Write illustration scene concepts for a social media post background.
 
 Based on the post content below, propose THREE genuinely different visual concepts. Each is 2-3 sentences.
@@ -403,20 +392,8 @@ POST CONTENT (first 500 chars):
 ${textContent.slice(0, 500)}`;
 
   try {
-    const res = await fetch(url, {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          // Yaratıcı çeşitlilik sıcaklıktan geliyor, düşünmeden değil
-          temperature: 1.15, topP: 0.95,
-          ...NO_THINKING,
-          maxOutputTokens: 1024,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+    // Yaratıcı çeşitlilik sıcaklıktan ve "üç ayrı yaklaşım" isteğinden geliyor, düşünmeden değil
+    const res = await askHelper([{ text: prompt }], { maxOutputTokens: 1024, json: true, temperature: 1.15 }, apiKey);
     if (!res.ok) return { scene: '', alternatives: [] };
     const data     = await res.json();
     const parts    = data?.candidates?.[0]?.content?.parts || [];
@@ -453,9 +430,6 @@ async function reviseScene(
   instruction: string,
   apiKey: string,
 ): Promise<string> {
-  const model = 'gemini-2.5-flash';
-  const url   = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
   const prompt = `You are an art director revising an illustration brief for a maritime recruitment post.
 
 CURRENT SCENE BRIEF:
@@ -486,17 +460,7 @@ Respond with ONLY the revised scene brief: 2-3 sentences describing subject, set
 telling detail. No preamble, no explanation, no quotes.`;
 
   try {
-    const res = await fetch(url, {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({
-        contents:         [{ parts: [{ text: prompt }] }],
-        // Düşünme kapalı: sahneyi revize etmek kısa ve yapısal bir iş.
-        // (Düşünme açıkken jetonlar çıktı bütçesinden harcanıp sahneyi
-        // cümle ortasında kesiyordu — kapatınca 512 fazlasıyla yetiyor.)
-        generationConfig: { temperature: 0.6, ...NO_THINKING, maxOutputTokens: 512 },
-      }),
-    });
+    const res = await askHelper([{ text: prompt }], { maxOutputTokens: 512, temperature: 0.6 }, apiKey);
     if (!res.ok) return '';
     const data     = await res.json();
     const parts    = data?.candidates?.[0]?.content?.parts || [];
@@ -509,12 +473,8 @@ telling detail. No preamble, no explanation, no quotes.`;
 
 /**
  * Adım 1 — Referans görselleri vision modeliyle analiz et, stil tarifi üret.
- * gemini-2.5-flash multimodal girişi destekler (metin + görsel).
  */
 async function extractStyleFromRefs(refImages: string[], apiKey: string): Promise<string> {
-  const visionModel = 'gemini-2.5-flash';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${visionModel}:generateContent?key=${apiKey}`;
-
   const parts: GeminiPart[] = [
     {
       text: `You are a professional art director analyzing social media post images to extract a precise visual style guide.
@@ -549,14 +509,7 @@ Respond ONLY with a concise but detailed photography style prompt (2-4 sentences
   }
 
   try {
-    const res = await fetch(url, {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({
-        contents:         [{ parts }],
-        generationConfig: { ...NO_THINKING, maxOutputTokens: 512 },
-      }),
-    });
+    const res = await askHelper(parts, { maxOutputTokens: 512 }, apiKey);
     if (!res.ok) return '';
     const data    = await res.json();
     const resParts = data?.candidates?.[0]?.content?.parts || [];
@@ -579,7 +532,7 @@ async function generateBgViaREST(prompt: string, modelName: string, apiKey: stri
     headers: { 'Content-Type': 'application/json' },
     body:    JSON.stringify({
       contents:         [{ parts: [{ text: prompt }] }],
-      generationConfig: { responseModalities: ['image', 'text'] },
+      generationConfig: { responseModalities: ['IMAGE', 'TEXT'], ...imageThinking(modelName) },
     }),
   });
   if (!res.ok) {
@@ -727,9 +680,7 @@ AVOID: photorealistic rendering of any kind, generic stock-photo staging, symmet
 
 REMEMBER: NO TEXT. NO LOGOS. NO REAL PEOPLE. CLEAN STYLISED ILLUSTRATION BACKGROUND ONLY.`;
 
-  const orderedModels = imageModel
-    ? [imageModel, ...IMAGE_MODELS.filter(m => m !== imageModel)]
-    : IMAGE_MODELS;
+  const orderedModels = imageModels(imageModel);
 
   const targetPx = PLATFORM_PX[platform] || PLATFORM_PX.instagram;
 

@@ -228,7 +228,6 @@ Kısa ve net yaz. Türkçe.
 `;
 
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 1800,
     messages: [{ role: 'user', content: prompt }],
   });

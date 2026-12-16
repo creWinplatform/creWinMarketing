@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { LocalizedText } from './catalog';
 import { googleAdsConfigured } from './ad-providers';
+import { platformTextModel } from './gemini-models';
 import { googleConfiguration } from './google-client';
 import { identityEmailConfiguration } from './identity-email';
 import { linkedinConfiguration } from './linkedin-client';
@@ -105,7 +106,7 @@ export async function operatorReadiness(db: Db): Promise<ReadinessSnapshot> {
 // Read-only check that the AI key and model answer; it asks for the model's description, not for content.
 export type ProbeFetch = (url: string, init: RequestInit) => Promise<{ status: number }>;
 export async function probeGemini(fetcher: ProbeFetch = (url, init) => fetch(url, init)): Promise<ProbeResult> {
-  const key = process.env.PLATFORM_GEMINI_API_KEY || '', model = process.env.PLATFORM_GEMINI_MODEL || '', checkedAt = new Date().toISOString();
+  const key = process.env.PLATFORM_GEMINI_API_KEY || '', model = platformTextModel() || '', checkedAt = new Date().toISOString();
   if (!key || !/^[A-Za-z0-9._-]{1,80}$/.test(model)) return { id: 'gemini', ok: false, status: null, checkedAt };
   try {
     const response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${model}`, { headers: { 'x-goog-api-key': key, Accept: 'application/json' }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000) });

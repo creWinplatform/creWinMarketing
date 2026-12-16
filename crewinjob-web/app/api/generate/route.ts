@@ -204,7 +204,7 @@ Kısa, özlü ve aksiyon odaklı yaz. Bullet point kullan.` : `Please analyze in
 Be concise and action-focused. Use bullet points.`}`;
 
         const client = agentModule('ai-client.js');
-        const res = await client.messages.create({ model: 'gemini-2.5-flash', messages: [{ role: 'user', content: prompt }] });
+        const res = await client.messages.create({ messages: [{ role: 'user', content: prompt }] });
         content = res.content[0].text;
         break;
       }

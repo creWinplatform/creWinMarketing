@@ -335,7 +335,7 @@ ${langRule}
 `;
 
   const response = await client.messages.create({
-    model: model || 'gemini-2.5-flash',
+    model: model,
     max_tokens: 2500,
     messages: [{ role: 'user', content: prompt }],
   });

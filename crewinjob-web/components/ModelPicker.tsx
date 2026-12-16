@@ -2,29 +2,27 @@
 import { useState, useEffect, useRef } from 'react';
 import { useLang } from '@/lib/lang';
 import { Sparkles } from 'lucide-react';
+import { currentModel, IMAGE_MODEL, LIGHT_TEXT_MODEL, PRO_IMAGE_MODEL, STRONG_TEXT_MODEL, TEXT_MODEL } from '@/lib/platform/gemini-models';
 
 export const TEXT_MODEL_KEY  = 'crewinjob_text_model';
 export const IMAGE_MODEL_KEY = 'crewinjob_image_model';
 
+// İlk satır varsayılandır. Fiyatlar: lib/platform/gemini-models.ts
 export const TEXT_MODELS = [
-  { value: 'gemini-2.5-flash',           label: 'Gemini 2.5 Flash',           tagTr: '⭐ Önerilen',     tagEn: '⭐ Recommended' },
-  { value: 'gemini-2.5-pro',             label: 'Gemini 2.5 Pro',             tagTr: '🧠 En Güçlü',    tagEn: '🧠 Most powerful' },
-  { value: 'gemini-2.5-flash-lite',      label: 'Gemini 2.5 Flash Lite',      tagTr: '⚡ En Hızlı',   tagEn: '⚡ Fastest' },
-  { value: 'gemini-3-flash-preview',     label: 'Gemini 3 Flash Preview',     tagTr: '🆕 Yeni',        tagEn: '🆕 New' },
-  { value: 'gemini-3.1-pro-preview',     label: 'Gemini 3.1 Pro Preview',     tagTr: '🆕 En Yeni',     tagEn: '🆕 Latest' },
-  // gemini-2.0-flash-lite emekliye ayrıldı — listeden çıkarıldı
+  { value: TEXT_MODEL,        label: 'Gemini 3.5 Flash-Lite', tagTr: '⭐ Önerilen',     tagEn: '⭐ Recommended' },
+  { value: LIGHT_TEXT_MODEL,  label: 'Gemini 3.1 Flash-Lite', tagTr: '💰 En Ekonomik', tagEn: '💰 Cheapest' },
+  { value: STRONG_TEXT_MODEL, label: 'Gemini 3.8 Flash',      tagTr: '🧠 En Güçlü',    tagEn: '🧠 Most powerful' },
 ];
 
 export const IMAGE_MODELS = [
-  { value: 'gemini-3.1-flash-image-preview', label: 'Gemini 3.1 Flash Image', tagTr: '⭐ Önerilen',      tagEn: '⭐ Recommended' },
-  { value: 'gemini-2.5-flash-image',         label: 'Gemini 2.5 Flash Image', tagTr: '🔄 Alternatif',    tagEn: '🔄 Alternative' },
-  { value: 'gemini-3-pro-image-preview',     label: 'Gemini 3 Pro Image',     tagTr: '🎨 Yüksek Kalite', tagEn: '🎨 High quality' },
+  { value: IMAGE_MODEL,     label: 'Nano Banana 3',      tagTr: '⭐ Önerilen',              tagEn: '⭐ Recommended' },
+  { value: PRO_IMAGE_MODEL, label: 'Gemini 3 Pro Image', tagTr: '🎨 Yüksek Kalite (4 kat)', tagEn: '🎨 High quality (4× price)' },
 ];
 
-// Kayıtlı seçim listede yoksa (ör. emekliye ayrılan model) varsayılana dön
+// Emekliye ayrılan bir seçim güncel karşılığına çevrilir; listede yoksa varsayılana dönülür
 function storedModel(key: string, list: { value: string }[]): string {
   try {
-    const v = localStorage.getItem(key);
+    const v = currentModel(localStorage.getItem(key) || '');
     return v && list.some(m => m.value === v) ? v : list[0].value;
   } catch { return list[0].value; }
 }

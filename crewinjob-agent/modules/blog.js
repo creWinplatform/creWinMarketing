@@ -78,7 +78,6 @@ H1: [Başlık]
 `;
 
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 4000,
     messages: [{ role: 'user', content: prompt }],
   });

@@ -205,7 +205,6 @@ Türkçe, somut ve aksiyon odaklı yaz.
 `;
 
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 2500,
     messages: [{ role: 'user', content: prompt }],
   });

@@ -30,7 +30,7 @@ async function withFetch(handler, fn) {
 test('messages.create maps system, multi-turn messages and max_tokens', async () => {
   await withFetch(() => geminiOk('hello'), async (calls) => {
     const res = await ai.messages.create({
-      model: 'gemini-2.0-flash-lite',
+      model: 'gemini-3.5-flash-lite',
       max_tokens: 300,
       system: 'SYS',
       messages: [
@@ -40,26 +40,51 @@ test('messages.create maps system, multi-turn messages and max_tokens', async ()
       ],
     });
     assert.equal(res.content[0].text, 'hello');
-    assert.equal(modelFromUrl(calls[0].url), 'gemini-2.0-flash-lite');
+    assert.equal(modelFromUrl(calls[0].url), 'gemini-3.5-flash-lite');
     const body = calls[0].body;
     assert.equal(body.systemInstruction.parts[0].text, 'SYS');
     assert.deepEqual(body.contents.map(c => c.role), ['user', 'model', 'user']);
     assert.equal(body.contents[2].parts[0].text, 'u2');
-    assert.equal(body.generationConfig.maxOutputTokens, 300);
+    assert.ok(body.generationConfig.maxOutputTokens > 300, 'thinking gets its own room on top of the visible budget');
+    assert.deepEqual(body.generationConfig.thinkingConfig, { thinkingLevel: 'MINIMAL' });
   });
 });
 
-test('thinking models get headroom on top of the visible max_tokens budget', async () => {
+test('the strong model thinks at low: minimal is an error there', async () => {
   await withFetch(() => geminiOk('ok'), async (calls) => {
-    await ai.messages.create({ model: 'gemini-2.5-flash', max_tokens: 600, messages: [{ role: 'user', content: 'x' }] });
+    await ai.messages.create({ model: 'gemini-3.8-flash', max_tokens: 600, messages: [{ role: 'user', content: 'x' }] });
     assert.ok(calls[0].body.generationConfig.maxOutputTokens > 600);
+    assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
   });
+});
+
+test('without a model the default is used; retired choices map to their current model', async () => {
+  await withFetch(() => geminiOk('ok'), async (calls) => {
+    await ai.messages.create({ messages: [{ role: 'user', content: 'x' }] });
+    assert.equal(modelFromUrl(calls[0].url), ai.DEFAULT_MODEL);
+  });
+  assert.equal(ai.resolveModel('gemini-2.5-flash'), 'gemini-3.5-flash-lite');
+  assert.equal(ai.resolveModel('gemini-2.5-pro'), 'gemini-3.8-flash');
+  assert.equal(ai.resolveModel('constructor'), null);
+});
+
+test('a closed model (404) moves to the next one, cheapest first', async () => {
+  await withFetch((call, n) => (n === 1 ? geminiError(404, 'model is not found for API version v1beta') : geminiOk('next')), async (calls) => {
+    assert.equal(await ai.generateWithRetry('prompt'), 'next');
+    assert.equal(modelFromUrl(calls[1].url), 'gemini-3.1-flash-lite');
+  });
+});
+
+test('prices: announced change applies from its day; an unlisted model is an estimate', () => {
+  assert.deepEqual(ai.priceFor('gemini-3.8-flash', '2026-12-31').rates, { input: 0.75, output: 3.75 });
+  assert.deepEqual(ai.priceFor('gemini-3.8-flash', '2027-01-01').rates, { input: 1.5, output: 7.5 });
+  assert.deepEqual(ai.priceFor('gemini-flash-lite-latest'), { tier: 'flash-lite', rates: { input: 0.3, output: 2.5 }, unpriced: true });
 });
 
 test('unknown textModel falls back to the default chain', async () => {
   await withFetch(() => geminiOk('ok'), async (calls) => {
     await ai.generateWithRetry('prompt', 'evil-model/../x');
-    assert.equal(modelFromUrl(calls[0].url), 'gemini-flash-lite-latest');
+    assert.equal(modelFromUrl(calls[0].url), 'gemini-3.5-flash-lite');
   });
 });
 
@@ -67,20 +92,20 @@ test('429 is retried on the same model honoring RetryInfo retryDelay', async () 
   await withFetch((call, n) => (n === 1
     ? geminiError(429, 'Resource has been exhausted', [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '0.01s' }])
     : geminiOk('after-retry')), async (calls) => {
-    const text = await ai.generateWithRetry('prompt', 'gemini-2.5-flash');
+    const text = await ai.generateWithRetry('prompt', 'gemini-3.5-flash-lite');
     assert.equal(text, 'after-retry');
     assert.equal(calls.length, 2);
-    assert.equal(modelFromUrl(calls[1].url), 'gemini-2.5-flash');
+    assert.equal(modelFromUrl(calls[1].url), 'gemini-3.5-flash-lite');
   });
 });
 
 test('daily quota 429 falls back to the next model without waiting', async () => {
-  await withFetch((call) => (modelFromUrl(call.url) === 'gemini-2.5-pro'
+  await withFetch((call) => (modelFromUrl(call.url) === 'gemini-3.8-flash'
     ? geminiError(429, 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 0', [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }])
     : geminiOk('fallback')), async (calls) => {
-    const text = await ai.generateWithRetry('prompt', 'gemini-2.5-pro');
+    const text = await ai.generateWithRetry('prompt', 'gemini-3.8-flash');
     assert.equal(text, 'fallback');
     assert.equal(calls.length, 2);
-    assert.equal(modelFromUrl(calls[1].url), 'gemini-flash-lite-latest');
+    assert.equal(modelFromUrl(calls[1].url), 'gemini-3.5-flash-lite');
   });
 });

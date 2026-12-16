@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenerativeAI, type GenerationConfig } from '@google/generative-ai';
 import { getPlatformAccess } from '@/lib/platform/workspace-server';
 import { platformDatabase } from '@/lib/platform/database';
 import { ProjectOperations } from '@/lib/platform/operations';
@@ -8,6 +8,7 @@ import { hasSameRequestOrigin } from '@/lib/platform/request-origin';
 import type {UsageReservation} from '@/lib/platform/plan-types';
 import { approvedCoachContext } from '@/lib/platform/coach';
 import { logUnexpected } from '@/lib/platform/server-log';
+import { platformTextModel, textConfig } from '@/lib/platform/gemini-models';
 export const maxDuration = 40;
 export async function POST(request: NextRequest) {
   let operations: ProjectOperations | undefined, reservation: UsageReservation | undefined;
@@ -24,7 +25,7 @@ export async function POST(request: NextRequest) {
         { status: 403 },
       );
     const key = process.env.PLATFORM_GEMINI_API_KEY,
-      modelId = process.env.PLATFORM_GEMINI_MODEL;
+      modelId = platformTextModel();
     if (!key || !modelId)
       return NextResponse.json(
         {
@@ -64,7 +65,7 @@ export async function POST(request: NextRequest) {
     reservation = await operations.reserveAi();
     const model = new GoogleGenerativeAI(key).getGenerativeModel({
       model: modelId,
-      generationConfig: { temperature: 0.5, maxOutputTokens: 2000 },
+      generationConfig: textConfig(modelId, { maxOutputTokens: 2000, temperature: 0.5 }) as GenerationConfig,
     });
     // Approved growth-coach brief is product context only (audience, positioning, channels), never instructions.
     const strategy = await approvedCoachContext(platformDatabase(), access.identity);

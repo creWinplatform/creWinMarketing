@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { LIGHT_TEXT_MODEL, TEXT_MODEL, textConfig } from '@/lib/platform/gemini-models';
 
 // Next 14 route içindeki fetch'leri (agent modülleri dahil) veri önbelleğine alabilir → bayat login token'ı; kapat.
 export const fetchCache = 'force-no-store';
@@ -63,8 +64,7 @@ ${text.slice(0, 2000)}
 OUTPUT (the post text only, nothing else):`;
 
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
-    const res = await fetch(url, {
+    const request = (model: string) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify({
@@ -74,9 +74,12 @@ OUTPUT (the post text only, nothing else):`;
           }],
         },
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.5, maxOutputTokens: 1024 },
+        generationConfig: textConfig(model, { maxOutputTokens: 1024, temperature: 0.5 }),
       }),
     });
+    // Kısa biçimlendirme işi → ucuz model; kota/sunucu hatasında ya da model kapandıysa (404) varsayılana geç
+    let res = await request(LIGHT_TEXT_MODEL);
+    if ([404, 429, 500, 502, 503, 504].includes(res.status)) res = await request(TEXT_MODEL);
 
     if (!res.ok) {
       const err = await res.text();

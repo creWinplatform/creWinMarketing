@@ -130,7 +130,6 @@ Max 300 kelime.
 `;
 
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 800,
     messages: [{ role: 'user', content: prompt }],
   });
@@ -294,7 +293,6 @@ Tone: Enerjik, samimi, motivasyonel — ama reklam gibi değil.
 `;
 
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 1500,
     messages: [{ role: 'user', content: prompt }],
   });
@@ -345,7 +343,6 @@ Spam gibi görünmesin. Samimi, yardımsever ton.
 `;
 
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 2000,
     messages: [{ role: 'user', content: prompt }],
   });

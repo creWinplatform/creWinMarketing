@@ -150,7 +150,6 @@ Tüm mesajlar samimi olsun. Kullanıcıyı suçlama, motive et.
 `;
 
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 2000,
     messages: [{ role: 'user', content: prompt }],
   });
@@ -951,7 +950,6 @@ STAT: [...]
 `;
 
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 700,
     messages: [{ role: 'user', content: prompt }],
   });

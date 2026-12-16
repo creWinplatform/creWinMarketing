@@ -281,7 +281,6 @@ Türkçe, net ve aksiyon odaklı yaz.
 `;
 
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 2000,
     messages: [{ role: 'user', content: prompt }],
   });

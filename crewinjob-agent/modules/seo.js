@@ -46,7 +46,6 @@ Sadece JSON döndür, başka açıklama ekleme.
 `;
 
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 600,
     messages: [{ role: 'user', content: prompt }],
   });
@@ -177,7 +176,6 @@ SADECE şu JSON formatında bir array döndür, başka açıklama ekleme:
 
   const client   = require('../ai-client');
   const response = await client.messages.create({
-    model: 'gemini-2.5-flash',
     max_tokens: 2200,
     messages: [{ role: 'user', content: prompt }],
   });

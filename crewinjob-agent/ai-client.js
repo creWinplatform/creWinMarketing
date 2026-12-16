@@ -6,32 +6,23 @@ const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
 // Kullanım sayaçları: data/api-usage.json (store.js — dosya modunda aynı dosya, db modunda panelin tablosu)
 
-// ── Model bazlı fiyatlandırma (USD / 1M token, yaklaşık liste fiyatı) ─────────
+// ── Model bazlı fiyatlandırma (USD / 1M token, Google liste fiyatı — 2026-12-15) ──
 // Google fiyatları değişirse burayı güncelleyin. Düşünme (thinking) tokenları çıktı
 // fiyatından faturalandığı için çıktı token'ına dahil edilir.
-const PRICE_TIERS = {
-  'flash-lite': { input: 0.10, output: 0.40 },
-  'flash':      { input: 0.30, output: 2.50 },
-  'pro':        { input: 1.25, output: 10.00 },
+// `next`: ilan edilmiş fiyat değişikliği — `from` gününden itibaren geçerli olur.
+const FLASH_RATES = { input: 0.75, output: 3.75, next: { from: '2027-01-01', input: 1.50, output: 7.50 } };
+const MODEL_PRICES = {
+  'gemini-3.5-flash-lite': { tier: 'flash-lite', input: 0.30, output: 2.50 },
+  'gemini-3.1-flash-lite': { tier: 'flash-lite', input: 0.25, output: 1.50 },
+  'gemini-3.8-flash':      { tier: 'flash', ...FLASH_RATES },
 };
 
-// Bilinen modeller → fiyat katmanı. Listede olmayan model flash fiyatıyla hesaplanır ve işaretlenir.
-const MODEL_TIERS = {
-  'gemini-flash-lite-latest': 'flash-lite',
-  'gemini-2.5-flash-lite':    'flash-lite',
-  'gemini-2.0-flash-lite':    'flash-lite',
-  'gemini-flash-latest':      'flash',
-  'gemini-2.5-flash':         'flash',
-  'gemini-2.0-flash':         'flash',
-  'gemini-3-flash-preview':   'flash',
-  'gemini-2.5-pro':           'pro',
-  'gemini-3.1-pro-preview':   'pro',
-};
-
-function priceFor(modelName) {
-  const tier = MODEL_TIERS[modelName];
-  if (tier) return { tier, rates: PRICE_TIERS[tier], unpriced: false };
-  return { tier: 'flash', rates: PRICE_TIERS.flash, unpriced: true };
+// Listede olmayan model (ör. hangi sürüme baktığı açıklanmayan 'latest' alias'ı) varsayılan
+// modelin fiyatıyla tahmin edilir ve raporda işaretlenir.
+function priceFor(modelName, day = _today()) {
+  const known = MODEL_PRICES[modelName], price = known || MODEL_PRICES[DEFAULT_MODEL];
+  const { input, output } = price.next && day >= price.next.from ? price.next : price;
+  return { tier: price.tier, rates: { input, output }, unpriced: !known };
 }
 
 function _today() { return new Date().toISOString().slice(0, 10); }
@@ -94,32 +85,38 @@ async function loadUsage() {
   try { return await store.read(store.stores.apiUsage); } catch { return {}; }
 }
 
-// Yedek model sırası — hata durumunda sırayla denenir
-// 'latest' alias'ları Google tarafında otomatik güncel tutulur (model emekli olunca 404 vermez)
+// Varsayılan metin modeli: fiyat/performans dengesi en iyi güncel model. Modüller model adı
+// yazmaz; hepsi buradan okur, sürüm değişince tek satır güncellenir.
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+
+// Yedek model sırası — hata durumunda ucuzdan pahalıya doğru denenir
 const MODEL_FALLBACKS = [
-  'gemini-flash-lite-latest', // birincil — alias, her zaman güncel & en dayanıklı
-  'gemini-2.5-flash-lite',    // ikincil — sabit sürüm
-  'gemini-flash-latest',      // alias — güncel flash (daha güçlü)
-  'gemini-2.5-flash',         // sabit sürüm
-  'gemini-2.0-flash',         // son yedek
+  DEFAULT_MODEL,
+  'gemini-3.1-flash-lite',    // daha ucuz, en erken 2027-05-07'de kapanır
+  'gemini-flash-lite-latest', // alias — sabit sürümler emekli olursa 404 vermez
+  'gemini-3.8-flash',         // en güçlü ve en pahalı → son çare
 ];
 
 // Web'den (ModelPicker) gelebilecek + modüllerin kullandığı model ID'leri.
-// Listede olmayan değer (elle düzenlenmiş localStorage, eski/emekli model, keyfi string)
+// Listede olmayan değer (elle düzenlenmiş localStorage, keyfi string)
 // varsayılana (fallback zinciri) düşer — keyfi model adı Gemini'ye iletilmez.
-const ALLOWED_MODELS = new Set([
-  'gemini-2.5-flash',
-  'gemini-2.5-pro',
-  'gemini-2.5-flash-lite',
-  'gemini-3-flash-preview',
-  'gemini-3.1-pro-preview',
-  'gemini-2.0-flash-lite',
-  ...MODEL_FALLBACKS,
-]);
+const ALLOWED_MODELS = new Set(MODEL_FALLBACKS);
+
+// Eski seçimler → güncel karşılığı (açık kalmış sekmeler eski adı göndermeye devam eder)
+const RETIRED_MODELS = {
+  'gemini-2.5-flash':       'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite':  'gemini-3.1-flash-lite',
+  'gemini-2.5-pro':         'gemini-3.8-flash',
+  'gemini-3-flash-preview': 'gemini-3.8-flash',
+  'gemini-3.1-pro-preview': 'gemini-3.8-flash',
+  'gemini-2.0-flash':       'gemini-3.5-flash-lite',
+  'gemini-2.0-flash-lite':  'gemini-3.1-flash-lite',
+};
 
 function resolveModel(name) {
   if (!name) return null;
   if (ALLOWED_MODELS.has(name)) return name;
+  if (Object.hasOwn(RETIRED_MODELS, name)) return RETIRED_MODELS[name];
   console.warn(`[ai-client] İzin verilmeyen model "${String(name).slice(0, 60)}" — varsayılan kullanılıyor`);
   return null;
 }
@@ -211,25 +208,24 @@ function withTimeout(promise, ms) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-// Gemini 2.5+/3 "thinking" modellerinde düşünme tokenları maxOutputTokens'a dahildir.
-// Çağıranın max_tokens'ı GÖRÜNÜR çıktı bütçesi olarak korunur; düşünme için ek pay bırakılır,
-// aksi halde düşük limitlerde (ör. 600) yanıt boş/kesik dönebilir.
-const THINKING_HEADROOM_TOKENS = 8192;
-
-function usesThinking(modelName) {
-  const m = String(modelName || '').toLowerCase();
-  if (m.includes('lite')) return false; // lite modellerde thinking varsayılan kapalı
-  return /gemini-(2\.5|3)/.test(m) || m === 'gemini-flash-latest';
+// Gemini 3 modellerinde düşünme tamamen kapatılamıyor; en düşük seviye seçilir çünkü düşünme
+// tokenları çıktı fiyatından faturalanır. 'minimal' 3.8-flash'ta hata verir → orada 'low'.
+// Düşünme tokenları maxOutputTokens'a dahildir: çağıranın max_tokens'ı GÖRÜNÜR çıktı bütçesi
+// olarak korunur, düşünme için ek pay bırakılır (yalnızca tavan — kullanılmayan pay ücretlenmez).
+function thinkingFor(modelName) {
+  if (modelName === 'gemini-flash-lite-latest') return { config: null, headroom: 2048 }; // sürümü belirsiz → modelin varsayılanı
+  return modelName.includes('lite')
+    ? { config: { thinkingLevel: 'MINIMAL' }, headroom: 2048 }
+    : { config: { thinkingLevel: 'LOW' }, headroom: 8192 };
 }
 
 function buildModelParams(modelName, options) {
-  const params = { model: modelName };
+  const params = { model: modelName }, thinking = thinkingFor(modelName);
   if (options.systemInstruction) params.systemInstruction = options.systemInstruction;
-  if (options.maxOutputTokens) {
-    params.generationConfig = {
-      maxOutputTokens: options.maxOutputTokens + (usesThinking(modelName) ? THINKING_HEADROOM_TOKENS : 0),
-    };
-  }
+  params.generationConfig = {
+    ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens + thinking.headroom } : {}),
+    ...(thinking.config ? { thinkingConfig: thinking.config } : {}),
+  };
   return params;
 }
 
@@ -324,4 +320,4 @@ const messages = {
   }
 };
 
-module.exports = { messages, generateWithRetry, trackFiltered, loadUsage, resolveModel, ALLOWED_MODELS };
+module.exports = { messages, generateWithRetry, trackFiltered, loadUsage, resolveModel, priceFor, ALLOWED_MODELS, DEFAULT_MODEL };

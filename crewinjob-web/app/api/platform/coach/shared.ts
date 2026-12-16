@@ -8,18 +8,17 @@ import type { CoachGenerator } from '@/lib/platform/coach';
 import type { AiVisibilitySource, GroundedGenerator } from '@/lib/platform/ai-visibility-types';
 import type { MarketingScope } from '@/lib/platform/marketing-store';
 import { logUnexpected } from '@/lib/platform/server-log';
+import { platformTextModel,textConfig } from '@/lib/platform/gemini-models';
 // Shared by the growth coach routes: session scope, same-origin writes, bounded JSON and the optional Gemini generator.
 export async function coachBody(request:NextRequest){
   let input:unknown;try{input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedJsonBytes(request,98304)));}catch{throw new MarketingStoreError('Geçersiz istek.');}
   if(!input||typeof input!=='object'||Array.isArray(input))throw new MarketingStoreError('Geçersiz istek.');return input as Record<string,unknown>;
 }
-// Gemini 2.5 and later spend "thinking" tokens from the output budget; without a cap long JSON answers were cut off
-// (finishReason MAX_TOKENS). Thinking is capped and added on top of the answer budget.
-const THINKING_BUDGET=1024;
+// Strategy answers are long JSON and need a little reasoning; textConfig keeps thinking low and adds its room on top of
+// the answer budget, because without it long answers were cut off (finishReason MAX_TOKENS).
 export const coachGemini=(maxOutputTokens=6000):CoachGenerator|undefined=>{
-  const key=process.env.PLATFORM_GEMINI_API_KEY,modelId=process.env.PLATFORM_GEMINI_MODEL;if(!key||!modelId)return undefined;
-  const thinking=/gemini-(?:2\.5|[3-9])/.test(modelId);
-  const generationConfig={temperature:0.4,maxOutputTokens:maxOutputTokens+(thinking?THINKING_BUDGET:0),responseMimeType:'application/json',...(thinking?{thinkingConfig:{thinkingBudget:THINKING_BUDGET}}:{})} as GenerationConfig;
+  const key=process.env.PLATFORM_GEMINI_API_KEY,modelId=platformTextModel();if(!key||!modelId)return undefined;
+  const generationConfig=textConfig(modelId,{maxOutputTokens,think:true,json:true,temperature:0.4}) as GenerationConfig;
   const model=new GoogleGenerativeAI(key).getGenerativeModel({model:modelId,generationConfig});
   return async prompt=>{const {response}=await model.generateContent(prompt,{timeout:30000}),meta=response.usageMetadata as {promptTokenCount?:number;candidatesTokenCount?:number;thoughtsTokenCount?:number;totalTokenCount?:number}|undefined;
     return {text:response.text(),usage:meta?{provider:'gemini',model:modelId,prompt:meta.promptTokenCount??0,output:meta.candidatesTokenCount??0,thinking:meta.thoughtsTokenCount??0,total:meta.totalTokenCount??0}:null};};
@@ -37,9 +36,8 @@ export function coachRoute(run:(scope:MarketingScope,request:NextRequest)=>Promi
 const domainOf=(uri:unknown,title:unknown)=>{const named=typeof title==='string'?title.trim().toLowerCase():'';if(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(named))return named.replace(/^www\./,'');
   try{const host=new URL(String(uri)).hostname.toLowerCase();return host.endsWith('vertexaisearch.cloud.google.com')?'':host.replace(/^www\./,'');}catch{return '';}};
 export const visibilityGemini=():GroundedGenerator|undefined=>{
-  const key=process.env.PLATFORM_GEMINI_API_KEY,modelId=process.env.PLATFORM_GEMINI_MODEL;if(!key||!modelId||!/gemini-(?:2|[3-9])/.test(modelId))return undefined;
-  const thinking=/gemini-(?:2\.5|[3-9])/.test(modelId);
-  const generationConfig={temperature:0.2,maxOutputTokens:1200+(thinking?THINKING_BUDGET:0),...(thinking?{thinkingConfig:{thinkingBudget:THINKING_BUDGET}}:{})} as GenerationConfig;
+  const key=process.env.PLATFORM_GEMINI_API_KEY,modelId=platformTextModel();if(!key||!modelId||!/gemini-(?:2|[3-9])/.test(modelId))return undefined;
+  const generationConfig=textConfig(modelId,{maxOutputTokens:1200,think:true,temperature:0.2}) as GenerationConfig;
   const model=new GoogleGenerativeAI(key).getGenerativeModel({model:modelId,generationConfig,tools:[{googleSearch:{}} as unknown as Tool]});
   return async(question,language)=>{
     const {response}=await model.generateContent(`${language==='en'?'Answer in English.':'Türkçe cevap ver.'} ${question}`,{timeout:30000});
