@@ -7,6 +7,7 @@
 import type { Db } from './db/client';
 import 'server-only';
 import path from 'path';
+import { webDataDir } from './data-dir';
 import type Database from 'better-sqlite3';
 import { LEGACY_SCOPE } from './platform/access';
 import { ProjectIys, iysEmailKey, iysGate, iysScope, iysSendBlock } from './platform/iys';
@@ -16,8 +17,8 @@ import { fetchTransport, type IysTransport } from './platform/iys-client';
 import { IYS_LIMITS, type IysGateReason, iysEnabled } from './platform/iys-types';
 import { mutateStore, readStore, webStore, withStore } from './legacy-store';
 
-export const CREWIN_IYS_EMAIL_FILE = path.join(process.cwd(), 'data', 'crewin-iys-email.json');
-export const CREWIN_IYS_PENDING_FILE = path.join(process.cwd(), 'data', 'crewin-iys-email-pending.json');
+export const CREWIN_IYS_EMAIL_FILE = path.join(webDataDir(), 'crewin-iys-email.json');
+export const CREWIN_IYS_PENDING_FILE = path.join(webDataDir(), 'crewin-iys-email-pending.json');
 const PENDING_LIMIT = 50000;
 export type CrewinEmailMode = 'measure' | 'enforce';
 export type CrewinEmailModeView = { mode: CrewinEmailMode; by: string | null; at: string | null };

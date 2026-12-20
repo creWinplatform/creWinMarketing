@@ -3,6 +3,8 @@
 export const UI_PAIRS: Record<string, string> = {
   ".env.local dosyasındaki TWITTER_API_KEY, TWITTER_API_SECRET, TWITTER_ACCESS_TOKEN, TWITTER_ACCESS_TOKEN_SECRET değerlerini kontrol edin.": "Check the TWITTER_API_KEY, TWITTER_API_SECRET, TWITTER_ACCESS_TOKEN and TWITTER_ACCESS_TOKEN_SECRET values in .env.local.",
   "· {0} sayfa alınamadı": "· {0} page(s) could not be fetched",
+  "· son {0} çalışma tamamlanamadı": "· the last {0} run(s) did not finish",
+  "· Worker görevi etkin mi?": "· is the Worker task enabled?",
   "(konu yok)": "(no subject)",
   "{0} açılamadı (bu tarayıcının okuyamadığı bir biçim olabilir).": "{0} could not be opened (this browser may not read that format).",
   "{0} başarısız": "{0} failed",

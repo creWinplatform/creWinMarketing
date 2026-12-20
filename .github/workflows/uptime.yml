@@ -1,0 +1,37 @@
+# Ryzevo uptime: checks the live site from outside every 5 minutes (GitHub may start a run a few minutes late).
+# Calls only the public readiness address, which answers 200 when the panel is up and reaches its database.
+# Two failed checks a minute apart fail the run, and GitHub emails the failure to the repository's watchers
+# (Settings → Notifications → Actions). The run history shows when the site was down and for how long.
+name: uptime
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  ryzevo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Live readiness
+        env:
+          URL: https://ryzevo.com/api/health?ready=1
+        run: |
+          check() { curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 20 "$URL" 2>/dev/null; true; }
+          first=$(check)
+          echo "first: $first"
+          if [ "${first%% *}" = "200" ]; then echo "Ryzevo up ($first)" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          sleep 60
+          second=$(check)
+          echo "second: $second"
+          if [ "${second%% *}" = "200" ]; then echo "Ryzevo recovered after one failed check ($first → $second)" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          echo "::error::Ryzevo is not ready: $first, then $second a minute later (HTTP status, seconds)"
+          echo "Ryzevo DOWN: $first, then $second" >> "$GITHUB_STEP_SUMMARY"
+          exit 1

@@ -1,5 +1,7 @@
 # Kesintisiz yayın (Docker + IIS)
 
+> **Canlı sunucuda kullanmayın.** ryzevo.com Docker ile değil, zamanlanmış görevle doğrudan Node üzerinde çalışıyor. Bu betik yalnız Docker kurulumları içindir. Canlı sunucuya uygun sürüm ayrıca hazırlanacak.
+
 `docker compose up -d --build` eski konteyneri durdurup yenisini derlediği için site her yayında birkaç dakika kapanıyordu. `Publish-Ryzevo.ps1` bunu kaldırır:
 
 1. Yeni imajı, eski konteyner çalışmaya devam ederken derler.

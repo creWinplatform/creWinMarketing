@@ -1,9 +1,9 @@
-import path from 'path';
 import { NextRequest, NextResponse } from 'next/server';
 import { platformDatabase } from '@/lib/platform/database';
 import { jobGuide } from '@/lib/platform/job-guide';
 import { crewinJobGuide, type CrewinStats } from '@/lib/platform/crewin-job-guide';
 import { getPlatformAccess } from '@/lib/platform/workspace-server';
+import { webDataDir } from '@/lib/data-dir';
 import { agentDir, agentModule, cachedAgentRead, cachedAllData } from '@/lib/agent-bridge';
 import { loadTokens, twitterOAuth1Creds } from '@/lib/social-tokens';
 import { coachRoute } from '../coach/shared';
@@ -18,7 +18,7 @@ const SOCIAL={instagram:'Instagram',facebook:'Facebook',linkedin:'LinkedIn',twit
 async function crewinGuide(origin:string){
   const api=()=>agentModule('modules/api.js');
   return crewinJobGuide({
-    webData:path.join(process.cwd(),'data'),agentRoot:agentDir(),now:Date.now(),env:process.env,
+    webData:webDataDir(),agentRoot:agentDir(),now:Date.now(),env:process.env,
     agentEnv:()=>{try{return agentModule<{collectAgentConfig:(env:NodeJS.ProcessEnv)=>Record<string,string>}>('modules/agent-config.js').collectAgentConfig(process.env);}catch{return {};}},
     socialConnected:async()=>{const tokens=await loadTokens();return (Object.keys(SOCIAL) as (keyof typeof SOCIAL)[]).filter(platform=>{const token=tokens[platform]||null;const refreshable=platform==='twitter'&&Boolean(token?.refreshToken&&process.env.TWITTER_CLIENT_ID);return (platform==='twitter'&&Boolean(twitterOAuth1Creds()))||Boolean(token?.accessToken&&!(token.expiresAt&&token.expiresAt<Date.now()&&!refreshable));}).map(platform=>SOCIAL[platform]);},
     // Step states from the Crewin backend: the last answer at once, refreshed in the background (a minute fresh).

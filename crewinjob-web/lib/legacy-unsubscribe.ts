@@ -6,9 +6,9 @@
 import 'server-only';
 import path from 'path';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { readStore, webStore, withStore } from './legacy-store';
+import { readStore, webDataDir, webStore, withStore } from './legacy-store';
 
-export const LEGACY_SUPPRESSIONS_FILE = path.join(process.cwd(), 'data', 'email-suppressions.json');
+export const LEGACY_SUPPRESSIONS_FILE = path.join(webDataDir(), 'email-suppressions.json');
 // The file, or legacy_records 'web:email-suppressions' (one row per address key) with PLATFORM_LEGACY_STORE=mssql.
 const suppressionStore = (file: string) => webStore(path.basename(file), 'object', { file });
 const PREFIX = 'cwl1_';

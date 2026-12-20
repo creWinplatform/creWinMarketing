@@ -87,7 +87,9 @@ test('version card: the code schema equals the last migration; commit and build 
       process.env.RYZEVO_BUILD_COMMIT = 'c82d0f5a1b2c'; process.env.RYZEVO_BUILD_TIME = '2026-12-14T18:30:00.000Z';
       let view = await versionSnapshot(db);
       assert.equal(view.schema.database, PLATFORM_SCHEMA_VERSION, 'bump PLATFORM_SCHEMA_VERSION with every new migration');
-      assert.equal(view.commit, 'c82d0f5a1b2c'); assert.equal(view.builtAt, '2026-12-14T18:30:00.000Z'); assert.ok(Date.parse(view.startedAt) <= Date.now()); assert.match(view.node, /^v\d+/);
+      assert.equal(view.commit, 'c82d0f5a1b2c'); assert.equal(view.builtAt, '2026-12-14T18:30:00.000Z'); assert.ok(Date.parse(view.startedAt) <= Date.now()); assert.match(view.node, /^v\d+/); assert.equal(view.worker, null, 'no worker round yet');
+      db.prepare("INSERT INTO platform_worker_observations(component,run_id,first_observed_at,started_at,outcome,last_success_at,consecutive_failures) VALUES ('platform-worker','r1','2026-12-20T10:00:00.000Z','2026-12-20T10:00:00.000Z','completed','2026-12-20T10:00:05.000Z',0)").run();
+      assert.deepEqual(JSON.parse(JSON.stringify((await versionSnapshot(db)).worker)), { lastSuccessAt: '2026-12-20T10:00:05.000Z', failures: 0 });
       process.env.RYZEVO_BUILD_COMMIT = 'not a commit'; process.env.RYZEVO_BUILD_TIME = 'later';
       view = await versionSnapshot(db); assert.equal(view.commit, null); assert.equal(view.builtAt, null);
       db.prepare('DROP TABLE platform_migrations').run(); assert.equal((await versionSnapshot(db)).schema.database, null, 'an unreadable database is not a crash');

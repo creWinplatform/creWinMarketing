@@ -43,10 +43,9 @@ export interface StoreDef {
 }
 type Data<S extends Shape> = S extends 'array' ? unknown[] : Record<string, unknown>;
 
-/** The data/ folder of the panel (CREWIN_WEB_DATA_DIR overrides it in tests and previews). */
-export const webDataDir = () => process.env.CREWIN_WEB_DATA_DIR || path.join(process.cwd(), 'data');
-/** The agent's folder (CREWINJOB_AGENT_DIR overrides it, e.g. /crewinjob-agent in Docker). */
-export const agentRoot = () => process.env.CREWINJOB_AGENT_DIR ? path.resolve(process.env.CREWINJOB_AGENT_DIR) : path.join(process.cwd(), '..', 'crewinjob-agent');
+/** The data/ folder of the panel and the agent's folder (lib/data-dir.ts; CREWIN_WEB_DATA_DIR / CREWINJOB_AGENT_DIR). */
+export { webDataDir, agentRoot } from './data-dir';
+import { webDataDir, agentRoot } from './data-dir';
 
 /** A store of the panel's data/ folder: webStore('calendar.json', 'array'). */
 export function webStore<S extends Shape>(file: string, shape: S, options: Partial<Omit<StoreDef, 'shape'>> = {}): StoreDef & { shape: S } {

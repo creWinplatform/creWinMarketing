@@ -10,12 +10,12 @@
 import 'server-only';
 import path from 'path';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { readStore as readLegacyStore, webStore, withStore } from './legacy-store';
+import { readStore as readLegacyStore, webDataDir, webStore, withStore } from './legacy-store';
 import { WHATSAPP_STOP_WORDS } from './platform/whatsapp-types';
 import { IYS_SOURCES, type IysGateReason, type IysSource } from './platform/iys-types';
 import type { CrewinIys, CrewinIysReport } from './crewin-iys';
 
-export const LEGACY_WHATSAPP_FILE = path.join(process.cwd(), 'data', 'whatsapp-consents.json');
+export const LEGACY_WHATSAPP_FILE = path.join(webDataDir(), 'whatsapp-consents.json');
 export const LEGACY_WHATSAPP_LIMITS = { numbers: 500, check: 50, recent: 10, entries: 100000, evidence: 160 } as const;
 // Meta: "This recipient has chosen to stop receiving marketing messages on WhatsApp from your business."
 export const MARKETING_STOPPED = 131050;

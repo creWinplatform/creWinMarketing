@@ -11,12 +11,12 @@
 import 'server-only';
 import path from 'path';
 import { createHmac, randomUUID } from 'node:crypto';
-import { appendStore, readStore, webStore } from '../legacy-store';
+import { appendStore, readStore, webDataDir, webStore } from '../legacy-store';
 import { MarketingStoreError } from './errors';
 import { isVoiceEnabled } from './voice-features';
 import { VOICE_CONSENT_TYPES, VOICE_TEXTS, type VoiceConsentType, type VoiceLang } from './voice-consent-texts';
 
-export const VOICE_CONSENT_FILE = path.join(process.cwd(), 'data', 'voice-consents.jsonl');
+export const VOICE_CONSENT_FILE = path.join(webDataDir(), 'voice-consents.jsonl');
 export const VOICE_CONSENT_SOURCES = ['web', 'mobile', 'form', 'agent'] as const;
 export type VoiceConsentSource = typeof VOICE_CONSENT_SOURCES[number];
 // user: a Ryzevo panel user; lead: a person known by email (booking form); visitor: an anonymous assistant session on a

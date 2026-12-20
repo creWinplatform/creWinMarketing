@@ -1,5 +1,4 @@
 import fs from 'fs';
-import path from 'path';
 // Summaries of the Crewin workspace's JSON stores, kept until the file changes (content-history.json is ~20 MB of base64
 // images, the agent's review queue several MB), so reading them again costs one stat() per file.
 type Entry = { key: string; value: unknown };
@@ -18,6 +17,6 @@ export function resetFileSummaries() {
   (require('../legacy-store') as { resetStoreSummaries(): void }).resetStoreSummaries();
 }
 // The web app's data/ folder (CREWIN_WEB_DATA_DIR overrides it, e.g. in tests and the isolated preview).
-export const crewinDataDir = () => process.env.CREWIN_WEB_DATA_DIR || path.join(process.cwd(), 'data');
+export { webDataDir as crewinDataDir } from '../data-dir';
 export const records = (value: unknown): Record<string, unknown>[] => Array.isArray(value) ? value.filter(item => item && typeof item === 'object') as Record<string, unknown>[] : [];
 export const timeOf = (value: unknown) => { const n = typeof value === 'number' ? value : Date.parse(String(value || '')); return Number.isFinite(n) ? n : 0; };
