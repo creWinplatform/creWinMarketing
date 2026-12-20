@@ -107,6 +107,27 @@ export async function stockPicture(db: Db, scope: MarketingScope, raw: Record<st
 // `source`: a product photo the person took; the model places that product in a new scene instead of inventing one.
 export type ImageGenerator = (prompt: string, aspect: string, source?: { data: string; mime: string }) => Promise<{ data: string; mime: string; usage?: { provider: string; model: string; prompt: number; output: number; thinking: number; total: number } | null }>;
 const ASPECTS = ['1:1', '4:5', '9:16', '16:9', '3:4'] as const;
+// The project's own brand colours, only when the team saved a brand kit (never the Ryzevo defaults on a client's photo).
+async function brandPalette(db: Db, scope: MarketingScope): Promise<string[]> {
+  try {
+    const row = await db.prepare('SELECT kit_json FROM platform_brand_kits WHERE organization_id=? AND project_id=?').get(scope.organizationId, scope.projectId) as { kit_json: string } | undefined;
+    const colors = row ? (JSON.parse(row.kit_json)?.colors || {}) as Record<string, unknown> : {};
+    return [colors.primary, colors.accent].filter((value): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value));
+  } catch { return []; }
+}
+
+// One request, written as an art director's brief: quality comes from the direction (light, angle, a focal point,
+// real textures, brand colours as accents), not from more or pricier generations.
+export function designPrompt(subject: string, aspect: string, product: boolean, palette: string[] = []) {
+  const brand = palette.length ? ` Let the brand colours ${palette.join(' and ')} appear naturally as accents in props, surfaces or light, never as a flat overlay.` : '';
+  const craft = 'Shoot it like an award-winning commercial photographer, not a stock photo: one clear focal point, a fresh but fitting angle or detail, natural light with depth (soft key light, gentle shadows), real textures and materials, an authentic setting.';
+  const avoid = 'Avoid clichéd stock poses, people grinning at the camera, plastic-looking skin or surfaces, oversaturated colour and busy backgrounds.';
+  const frame = `Composition ${aspect}, with calm, uncluttered space on one side where a headline can be placed.`;
+  return product
+    ? `Create a marketing photograph that shows the exact product from the attached photo in this scene: ${subject}. Keep the product's shape, colours, labels and proportions exactly as in the photo; change only the background, surface and lighting. ${craft} ${frame}${brand} ${avoid} Do not add any other text, logos, watermarks or recognisable real people.`
+    : `A marketing photograph for social media. Subject: ${subject}. ${craft} ${frame}${brand} ${avoid} Do not include any text, letters, numbers, logos, watermarks, brand marks or recognisable real people.`;
+}
+
 // One AI image under an AI-quota reservation, completed with the result or refunded on any failure.
 export async function aiPicture(db: Db, scope: MarketingScope, raw: Record<string, unknown>, generator?: ImageGenerator): Promise<DesignPicture> {
   await authorize(db, scope);
@@ -120,9 +141,7 @@ export async function aiPicture(db: Db, scope: MarketingScope, raw: Record<strin
     if (!mime || bytes.length > 6_000_000) throw new MarketingStoreError('Ürün fotoğrafı en fazla 6 MB JPEG, PNG veya WebP olmalı.');
     source = { data: bytes.toString('base64'), mime };
   }
-  const prompt = source
-    ? `Create a realistic, high-quality marketing photograph that shows the exact product from the attached photo in this scene: ${subject}. Keep the product's shape, colours, labels and proportions exactly as in the photo; change only the background, surface and lighting. Composition ${aspect}, with calm empty space where a headline can be placed. Do not add any other text, logos, watermarks or recognisable real people.`
-    : `A high-quality, realistic marketing photograph for social media. Subject: ${subject}. Composition ${aspect}, with calm empty space where a headline can be placed. Do not include any text, letters, numbers, logos, watermarks, brand marks or recognisable real people.`;
+  const prompt = designPrompt(subject, aspect, Boolean(source), await brandPalette(db, scope));
   const operations = new ProjectOperations(db, scope), reservation = await operations.reserveAi();
   let done = false;
   try {
@@ -137,7 +156,8 @@ export async function aiPicture(db: Db, scope: MarketingScope, raw: Record<strin
     throw error instanceof MarketingStoreError ? error : new MarketingStoreError('AI görsel üretilemedi. Biraz sonra tekrar deneyin veya stok görsel kullanın.', 502);
   }
 }
-// Gemini image models in order; the first that answers with an image wins.
+// Gemini image models in order. Only an unavailable model (404, 429, 5xx, network) moves on to the next one: a model that
+// answered without an image (a refused prompt) would refuse it again elsewhere, and every answer is billed.
 export function geminiImageGenerator(): ImageGenerator | undefined {
   const key = process.env.PLATFORM_GEMINI_API_KEY;
   if (!key) return undefined;
@@ -148,14 +168,14 @@ export function geminiImageGenerator(): ImageGenerator | undefined {
       for (const imageConfig of [{ aspectRatio: aspect }, undefined]) {
         try {
           const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, signal: AbortSignal.timeout(60000),
-            body: JSON.stringify({ contents: [{ parts: [...(source ? [{ inlineData: { mimeType: source.mime, data: source.data } }] : []), { text: prompt }] }], generationConfig: { responseModalities: ['IMAGE', 'TEXT'], ...(imageConfig ? { imageConfig, ...imageThinking(model) } : {}) } }) });
-          if (!response.ok) { last = new Error(`${model} ${response.status}`); if (response.status === 400 && imageConfig) continue; break; }
+            body: JSON.stringify({ contents: [{ parts: [...(source ? [{ inlineData: { mimeType: source.mime, data: source.data } }] : []), { text: prompt }] }], generationConfig: { responseModalities: ['IMAGE'], ...(imageConfig ? { imageConfig, ...imageThinking(model) } : {}) } }) });
+          if (!response.ok) { last = new Error(`${model} ${response.status}`); if (response.status === 400 && imageConfig) continue; if (response.status === 404 || response.status === 429 || response.status >= 500) break; throw last; }
           const value = await response.json() as { candidates?: { content?: { parts?: { inlineData?: { data: string; mimeType: string } }[] } }[]; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; totalTokenCount?: number } };
           const part = value.candidates?.[0]?.content?.parts?.find(item => item.inlineData)?.inlineData;
-          if (!part) { last = new Error(`${model} no_image`); break; }
+          if (!part) throw new Error(`${model} no_image`);
           const meta = value.usageMetadata;
           return { data: part.data, mime: part.mimeType, usage: meta ? { provider: 'gemini', model, prompt: meta.promptTokenCount ?? 0, output: meta.candidatesTokenCount ?? 0, thinking: meta.thoughtsTokenCount ?? 0, total: meta.totalTokenCount ?? 0 } : null };
-        } catch (error) { last = error; break; }
+        } catch (error) { if (error instanceof Error && error.message.startsWith(`${model} `)) throw error; last = error; break; }
       }
     }
     throw last instanceof Error ? last : new Error('no_model');

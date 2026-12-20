@@ -39,6 +39,22 @@ test('the design studio asks the current image model first and falls back to the
   try{
     assert.equal((await geminiImageGenerator()('a coffee','4:5')).mime,'image/png');
     assert.deepEqual(calls.map(item=>item.model),[IMAGE_MODEL,'gemini-nano-banana-2.1']);
-    assert.deepEqual(calls[0].config,{responseModalities:['IMAGE','TEXT'],imageConfig:{aspectRatio:'4:5'},thinkingConfig:{thinkingLevel:'MINIMAL'}});
+    assert.deepEqual(calls[0].config,{responseModalities:['IMAGE'],imageConfig:{aspectRatio:'4:5'},thinkingConfig:{thinkingLevel:'MINIMAL'}});
   }finally{global.fetch=saved.fetch;for(const [name,value] of [['PLATFORM_GEMINI_API_KEY',saved.key],['PLATFORM_GEMINI_IMAGE_MODEL',saved.model]])if(value===undefined)delete process.env[name];else process.env[name]=value;}
+});
+test('a refused image prompt is not paid again on the other models; only an unavailable model moves on',async()=>{
+  const {geminiImageGenerator,designPrompt}=load('design-assets.ts'),saved={fetch:global.fetch,key:process.env.PLATFORM_GEMINI_API_KEY,model:process.env.PLATFORM_GEMINI_IMAGE_MODEL};
+  process.env.PLATFORM_GEMINI_API_KEY='fixture';delete process.env.PLATFORM_GEMINI_IMAGE_MODEL;let calls=0;
+  try{
+    global.fetch=async()=>{calls++;return new Response(JSON.stringify({candidates:[{content:{parts:[{text:'I cannot draw that.'}]}}]}),{status:200});};
+    await assert.rejects(geminiImageGenerator()('a coffee','1:1'),/no_image/);assert.equal(calls,1,'one billed answer, no retries');
+    calls=0;global.fetch=async()=>{calls++;return new Response('{}',{status:403});};
+    await assert.rejects(geminiImageGenerator()('a coffee','1:1'),/ 403/);assert.equal(calls,1,'a key problem is not retried on other models');
+    calls=0;global.fetch=async()=>{calls++;return new Response('{}',{status:503});};
+    await assert.rejects(geminiImageGenerator()('a coffee','1:1'));assert.equal(calls,models.IMAGE_FALLBACKS.length,'an unavailable model moves on');
+  }finally{global.fetch=saved.fetch;for(const [name,value] of [['PLATFORM_GEMINI_API_KEY',saved.key],['PLATFORM_GEMINI_IMAGE_MODEL',saved.model]])if(value===undefined)delete process.env[name];else process.env[name]=value;}
+  const brief=designPrompt('coffee on a desk','4:5',false,['#0f4c81','#f2a900']);
+  assert.match(brief,/coffee on a desk/);assert.match(brief,/#0f4c81 and #f2a900/);assert.match(brief,/one clear focal point/);assert.match(brief,/Do not include any text/);
+  assert.doesNotMatch(designPrompt('coffee on a desk','4:5',false),/brand colours/,'no brand kit, no invented colours');
+  assert.match(designPrompt('on marble','1:1',true),/exact product from the attached photo/);
 });

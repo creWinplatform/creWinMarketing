@@ -525,25 +525,38 @@ Respond ONLY with a concise but detailed photography style prompt (2-4 sentences
 /**
  * Adım 2 — Stil tarifini prompt'a ekleyerek görsel üret.
  */
-async function generateBgViaREST(prompt: string, modelName: string, apiKey: string) {
+// The supported frame closest to the platform's size, so the model composes for it and the crop loses little.
+const ASPECTS = [['1:1', 1], ['4:5', 0.8], ['9:16', 9 / 16], ['16:9', 16 / 9], ['3:4', 0.75], ['4:3', 4 / 3]] as const;
+const aspectFor = (w: number, h: number) => ASPECTS.reduce((best, item) => Math.abs(Math.log(item[1] / (w / h))) < Math.abs(Math.log(best[1] / (w / h))) ? item : best)[0];
+
+// An error that another model would not fix (a refused prompt, a key or request problem): every answer is billed,
+// so the fallback chain stops. `retryable` marks an unavailable model (404, 429, 5xx).
+class ImageError extends Error { constructor(message: string, public retryable: boolean) { super(message); } }
+
+async function generateBgViaREST(prompt: string, modelName: string, apiKey: string, aspect: string) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-  const res = await fetch(url, {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body:    JSON.stringify({
-      contents:         [{ parts: [{ text: prompt }] }],
-      generationConfig: { responseModalities: ['IMAGE', 'TEXT'], ...imageThinking(modelName) },
-    }),
-  });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`[${res.status}] ${errText.slice(0, 200)}`);
+  for (const imageConfig of [{ aspectRatio: aspect }, undefined]) {
+    const res = await fetch(url, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({
+        contents:         [{ parts: [{ text: prompt }] }],
+        // Image only: a text part next to it would be billed and thrown away.
+        generationConfig: { responseModalities: ['IMAGE'], ...(imageConfig ? { imageConfig } : {}), ...imageThinking(modelName) },
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      if (res.status === 400 && imageConfig) continue; // a model without frame settings: ask once more without them
+      throw new ImageError(`[${res.status}] ${errText.slice(0, 200)}`, [404, 429].includes(res.status) || res.status >= 500);
+    }
+    const data     = await res.json();
+    const resParts = data?.candidates?.[0]?.content?.parts || [];
+    const imgPart  = resParts.find((p: GeminiPart) => p.inlineData);
+    if (!imgPart) throw new ImageError('Model görsel döndürmedi', false);
+    return imgPart.inlineData as { data: string; mimeType: string };
   }
-  const data     = await res.json();
-  const resParts = data?.candidates?.[0]?.content?.parts || [];
-  const imgPart  = resParts.find((p: GeminiPart) => p.inlineData);
-  if (!imgPart) throw new Error('Model görsel döndürmedi');
-  return imgPart.inlineData as { data: string; mimeType: string };
+  throw new ImageError('Görsel isteği kabul edilmedi', false);
 }
 
 export async function POST(request: NextRequest) {
@@ -687,7 +700,7 @@ REMEMBER: NO TEXT. NO LOGOS. NO REAL PEOPLE. CLEAN STYLISED ILLUSTRATION BACKGRO
   let lastError: Error | null = null;
   for (let i = 0; i < orderedModels.length; i++) {
     try {
-      const imgData = await generateBgViaREST(prompt, orderedModels[i], apiKey);
+      const imgData = await generateBgViaREST(prompt, orderedModels[i], apiKey, aspectFor(targetPx.w, targetPx.h));
 
       // ── Sharp ile tam hedef boyuta getir (cover kırpma — siyah bar yok) ──────
       let finalBase64  = imgData.data;
@@ -729,6 +742,7 @@ REMEMBER: NO TEXT. NO LOGOS. NO REAL PEOPLE. CLEAN STYLISED ILLUSTRATION BACKGRO
     } catch (err: unknown) {
       lastError = err instanceof Error ? err : new Error(String(err));
       console.warn(`[generate-image] ${orderedModels[i]} başarısız: ${lastError.message.slice(0, 80)}`);
+      if (err instanceof ImageError && !err.retryable) break; // the next model would be billed for the same refusal
       if (i < orderedModels.length - 1) await sleep(1500);
     }
   }

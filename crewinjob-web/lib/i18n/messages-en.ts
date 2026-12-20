@@ -614,6 +614,7 @@ export const MESSAGES_EN: Record<string, string> = {
   "Mobil webhook hız sınırı aşıldı.": "Mobile webhook rate limit exceeded.",
   "Mobil webhook isteği kabul edilmedi.": "The mobile webhook request was rejected.",
   "Model görsel döndürmedi": "The model didn't return an image",
+  "Görsel isteği kabul edilmedi": "The image request was not accepted",
   "Model yanıt vermedi": "The model didn't respond",
   "Mümkünse hedef URL’ye tek yönlendirme ile ulaşın.": "Where possible, reach the target URL with a single redirect.",
   "Olay adı veya işlemi desteklenmiyor.": "Event name or operator isn't supported.",
