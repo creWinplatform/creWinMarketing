@@ -9,6 +9,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { LIGHT_TEXT_MODEL, TEXT_MODEL, textConfig } from '@/lib/platform/gemini-models';
+import { recordLegacyAiUsage } from '@/lib/legacy-ai-usage';
 
 // Next 14 route içindeki fetch'leri (agent modülleri dahil) veri önbelleğine alabilir → bayat login token'ı; kapat.
 export const fetchCache = 'force-no-store';
@@ -98,6 +99,7 @@ export async function POST(req: NextRequest) {
   }
 
   const data   = await res.json();
+  await recordLegacyAiUsage(data, TEXT_MODEL);
   const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
 
   if (!rawText) {

@@ -114,7 +114,9 @@ export async function receiveInboundReply(db: Db, key: string, mail: InboundMail
 
 // Worker step: sort the replies the rules could not (AI, when set up) and pass every reply on to the company.
 export async function processInboundReplies(db: Db, key: string, generator?: CoachGenerator, deliver: DigestDelivery = deliverCoachDigest, configuration = identityEmailConfiguration(), limit = 10) {
-  const rows = await db.prepare("SELECT * FROM platform_outreach_inbound WHERE state IN ('new','processed') ORDER BY received_at LIMIT ?").all(limit) as { id: string; organization_id: string; project_id: string; outreach_id: string; prospect_id: string; kind: string | null; state: string; encrypted_message: string }[];
+  // New replies first: one whose delivery keeps failing (no recipient address, mail down) is retried after them,
+  // so a handful of stuck rows can never hold every new reply back until they expire.
+  const rows = await db.prepare("SELECT * FROM platform_outreach_inbound WHERE state IN ('new','processed') ORDER BY CASE WHEN state='new' THEN 0 ELSE 1 END,received_at LIMIT ?").all(limit) as { id: string; organization_id: string; project_id: string; outreach_id: string; prospect_id: string; kind: string | null; state: string; encrypted_message: string }[];
   let done = 0;
   for (const row of rows) {
     const scope = { organizationId: row.organization_id, projectId: row.project_id };

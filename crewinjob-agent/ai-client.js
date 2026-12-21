@@ -15,6 +15,11 @@ const MODEL_PRICES = {
   'gemini-3.5-flash-lite': { tier: 'flash-lite', input: 0.30, output: 2.50 },
   'gemini-3.1-flash-lite': { tier: 'flash-lite', input: 0.25, output: 1.50 },
   'gemini-3.8-flash':      { tier: 'flash', ...FLASH_RATES },
+  // Görsel modelleri görsel başına faturalanır (1K görsel); istemin metni girdi fiyatından.
+  'gemini-nano-banana-3':        { tier: 'image', input: 0.30, output: 0, perCall: 0.034 },
+  'gemini-nano-banana-2.1':      { tier: 'image', input: 0.30, output: 0, perCall: 0.034 },
+  'gemini-3.1-flash-lite-image': { tier: 'image', input: 0.25, output: 0, perCall: 0.034 },
+  'gemini-3-pro-image':          { tier: 'image', input: 2.00, output: 0, perCall: 0.134 },
 };
 
 // Listede olmayan model (ör. hangi sürüme baktığı açıklanmayan 'latest' alias'ı) varsayılan
@@ -22,7 +27,7 @@ const MODEL_PRICES = {
 function priceFor(modelName, day = _today()) {
   const known = MODEL_PRICES[modelName], price = known || MODEL_PRICES[DEFAULT_MODEL];
   const { input, output } = price.next && day >= price.next.from ? price.next : price;
-  return { tier: price.tier, rates: { input, output }, unpriced: !known };
+  return { tier: price.tier, rates: { input, output }, unpriced: !known, ...(price.perCall ? { perCall: price.perCall } : {}) };
 }
 
 function _today() { return new Date().toISOString().slice(0, 10); }
@@ -43,8 +48,8 @@ async function trackUsage(modelName, promptTokens, outputTokens) {
 
       const inTok  = promptTokens || 0;
       const outTok = outputTokens || 0;
-      const { tier, rates, unpriced } = priceFor(modelName);
-      const callCost = (inTok * rates.input + outTok * rates.output) / 1_000_000;
+      const { tier, rates, unpriced, perCall } = priceFor(modelName);
+      const callCost = (inTok * rates.input + outTok * rates.output) / 1_000_000 + (perCall || 0);
 
       day.inputTokens  += inTok;
       day.outputTokens += outTok;
@@ -339,4 +344,4 @@ const messages = {
   }
 };
 
-module.exports = { messages, generateWithRetry, trackFiltered, loadUsage, resolveModel, priceFor, ALLOWED_MODELS, DEFAULT_MODEL };
+module.exports = { messages, generateWithRetry, trackUsage, trackFiltered, loadUsage, resolveModel, priceFor, ALLOWED_MODELS, DEFAULT_MODEL };

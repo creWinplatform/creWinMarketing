@@ -58,3 +58,12 @@ test('a refused image prompt is not paid again on the other models; only an unav
   assert.doesNotMatch(designPrompt('coffee on a desk','4:5',false),/brand colours/,'no brand kit, no invented colours');
   assert.match(designPrompt('on marble','1:1',true),/exact product from the attached photo/);
 });
+test('the cost report sees every Crewin route that calls Gemini itself, images priced per image',()=>{
+  const fs=require('fs'),path=require('path'),root=path.join(__dirname,'..','app','api'),missing=[];
+  const walk=dir=>{for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);
+    if(entry.isDirectory()){if(entry.name!=='platform')walk(file);continue;}
+    if(/\.tsx?$/.test(entry.name)){const text=fs.readFileSync(file,'utf8');if(text.includes('generativelanguage.googleapis.com')&&!text.includes('recordLegacyAiUsage'))missing.push(path.relative(root,file));}}};
+  walk(root);assert.deepEqual(missing,[],'a Crewin route calls Gemini without writing its usage');
+  for(const id of [...models.IMAGE_FALLBACKS,PRO_IMAGE_MODEL]){const price=agent.priceFor(id);assert.equal(price.unpriced,false,id);assert.ok(price.perCall>0,id);}
+  assert.equal(agent.priceFor(PRO_IMAGE_MODEL).perCall,0.134);
+});

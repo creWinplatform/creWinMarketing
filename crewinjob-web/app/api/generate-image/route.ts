@@ -3,6 +3,7 @@ import sharp from 'sharp';
 import { ART_DIRECTIONS, pickArtDirection } from '@/lib/art-directions';
 import { fetchAllData } from '@/lib/agent-bridge';
 import { imageModels, imageThinking, LIGHT_TEXT_MODEL, TEXT_MODEL, textConfig } from '@/lib/platform/gemini-models';
+import { recordLegacyAiUsage } from '@/lib/legacy-ai-usage';
 
 // Next 14 route içindeki fetch'leri (agent modülleri dahil) veri önbelleğine alabilir → bayat login token'ı; kapat.
 export const fetchCache = 'force-no-store';
@@ -328,6 +329,7 @@ ${textContent.slice(0, 400)}`;
       return { headline: fallback, suggestions: [] };
     }
     const data     = await res.json();
+    await recordLegacyAiUsage(data, LIGHT_TEXT_MODEL);
     const parts    = data?.candidates?.[0]?.content?.parts || [];
     const textPart = parts.find((p: GeminiPart) => p.text);
     const raw      = (textPart?.text?.trim() || '').replace(/```json|```/g, '').trim();
@@ -396,6 +398,7 @@ ${textContent.slice(0, 500)}`;
     const res = await askHelper([{ text: prompt }], { maxOutputTokens: 1024, json: true, temperature: 1.15 }, apiKey);
     if (!res.ok) return { scene: '', alternatives: [] };
     const data     = await res.json();
+    await recordLegacyAiUsage(data, LIGHT_TEXT_MODEL);
     const parts    = data?.candidates?.[0]?.content?.parts || [];
     const textPart = parts.find((p: GeminiPart) => p.text);
     const raw      = (textPart?.text?.trim() || '').replace(/```json|```/g, '').trim();
@@ -463,6 +466,7 @@ telling detail. No preamble, no explanation, no quotes.`;
     const res = await askHelper([{ text: prompt }], { maxOutputTokens: 512, temperature: 0.6 }, apiKey);
     if (!res.ok) return '';
     const data     = await res.json();
+    await recordLegacyAiUsage(data, LIGHT_TEXT_MODEL);
     const parts    = data?.candidates?.[0]?.content?.parts || [];
     const textPart = parts.find((p: GeminiPart) => p.text);
     return (textPart?.text?.trim() || '').replace(/^["']|["']$/g, '');
@@ -512,6 +516,7 @@ Respond ONLY with a concise but detailed photography style prompt (2-4 sentences
     const res = await askHelper(parts, { maxOutputTokens: 512 }, apiKey);
     if (!res.ok) return '';
     const data    = await res.json();
+    await recordLegacyAiUsage(data, LIGHT_TEXT_MODEL);
     const resParts = data?.candidates?.[0]?.content?.parts || [];
     const textPart = resParts.find((p: GeminiPart) => p.text);
     const out = textPart?.text?.trim() || '';
@@ -551,6 +556,7 @@ async function generateBgViaREST(prompt: string, modelName: string, apiKey: stri
       throw new ImageError(`[${res.status}] ${errText.slice(0, 200)}`, [404, 429].includes(res.status) || res.status >= 500);
     }
     const data     = await res.json();
+    await recordLegacyAiUsage(data, modelName);
     const resParts = data?.candidates?.[0]?.content?.parts || [];
     const imgPart  = resParts.find((p: GeminiPart) => p.inlineData);
     if (!imgPart) throw new ImageError('Model görsel döndürmedi', false);

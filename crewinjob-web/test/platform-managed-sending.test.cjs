@@ -121,8 +121,13 @@ test('replies: matched by reply address or reference, follow-ups stop, sorted by
   // The worker sorts the open one with AI and passes every reply on to the person who approved the domain.
   f.db.prepare("INSERT INTO platform_account_emails(user_id,email,verified_at) VALUES(?,?,?)").run(f.a.userId,"owner@alpha.example",new Date().toISOString());
   const delivered=[],configuration={origin:'https://ryzevo.example',region:'eu-west-1',from:'no-reply@ryzevo.example',accessKeyId:'x',secretAccessKey:'y',revision:'r'};
-  const done=await processInboundReplies(f.db,KEY,async prompt=>{assert.match(prompt,/fiyatınızı/);return JSON.stringify({kind:'interested',summary:'Fiyat soruyor.',draft:'Merhaba, kısa bir görüşmede anlatalım.'});},async mail=>{delivered.push(mail);},configuration);
-  assert.equal(done,3);assert.equal(delivered.length,3);assert.equal(delivered[0].to,'owner@alpha.example');assert.match(delivered[0].text,/info@gulus\.example/);
+  const sort=async prompt=>{assert.match(prompt,/fiyatınızı/);return JSON.stringify({kind:'interested',summary:'Fiyat soruyor.',draft:'Merhaba, kısa bir görüşmede anlatalım.'});};
+  // Replies that could not be passed on yet (older, already sorted) wait behind a new one instead of taking its turn.
+  f.db.prepare("UPDATE platform_outreach_inbound SET received_at=? WHERE state='new'").run(new Date(Date.now()+60000).toISOString());
+  const fresh=()=>f.db.prepare("SELECT COUNT(*) n FROM platform_outreach_inbound WHERE state='new'").get().n;
+  assert.equal(fresh(),1);await processInboundReplies(f.db,KEY,sort,async()=>{},null,1);assert.equal(fresh(),0,'the new reply went first');
+  const done=await processInboundReplies(f.db,KEY,sort,async mail=>{delivered.push(mail);},configuration);
+  assert.equal(done,3);assert.equal(delivered.length,3);assert.ok(delivered.every(mail=>mail.to==='owner@alpha.example'));assert.ok(delivered.some(mail=>/info@gulus\.example/.test(mail.text)));
   snap=plain(await f.sales().read());assert.equal(snap.outreach[gulus].reply.kind,'interested');
   assert.deepEqual(plain(await salesAttention(f.db,f.scope)).inbound,[]);
   assert.equal(plain(await f.customer().read()).results.interested,1);
