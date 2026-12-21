@@ -177,10 +177,13 @@ Job(s) → {"isJob": true, "jobs": [{"positionName":"","shipType":"","country":n
 TEXT:
 ${rawText.slice(0, 1200)}`;
 
-  // Mevcut ai-client.js fallback'li wrapper'ı kullan (latest alias → 2.5-flash-lite → 2.5-flash → 2.0-flash)
+  // ai-client.js: varsayılan model, ulaşılamazsa daha ucuz yedek. JSON modu yarım/bozuk JSON'u önler;
+  // tablo ilanlarında satır başına ~150 token, 3000 yeterli.
   const ai = require('../ai-client');
   const resp = await ai.messages.create({
     messages: [{ role: 'user', content: prompt }],
+    max_tokens: 3000,
+    json: true,
   });
   const text  = resp?.content?.[0]?.text?.trim() || '';
   const clean = text.replace(/```json|```/g, '').trim();
@@ -439,6 +442,8 @@ Sonucu SADECE JSON olarak döndür (markdown/code block OLMADAN):
   const ai = require('../ai-client');
   const resp = await ai.messages.create({
     messages: [{ role: 'user', content: prompt }],
+    max_tokens: 1200,
+    json: true,
   });
   const text  = resp?.content?.[0]?.text?.trim() || '';
   const clean = text.replace(/```json|```/g, '').trim();

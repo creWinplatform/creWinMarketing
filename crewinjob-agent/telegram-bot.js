@@ -306,15 +306,9 @@ bot.on('message', async (msg) => {
 
   if (text.startsWith('/')) return;
 
-  // Grup: scrape listesindeyse analiz et
-  if (isGroup && SCRAPE_GROUPS.includes(String(chatId))) {
-    if (text.length < 30) return;
-    try {
-      const result = await poster.parseGroupJobPost(text);
-      if (result.isJob) console.log('[bot] Grup ilanı:', JSON.stringify(result.data));
-    } catch (e) { console.error('[bot] Grup parse hata:', e.message); }
-    return;
-  }
+  // Grup mesajları burada AI ile ayrıştırılmaz: sonuç yalnız loglanıyordu ve aynı mesajlar 4 saatlik ilan
+  // hattında zaten ayrıştırılıyor (her mesaj iki kez ödeniyordu).
+  if (isGroup && SCRAPE_GROUPS.includes(String(chatId))) return;
 
   // Private forward: ilan analizi
   if (isPrivate && isForward && text.length > 30) {

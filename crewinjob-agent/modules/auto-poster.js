@@ -281,6 +281,9 @@ function jobSignature(jd) {
 }
 
 // ── Ana pipeline ──────────────────────────────────────────────────────────────
+// AI ayrıştırması başarısız olan mesajların deneme sayısı (süreç açık kaldıkça; yeniden başlatma sıfırlar).
+const PARSE_ATTEMPTS = 2, parseFailures = new Map();
+
 async function runPipeline(options = {}) {
   const { maxJobs = 15, dryRun = false } = options;
 
@@ -365,9 +368,19 @@ function isLikelyJobPost(text) {
       try {
         parseResult = await bot.parseJobWithAI(msg.text);
       } catch (e) {
-        log(`[pipeline] ⚠️ Parse hatası (AI): ${e.message} — mesaj bir sonraki turda tekrar denenecek`);
         errors++;
-        // İşlenmiş sayma — bir sonraki pipeline turunda tekrar denensin
+        // Geçici hata bir sonraki turda tekrar denenir, ama en fazla PARSE_ATTEMPTS kez: her deneme ücretli ve
+        // aynı mesajı hep bozan bir sorun her 4 saatte bir sonsuza kadar ödenmesin.
+        const key = msg._mhash || msg._chash || `${msg.chatId}:${msg.messageId}`, tries = (parseFailures.get(key) || 0) + 1;
+        parseFailures.set(key, tries);
+        if (tries >= PARSE_ATTEMPTS) {
+          log(`[pipeline] ⚠️ Parse hatası (AI): ${e.message} — ${tries}. deneme, mesaj bırakıldı`);
+          await logFailedMessage(msg, 'ai_parse_failed');
+          parseFailures.delete(key);
+          processedNow.push(msg);
+        } else {
+          log(`[pipeline] ⚠️ Parse hatası (AI): ${e.message} — mesaj bir sonraki turda tekrar denenecek`);
+        }
         continue;
       }
 

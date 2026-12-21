@@ -110,6 +110,8 @@ ${text.slice(0, 1000)}`;
     const ai  = require('../ai-client');
     const resp = await ai.messages.create({
       messages: [{ role: 'user', content: prompt }],
+      max_tokens: 1500,
+      json: true,
     });
     const raw = resp?.content?.[0]?.text?.trim() || '';
     return JSON.parse(raw.replace(/```json|```/g, '').trim());

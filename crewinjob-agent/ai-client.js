@@ -89,18 +89,21 @@ async function loadUsage() {
 // yazmaz; hepsi buradan okur, sürüm değişince tek satır güncellenir.
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 
-// Yedek model sırası — hata durumunda ucuzdan pahalıya doğru denenir
+// Otomatik yedek sırası: yalnız model ulaşılamazsa sıradakine geçilir. Pahalı 3.8 Flash ve sürümü belirsiz
+// alias zincirde yok — bir kesinti sessizce 3-6 kat pahalı modele kaymasın; onları yalnız kullanıcı seçer.
 const MODEL_FALLBACKS = [
   DEFAULT_MODEL,
   'gemini-3.1-flash-lite',    // daha ucuz, en erken 2027-05-07'de kapanır
-  'gemini-flash-lite-latest', // alias — sabit sürümler emekli olursa 404 vermez
-  'gemini-3.8-flash',         // en güçlü ve en pahalı → son çare
 ];
 
 // Web'den (ModelPicker) gelebilecek + modüllerin kullandığı model ID'leri.
 // Listede olmayan değer (elle düzenlenmiş localStorage, keyfi string)
 // varsayılana (fallback zinciri) düşer — keyfi model adı Gemini'ye iletilmez.
-const ALLOWED_MODELS = new Set(MODEL_FALLBACKS);
+const ALLOWED_MODELS = new Set([
+  ...MODEL_FALLBACKS,
+  'gemini-flash-lite-latest', // alias — sabit sürümler emekli olursa 404 vermez
+  'gemini-3.8-flash',         // en güçlü ve en pahalı → yalnız seçilirse
+]);
 
 // Eski seçimler → güncel karşılığı (açık kalmış sekmeler eski adı göndermeye devam eder)
 const RETIRED_MODELS = {
@@ -125,8 +128,13 @@ async function sleep(ms) {
   return new Promise(r => setTimeout(r, ms));
 }
 
+// Başka modelde denemeye değen hatalar: model yok/kapalı ya da ağ hatası. Zaman aşımı burada değil: istek
+// Google'a ulaşmış olabilir ve faturalanır; aynı cevap başka modelde yeniden üretilip ikinci kez ödenmez.
+// HTTP durum kodu olan hatalar (400 istek, 403 anahtar) diğer modelde de aynı sonucu verir.
 function shouldRetry(err) {
   const msg = (err?.message || '').toLowerCase();
+  if (err?.name === 'GoogleGenerativeAIAbortError' || msg.includes('zaman aşımı')) return false;
+  if (Number.isInteger(err?.status) && ![404, 500, 502, 503, 504].includes(err.status)) return false;
   return (
     msg.includes('503') ||
     msg.includes('service unavailable') ||
@@ -137,8 +145,7 @@ function shouldRetry(err) {
     msg.includes('econnreset') ||
     msg.includes('etimedout') ||
     msg.includes('enotfound') ||
-    msg.includes('fetch failed') ||
-    msg.includes('zaman aşımı')              // bizim timeout hatamız
+    msg.includes('fetch failed')
   );
 }
 
@@ -193,7 +200,10 @@ function rateLimitWaitMs(err, attempt) {
   return Math.min(RATE_LIMIT_BASE_MS * 2 ** attempt + Math.floor(Math.random() * 500), RATE_LIMIT_MAX_WAIT);
 }
 
-const REQUEST_TIMEOUT_MS = 25_000;
+const REQUEST_TIMEOUT_MS = 25_000, LONG_REQUEST_TIMEOUT_MS = 60_000;
+// Çağıran bir üst sınır vermezse görünür çıktı bu kadarla sınırlanır: bozuk bir tekrar döngüsü 65 bin token yazıp
+// tek çağrıda dolarlar harcamasın. Sınır vermeyen en uzun işler (reklam paketi, mesaj seti) bunun altında kalır.
+const DEFAULT_MAX_OUTPUT = 8192;
 
 // @google/generative-ai SDK'sının generateContent'i kendi timeout'unu desteklemiyor —
 // ağ bağlantısı takılırsa (VPN/proxy/DNS kesintisi vb.) hiç hata fırlatmadan sonsuza kadar
@@ -223,16 +233,21 @@ function buildModelParams(modelName, options) {
   const params = { model: modelName }, thinking = thinkingFor(modelName);
   if (options.systemInstruction) params.systemInstruction = options.systemInstruction;
   params.generationConfig = {
-    ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens + thinking.headroom } : {}),
+    maxOutputTokens: (options.maxOutputTokens || DEFAULT_MAX_OUTPUT) + thinking.headroom,
+    ...(options.json ? { responseMimeType: 'application/json' } : {}),
     ...(thinking.config ? { thinkingConfig: thinking.config } : {}),
   };
   return params;
 }
 
+// Uzun işler (blog, rapor) 25 sn'de bitmeyebilir; bitmeyen istek gerçekten iptal edilir (SDK timeout'u), yoksa
+// arka planda üretilmeye ve faturalanmaya devam ederdi.
+const timeoutFor = options => options.timeoutMs || ((options.maxOutputTokens || 0) > 2000 ? LONG_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
+
 /**
  * @param {string|{contents:Array}} prompt  — düz metin ya da hazır Gemini contents isteği
  * @param {string} [preferredModel]         — allowlist dışındaysa yok sayılır
- * @param {{systemInstruction?:string, maxOutputTokens?:number}} [options]
+ * @param {{systemInstruction?:string, maxOutputTokens?:number, json?:boolean, timeoutMs?:number}} [options]
  */
 async function generateWithRetry(prompt, preferredModel, options = {}) {
   // Tercih edilen model önce, sonra fallback'ler
@@ -247,8 +262,11 @@ async function generateWithRetry(prompt, preferredModel, options = {}) {
 
     for (let attempt = 0; ; attempt++) {
       try {
+        // Süre dolunca istek gerçekten iptal edilir (kendi sinyalimiz: SDK'nın timeout sayacı temizlenmiyor ve
+        // CLI sürecini açık tutuyordu); Promise.race yalnız yedek.
+        const timeout = timeoutFor(options), controller = new AbortController(), abort = setTimeout(() => controller.abort(), timeout);
         const model = genAI.getGenerativeModel(buildModelParams(modelName, options));
-        const result = await withTimeout(model.generateContent(prompt), REQUEST_TIMEOUT_MS);
+        const result = await withTimeout(model.generateContent(prompt, { signal: controller.signal }), timeout + 2_000).finally(() => clearTimeout(abort));
         const usage = result.response.usageMetadata;
         if (usage) {
           await trackUsage(modelName, usage.promptTokenCount, (usage.candidatesTokenCount || 0) + (usage.thoughtsTokenCount || 0));
@@ -309,12 +327,13 @@ function toGeminiContents(msgs) {
 }
 
 const messages = {
-  async create({ system, messages: msgs, model: preferredModel, max_tokens }) {
+  async create({ system, messages: msgs, model: preferredModel, max_tokens, json }) {
     const contents = toGeminiContents(msgs);
     if (!contents.length) throw new Error('ai-client: boş mesaj listesi');
     const text = await generateWithRetry({ contents }, preferredModel, {
       systemInstruction: system ? contentToText(system) : undefined,
       maxOutputTokens:   Number.isFinite(max_tokens) && max_tokens > 0 ? Math.floor(max_tokens) : undefined,
+      json:              json === true,
     });
     return { content: [{ text }] };
   }

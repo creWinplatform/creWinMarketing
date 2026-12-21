@@ -109,3 +109,27 @@ test('daily quota 429 falls back to the next model without waiting', async () =>
     assert.equal(modelFromUrl(calls[1].url), 'gemini-3.5-flash-lite');
   });
 });
+
+test('a key or request error and a timeout are not paid again on other models; only an unavailable model moves on', async () => {
+  await withFetch(() => geminiError(403, 'API key not valid'), async (calls) => {
+    await assert.rejects(ai.generateWithRetry('prompt'));
+    assert.equal(calls.length, 1, 'a 403 would fail the same way on every model');
+  });
+  await withFetch(() => { const error = new Error('aborted'); error.name = 'AbortError'; throw error; }, async (calls) => {
+    await assert.rejects(ai.generateWithRetry('prompt'));
+    assert.equal(calls.length, 1, 'a timed-out request may already be billed');
+  });
+  await withFetch(() => geminiError(503, 'Service Unavailable'), async (calls) => {
+    await assert.rejects(ai.generateWithRetry('prompt'));
+    assert.deepEqual(calls.map(call => modelFromUrl(call.url)), ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'], 'never climbs to the expensive model on its own');
+  });
+});
+
+test('every call has an output cap, and json asks for JSON', async () => {
+  await withFetch(() => geminiOk('{}'), async (calls) => {
+    await ai.messages.create({ messages: [{ role: 'user', content: 'x' }], json: true });
+    assert.ok(calls[0].body.generationConfig.maxOutputTokens > 0 && calls[0].body.generationConfig.maxOutputTokens <= 8192 + 2048);
+    assert.equal(calls[0].body.generationConfig.responseMimeType, 'application/json');
+  });
+  assert.equal(ai.resolveModel('gemini-3.8-flash'), 'gemini-3.8-flash', 'the strong model stays available when picked');
+});

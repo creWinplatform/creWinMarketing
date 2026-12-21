@@ -139,15 +139,10 @@ function setupMessageListener(client) {
 
       if (!text || !sender) return;
 
-      // İş ilanı tespiti → parse + log
+      // İş ilanı tespiti → yalnız log. AI ile ayrıştırma burada yapılmaz: sonuç kullanılmıyordu ve aynı
+      // mesajlar 4 saatlik ilan hattında zaten ayrıştırılıyor (her mesaj iki kez ödeniyordu).
       if (isJobPost(text)) {
         console.log(`[userbot] 📋 İlan tespit edildi: ${text.slice(0, 80).replace(/\n/g, ' ')}...`);
-        try {
-          const parsed = await poster.parseGroupJobPost(text);
-          if (parsed.isJob) {
-            console.log('[userbot] Parse sonucu:', JSON.stringify(parsed.data, null, 2));
-          }
-        } catch {}
       }
 
       // Kişilere kendiliğinden DM gönderilmez: bot yalnız dinler ve ilanları ayrıştırır.
