@@ -134,6 +134,16 @@ test('replies: matched by reply address or reference, follow-ups stop, sorted by
   assert.equal(await processInboundReplies(f.db,KEY,undefined,async()=>{},configuration),0,'each reply once');
 }));
 
+test('a reply the AI cannot sort stops the sequence, waits for the team and leaves the reason in the server log',run(async f=>{
+  const domainId=await f.pilot();await f.customer().approve({domainId,accepted:true,version:'2026-11-v1'});await f.operator.grant({organizationId:f.a.organizationId,projectId:f.a.projectId,amount:10});
+  const id=await f.prospect('Gülüş Diş','https://gulus.example');await f.start(id);
+  await receiveInboundReply(f.db,KEY,{to:[f.provider.sent[0].replyTo],from:'info@gulus.example',subject:'Ynt',text:'Fiyatınızı öğrenebilir miyiz?',headers:{},messageId:'<r9@gulus.example>'});
+  const lines=[],original=console.error;console.error=(...args)=>lines.push(args.join(' '));
+  try{assert.equal(await processInboundReplies(f.db,KEY,async()=>{throw new Error('[429] quota exceeded');},async()=>{},null),1);}finally{console.error=original;}
+  assert.equal(lines.length,1);assert.match(lines[0],/^platform_unexpected_error .*"where":"outreach-inbound".*\[429\] quota exceeded/);assert.doesNotMatch(lines[0],/Fiyat/);
+  const row=f.db.prepare('SELECT state,reply_kind,next_due_at FROM platform_prospect_outreach WHERE prospect_id=?').get(id);
+  assert.deepEqual({...row},{state:'replied',reply_kind:null,next_due_at:null});
+}));
 test('Amazon SES notifications of the managed service: a received reply and a bounce',run(async f=>{
   const domainId=await f.pilot();await f.customer().approve({domainId,accepted:true,version:'2026-11-v1'});
   const id=await f.prospect('Gülüş Diş','https://gulus.example');await f.start(id);

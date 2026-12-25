@@ -7,6 +7,7 @@ import { MarketingStoreError, type MarketingScope } from './marketing-store';
 import { ProjectOperations } from './operations';
 import { COACH_BANNED, coachObject, coachText, zonedInstant, type CoachGenerator } from './coach';
 import { parseCoachJson, runCoachAi } from './coach-ai';
+import { logUnexpected } from './server-log';
 import { decryptCredentials, encryptCredentials, type StoredCredentials } from './credential-envelope';
 import { normalizeSmtpConfiguration } from './email-configuration';
 import { blockEmail, emailAddress, emailIdentity, maskEmail, publicEmailOrigin } from './email-safety';
@@ -671,7 +672,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     });
     if (kind) return await apply({ kind, summary: '', draft: replyTemplate(kind, tr, meeting) });
     if (text && generator) {
-      try { return await runCoachAi(this.db, this.scope, generator, classifyPrompt(text, tr), output => parseClassification(output, null, tr, meeting), apply); } catch { /* the team decides */ }
+      try { return await runCoachAi(this.db, this.scope, generator, classifyPrompt(text, tr), output => parseClassification(output, null, tr, meeting), apply); } catch (error) { logUnexpected('outreach-inbound', error); /* the team decides */ }
     }
     await this.db.transaction(async () => {
       const now = new Date().toISOString();

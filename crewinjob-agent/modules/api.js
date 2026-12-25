@@ -194,10 +194,11 @@ function toCompanyItems(raw) {
       registeredAt: item.registeredAt || item.RegisteredAt ||
                     item.creationTime || item.CreationTime ||
                     item.createdAt    || item.CreatedAt    || null,
-      type:         item.type         || item.Type         ||
-                    item.companyType  || item.CompanyType  || '',
+      // Firma listesinde companyType bir sayı kodudur; ekran yalnız metin gösterir ve arar
+      type:         [item.type, item.Type, item.companyType, item.CompanyType]
+                      .find(function(v) { return typeof v === 'string' && v; }) || '',
       crewCount:    item.crewCount    || item.CrewCount     || 0,
-      logo:         item.companyLogo  || item.logo          || null,
+      logo:         item.companyLogo  || item.logo          || item.imageUrl || null,
     };
   });
 }
@@ -234,9 +235,19 @@ async function getTheTopPositionsWithHighestCountOfSeafarers(count) {
   return toBreakdownItems(raw);
 }
 
+// GetLastRegisteredCompanies count 1'den büyükken HTTP 500 veriyor (backend, 24 Aralık 2026). O zaman firma listesi
+// en yeniden eskiye okunur; liste maxResultCount'a bakmadan bütün firmaları döndürdüğü için burada kesilir.
 async function getLastRegisteredCompanies(count) {
-  var raw = await callApi('FirmaGenel/GetLastRegisteredCompanies', { count: count || 10 });
-  return toCompanyItems(raw);
+  var limit = count || 10;
+  try {
+    var latest = toCompanyItems(await callApi('FirmaGenel/GetLastRegisteredCompanies', { count: limit }));
+    if (latest.length) return latest;
+  } catch (e) {
+    if (!(e.status >= 500)) throw e;
+  }
+  var raw  = await callApi('FirmaGenel/GetAll', { sorting: 'id desc', skipCount: 0, maxResultCount: limit });
+  var list = (raw && Array.isArray(raw.items)) ? raw.items : [];
+  return toCompanyItems(list.map(function(item) { return (item && item.firmaGenel) || item; }).slice(0, limit));
 }
 
 // =============================================================================
@@ -296,6 +307,7 @@ async function _fetchAllDataFresh() {
     ['Ilan/GetIlanWhoRegisteredInLastSevenDays', {}],                                  // [9] — yoksa null
     ['GemiAdamiGenel/GetIncompleteProfileSegments', {}],                               // [10] — segment breakdown
     ['GrowthAnalytics/GetProfileCompletionSummary', {}],                               // [11] — kesin profil özeti
+    ['Ilan/GetAll', { SkipCount: 0, MaxResultCount: 1 }],                              // [12] — sitede listelenen ilan sayısı
   ];
   var results = await Promise.allSettled(calls.map(function(c) { return callApi(c[0], c[1]); }));
 
@@ -327,6 +339,7 @@ async function _fetchAllDataFresh() {
   var weeklyFirmaRaw = val(7) || {};
   var totalJobs      = val(8) || 0;
   var weeklyIlanRaw  = val(9);   // endpoint yoksa null — 0 gösterip yalan söyleme
+  var listedJobs     = val(12) && typeof val(12).totalCount === 'number' ? val(12).totalCount : null;
 
   var newThisWeek   = sumDailyRegistrations(weeklyRaw);
   var newFirmaWeek  = sumDailyRegistrations(weeklyFirmaRaw);
@@ -347,7 +360,7 @@ async function _fetchAllDataFresh() {
   }
 
   // [9] ve [10] opsiyonel — hata verirse veri yok demektir, uyarı listesine girmez
-  var errors = [0,1,2,3,4,5,6,7,8].map(err).filter(Boolean);
+  var errors = [0,1,2,3,4,5,6,7,8,12].map(err).filter(Boolean);
 
   // Segment normalizasyonu — GetIncompleteProfileSegments artık agregat endpoint,
   // response: { segments: [{ missingField, count, lastActiveDaysAvg }], totalProfiles }
@@ -394,9 +407,9 @@ async function _fetchAllDataFresh() {
 
   var jobs = {
     total:                totalJobs,
-    // NOT: Aktif ilan sayısı için ayrı bir endpoint YOK; bu değer toplam ilan sayısıdır
-    // (süresi dolmuş/pasif ilanlar dahil). UI bunu "aktif" diye etiketlememeli.
-    active:               totalJobs,
+    // Ziyaretçinin sitede gördüğü ilan sayısı (crewinjob.com da sayacını bu listeden alır). total yayından kalkan
+    // ilanları da sayar: 25 Aralık 2026'da 1023'e karşı 893. null = okunamadı, metinlerde kullanılmaz.
+    active:               listedJobs,
     newThisWeek:          newIlanWeek,       // null = endpoint yok, UI "–" gösterir
     companies:            totalCompanies,
     newCompaniesThisWeek: newFirmaWeek,
@@ -415,7 +428,7 @@ async function _fetchAllDataFresh() {
     apiErrors:  errors.length ? errors : undefined,
     stats: {
       seafarers:  String(totalSeafarers),
-      jobs:       String(totalJobs),
+      jobs:       String(listedJobs ?? 0),   // metinlerdeki "aktif ilan"; KPI toplamı jobs.total'dan okur
       businesses: String(totalCompanies),
     },
     newJobs: [],
@@ -587,19 +600,22 @@ async function postOnboardingAction(action, userId) {
 /**
  * "Size Uygun İlanlar" kampanyası — Ilan/GetAll endpoint'i.
  *
- * Endpoint: GET /Ilan/GetAll?filtered=1&noticeType=1&userId={id}
+ * Endpoint: GET /Ilan/GetAll?filtered=1&userId={id}
+ *
+ * noticeType GÖNDERİLMEZ: backend bütün ilanları noticeType 0 ile saklıyor (oluştururken 1 göndersek de),
+ * noticeType=1 süzgeci bu yüzden her zaman 0 ilan döndürüyordu. Süresi dolan ilanlar listede zaten yer almaz.
  *
  * Servis token'ıyla userId OLMADAN çağrıldığında filtered=1 parametresi
  * yok sayılır ve tüm aktif ilanlar döner (en güncel ilanlar).
  * Kişiselleştirilmiş eşleşme için backend'de userId parametresi desteği
- * gerekiyor (bkz. context/yapilacaklar-backend-frontend.md).
+ * gerekiyor (bkz. context/yapilacaklar-backend-frontend.md); 24 Aralık 2026'da
+ * userId ile de herkese aynı liste dönüyordu.
  *
  * @param {number|null} [userId] - Kişisel eşleşme için seafarer userId (backend desteği gerekir)
  * @param {number}      [limit]  - Kaç ilan dönsün (varsayılan: 6)
  */
 async function getJobListings(userId, limit) {
   var params = {
-    noticeType:       1,
     sorting:          'id desc',
     skipCount:        0,
     maxResultCount:   limit || 6,

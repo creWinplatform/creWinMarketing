@@ -79,7 +79,7 @@ export class MobileReviews{
     const prompt=`Group these ${rows.length} app store reviews of the app "${app.name}" into at most 8 topics, in ${project.language==='en'?'English':'Turkish'}. Each topic has a short label (at most 60 characters, a concrete issue or theme, no names of people), a kind (problem, praise or request) and the numbers of the reviews that belong to it (a review can be in at most one topic; leave out reviews that fit no topic). Do not count or summarise ratings. Answer only as JSON: {"topics":[{"label":"...","kind":"problem","reviews":[1,4]}]}\nReviews:\n${lines}`;
     return runCoachAi(this.db,this.mobile.scope,generator,prompt,output=>{
       const fail=()=>new MarketingStoreError('AI yanıtı okunamadı veya kurallara uymadı. Tekrar deneyin.',422);
-      let topics:unknown;try{topics=coachObject(parseCoachJson(output)).topics;}catch{throw fail();}if(!Array.isArray(topics)||!topics.length)throw fail();
+      let topics:unknown;try{topics=parseCoachJson(output,'topics').topics;}catch{throw fail();}if(!Array.isArray(topics)||!topics.length)throw fail();
       const used=new Set<number>(),items:MobileReviewTopic[]=[];
       for(const value of topics.slice(0,8)){const topic=coachObject(value),kind=['problem','praise','request'].includes(String(topic.kind))?String(topic.kind) as MobileReviewTopic['kind']:null;
         let label:string;try{label=coachClip(coachText(topic.label,200),60).trim();}catch{continue;}

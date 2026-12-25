@@ -4,7 +4,7 @@ import { ArrowRight, CalendarPlus, Check, ChevronLeft, Clock3, Globe, Lightbulb,
 import type { LocalizedText, Locale, WorkspaceContext } from '@/lib/platform/catalog';
 import { projectRequest } from '@/lib/platform/client';
 import { localeTag } from '@/lib/i18n/shared';
-import { COACH_BUDGETS, COACH_CHANNELS, COACH_CURRENT, COACH_HOURS, COACH_GOALS, COACH_MARKETS, COACH_OBSTACLES, COACH_PREFILL_KEY, COACH_PRICES, COACH_SALES, COACH_SKILLS, COACH_TOOLS, COACH_VOICE_PREFILL_KEY, diffBriefs, type CoachAction, type CoachAnswers, type CoachIntake, type CoachIntakeField, type CoachGoal, type CoachBrief, type CoachChannel, type CoachSnapshot, type CoachTool } from '@/lib/platform/coach-types';
+import { COACH_BUDGETS, COACH_CHANNELS, COACH_CURRENT, COACH_HOURS, COACH_GOALS, COACH_MARKETS, COACH_OBSTACLES, COACH_PREFILL_KEY, COACH_PRICES, COACH_SALES, COACH_SKILLS, COACH_TOOL_NAMES, COACH_TOOLS, COACH_VOICE_PREFILL_KEY, diffBriefs, type CoachAction, type CoachAnswers, type CoachIntake, type CoachIntakeField, type CoachGoal, type CoachBrief, type CoachChannel, type CoachSnapshot, type CoachTool } from '@/lib/platform/coach-types';
 import Msg from '@/components/Msg';
 import { briefChangeLines } from './coach-changes';
 import { useCompassRefresh } from './GrowthCompass';
@@ -33,7 +33,7 @@ const choices={
   obstacle:{start:['Nereden başlayacağımı bilmiyorum','I don’t know where to start'],audience:['Henüz kitlemiz yok','We have no audience yet'],time:['Zamanımız yok','We don’t have time'],ideas:['İçerik fikri bulamıyoruz','We run out of content ideas'],conversion:['İlgi müşteriye dönüşmüyor','Interest doesn’t turn into customers'],measurement:['Sonucu ölçemiyoruz','We can’t measure results']},
 } satisfies Record<string,Record<string,Pair>>;
 const channelNames:Record<CoachChannel,Pair>={linkedin:['LinkedIn','LinkedIn'],instagram:['Instagram','Instagram'],facebook:['Facebook','Facebook'],twitter:['X','X'],email:['E-posta','Email'],seo:['Arama (SEO/blog)','Search (SEO/blog)'],whatsapp:['WhatsApp','WhatsApp'],ads:['Ücretli reklam','Paid ads']};
-const toolNames:Record<CoachTool,Pair>={library:['İçerik stüdyosu','Content studio'],campaigns:['Kampanya merkezi','Campaign hub'],seo:['SEO operasyon merkezi','SEO operations hub'],calendar:['Takvim','Calendar'],project:['Proje ayarları','Project settings'],connections:['Bağlantılar','Connections'],analytics:['Analitik','Analytics'],ads:['Reklamlar','Ads'],whatsapp:['WhatsApp','WhatsApp'],prospects:['Satış asistanı','Sales assistant']};
+const toolNames:Record<CoachTool,Pair>=COACH_TOOL_NAMES;
 const openLabels:Record<CoachTool,Pair>={library:['İçerik stüdyosunu aç','Open content studio'],campaigns:['Kampanya merkezini aç','Open campaign hub'],seo:['SEO merkezini aç','Open SEO hub'],calendar:['Takvimi aç','Open Calendar'],project:['Proje ayarlarını aç','Open project settings'],connections:['Bağlantı kurulumunu aç','Open connection setup'],analytics:['Analitiği aç','Open Analytics'],ads:['Reklamları aç','Open Ads'],whatsapp:['WhatsApp’ı aç','Open WhatsApp'],prospects:['Satış asistanını aç','Open the sales assistant']};
 const toEdit=(brief:CoachBrief):EditBrief=>({...brief,icp:{summary:brief.icp.summary,pains:brief.icp.pains.join('\n')}});
 const fromEdit=(brief:EditBrief):CoachBrief=>({...brief,icp:{summary:brief.icp.summary,pains:brief.icp.pains.split('\n').map(item=>item.trim()).filter(Boolean)}});

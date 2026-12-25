@@ -85,9 +85,11 @@ function runCli(action: string, input: Record<string, unknown> = {}): Promise<Re
   ensureConfig();
   const timeout = PIPELINE_ACTIONS.has(action) ? 600000 : 30000; // 10dk pipeline, 30s diğerleri
   return new Promise((resolve, reject) => {
-    const args = [CLI_SCRIPT, action, JSON.stringify(input)];
+    // Windows limits a command line to about 32,000 characters: a long input (thousands of selected ids) goes over stdin.
+    const json = JSON.stringify(input), long = json.length > 8_000;
+    const args = [CLI_SCRIPT, action, long ? '-' : json];
     // The Node that runs this server: the release bundles its own node.exe, which need not be on PATH.
-    execFile(process.execPath, args, { cwd: AGENT_DIR, timeout, maxBuffer: 8 * 1024 * 1024 },
+    const child = execFile(process.execPath, args, { cwd: AGENT_DIR, timeout, maxBuffer: 8 * 1024 * 1024 },
       (err, stdout, stderr) => {
         const execErr = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string | null }) | null;
         const timedOut = !!execErr && execErr.killed === true && !!execErr.signal
@@ -113,6 +115,10 @@ function runCli(action: string, input: Record<string, unknown> = {}): Promise<Re
         reject(new Error(`CLI çıktısı JSON değil: ${(stdout || '').slice(0, 200)}`));
       }
     );
+    if (long && child.stdin) {
+      child.stdin.on('error', () => {}); // the process ended early: the callback above reports why
+      child.stdin.end(json);
+    }
   });
 }
 
@@ -268,7 +274,7 @@ export async function GET(req: NextRequest) {
 
   if (action === 'review_queue') {
     try {
-      const result = await cachedCli('review_queue');
+      const result = await cachedCli('review_queue', { page: Math.max(0, Math.floor(Number(searchParams.get('page'))) || 0) });
       return NextResponse.json(result);
     } catch (e: unknown) {
       return NextResponse.json({ ok: false, queue: [], error: (e as Error).message });

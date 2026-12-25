@@ -67,3 +67,39 @@ test('the cost report sees every Crewin route that calls Gemini itself, images p
   for(const id of [...models.IMAGE_FALLBACKS,PRO_IMAGE_MODEL]){const price=agent.priceFor(id);assert.equal(price.unpriced,false,id);assert.ok(price.perCall>0,id);}
   assert.equal(agent.priceFor(PRO_IMAGE_MODEL).perCall,0.134);
 });
+test('JSON from a model is read when it is fenced, surrounded by text or slightly broken',()=>{
+  const {parseModelJson,modelObject}=load('../model-json.ts');
+  assert.deepEqual(plain(parseModelJson('```json\n["a","b"]\n```')),['a','b']);
+  assert.deepEqual(plain(parseModelJson('Here it is: {"score":7,"tips":["x"]} Good luck!')),{score:7,tips:['x']});
+  // Seen in real answers: about half of the Turkish headline lists came with a line break inside the string.
+  assert.deepEqual(plain(parseModelJson('[\n  "Profilini hemen güncelle\n  fırsatları yakala",\n  "Kariyerinde yeni rota"\n]')),['Profilini hemen güncelle\nfırsatları yakala','Kariyerinde yeni rota']);
+  assert.deepEqual(plain(parseModelJson('{"improved":"Birinci paragraf.\r\n\r\nİkinci \\"tırnaklı\\" paragraf."}')),{improved:'Birinci paragraf.\n\nİkinci "tırnaklı" paragraf.'});
+  // Seen in a real strategy renewal: keys without their first quote.
+  assert.deepEqual(plain(parseModelJson('{\n  "reasons": [\n    {\n      title": "Kept: two weeks",\n      why": "Open tasks,\nstill needed"\n    }\n  ]\n}')),{reasons:[{title:'Kept: two weeks',why:'Open tasks,\nstill needed'}]});
+  for(const broken of ['','no json here','["cut off','{"a":','{"items":[{"a":1},{"b":','[{"a":1},{"b":'])assert.equal(parseModelJson(broken),undefined,broken);
+  // 3.5 Flash-Lite sent the bare list for {"items":[…]} in most real content plans, and sometimes one object inside a list.
+  const item={title:'A'},whole=plain({items:[item]});
+  for(const answer of [{items:[item]},[item],[{items:[item]}]])assert.deepEqual(plain(modelObject(JSON.stringify(answer),'items')),whole,JSON.stringify(answer));
+  assert.deepEqual(plain(modelObject('[{"voice":"Sakin"}]')),{voice:'Sakin'});
+  for(const answer of ['[1,2]','[{"a":1},{"a":2}]','"text"','7'])assert.equal(modelObject(answer),undefined,answer);
+});
+// Seen on 25 December 2026: one Tamil word in a Turkish article, one Chinese word in a LinkedIn post.
+test('one stray word of another script is taken out of an answer; asked-for words stay',()=>{
+  const {withoutStrayWord}=load('gemini-models.ts');
+  assert.equal(withoutStrayWord('{"title":"Şirketlerin radarஇந்நிலையில்ında ol"}','Başlık yaz'),'{"title":"Şirketlerin radarında ol"}');
+  for(const [text,request] of [['"работа в море", "вакансии"','Rusça kelimeler'],['Совкомфлот ilanı','Şirket: Совкомфлот'],['Emoji ⚓️, 𝗖𝗿𝗲𝘄, i̇, µ, α','x'],['Düz metin','x']])assert.equal(withoutStrayWord(text,request),text);
+});
+test('the title on a post image follows the language of the post, also without a usable model answer',()=>{
+  const {headlineOptions,localHeadline,readyHeadline,joinHeadline,SEAFARERS_TOKEN}=load('../image-headlines.ts');
+  assert.deepEqual(plain(headlineOptions('["Yeni kontrat\n  seni bekliyor","Rotanı\\\\nçiz",7,""]')),['Yeni kontrat\nseni bekliyor','Rotanı\nçiz']);
+  assert.deepEqual(plain(headlineOptions('Birinci başlık\nİkinci başlık')),['Birinci başlık','İkinci başlık']);
+  assert.deepEqual(plain(headlineOptions('["yarım kalan')),[],'half an answer is never drawn on the image');
+  const post='Profilini güncelle, yeni ilanlardan haberdar ol. #CrewinJob #ilan';
+  assert.equal(localHeadline(post,'tr'),'Yeni İlanlar\nYayında');assert.equal(localHeadline(post,'en'),'Fresh Jobs\nJust Posted');
+  assert.equal(localHeadline('Fırsatlardan haberdar olmak ister misin?','tr'),'Fırsatlardan haberdar olmak\nister misin','“haberdar” is not news');
+  assert.ok(localHeadline('Sen de aramıza katıl.','tr').includes(SEAFARERS_TOKEN));
+  assert.equal(readyHeadline('acil_ilan','tr'),'Acil İlan\nHemen Başvur');assert.equal(readyHeadline('acil_ilan','en'),'Urgent Hiring\nApply Today');
+  assert.equal(readyHeadline('unknown','tr'),'Doğru İş\nDoğru Denizci');assert.equal(joinHeadline('en'),'Join the\nCrewinJob Fleet');
+  const route=require('fs').readFileSync(require('path').join(__dirname,'../app/api/generate-image/route.ts'),'utf8');
+  assert.doesNotMatch(route,/real newline|gerçek yeni satır/,'asking for a real line break inside JSON makes the answer invalid');
+});

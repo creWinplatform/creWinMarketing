@@ -1,4 +1,4 @@
-import { filterSeries, mapSeries } from '../db/async-array';
+import { mapSeries } from '../db/async-array';
 import type { Db } from '../db/client';
 import 'server-only';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -46,27 +46,32 @@ export class PlatformRepository {
     return valid && user?.active === 1 && password.length <= 256 ? user : null;
   }
 
-  async can(subject: string, organizationId: string, projectId: string, permission: WorkspacePermission) {
-    const user = await this.db.prepare('SELECT active FROM platform_users WHERE id = ?').get(subject) as { active: number } | undefined;
-    if (user?.active !== 1) return false;
-    const rows = await this.db.prepare('SELECT * FROM platform_memberships WHERE user_id = ?').all(subject) as MembershipRow[];
-    return hasWorkspacePermission(rows.map(row => ({ subject: row.user_id, organizationId: row.organization_id, projectIds: [row.project_id], role: row.role, active: row.active === 1 })), subject, organizationId, projectId, permission);
+  // One read answers every permission question about a user; a deactivated user has no rows.
+  private async memberships(subject: string) {
+    const rows = await this.db.prepare('SELECT m.user_id,m.organization_id,m.project_id,m.role,m.active FROM platform_memberships m JOIN platform_users u ON u.id=m.user_id WHERE m.user_id=? AND u.active=1').all(subject) as MembershipRow[];
+    return rows.map(row => ({ subject: row.user_id, organizationId: row.organization_id, projectIds: [row.project_id], role: row.role, active: row.active === 1 }));
   }
 
-  async workspaces(subject: string) {
+  async can(subject: string, organizationId: string, projectId: string, permission: WorkspacePermission) {
+    return hasWorkspacePermission(await this.memberships(subject), subject, organizationId, projectId, permission);
+  }
+
+  /** The user's workspaces, or only the named project (the others are then not read at all). */
+  async workspaces(subject: string, only?: { organizationId: string; projectId: string }) {
     const rows = await this.db.prepare(`SELECT p.*,o.name AS organization_name,s.goals,s.brand_voice,s.language FROM platform_projects p
       JOIN platform_organizations o ON o.id=p.organization_id
       JOIN platform_memberships m ON m.project_id=p.id AND m.organization_id=p.organization_id
       JOIN platform_users u ON u.id=m.user_id
       LEFT JOIN platform_project_settings s ON s.project_id=p.id AND s.organization_id=p.organization_id
-      WHERE m.user_id=? AND m.active=1 AND u.active=1 ORDER BY o.name,p.name`).all(subject) as ProjectRow[];
+      WHERE m.user_id=? AND m.active=1 AND u.active=1${only ? ' AND p.organization_id=? AND p.id=?' : ''} ORDER BY o.name,p.name`).all(subject, ...(only ? [only.organizationId, only.projectId] : [])) as ProjectRow[];
     const permissions: WorkspacePermission[] = ['read', 'content.write', 'campaign.approve', 'campaign.dispatch', 'connections.manage', 'members.manage', 'recipients.manage', 'billing.manage'];
-    return await mapSeries(rows, async row => ({ ...await this.profile(row), permissions: await filterSeries(permissions, async permission => await this.can(subject, row.organization_id, row.id, permission)) }));
+    const memberships = rows.length ? await this.memberships(subject) : [];
+    return await mapSeries(rows, async row => ({ ...await this.profile(row), permissions: permissions.filter(permission => hasWorkspacePermission(memberships, subject, row.organization_id, row.id, permission)) }));
   }
 
   async workspace(subject: string, organizationId: string, projectId: string): Promise<WorkspaceContext | null> {
-    if (!await this.can(subject, organizationId, projectId, 'read')) return null;
-    return (await this.workspaces(subject)).find(workspace => workspace.project.id === projectId && workspace.organization.id === organizationId) || null;
+    const [found] = await this.workspaces(subject, { organizationId, projectId });
+    return found?.permissions.includes('read') ? found : null;
   }
 
   private async profile(row: ProjectRow): Promise<WorkspaceContext> {

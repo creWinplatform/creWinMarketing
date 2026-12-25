@@ -10,8 +10,13 @@
 //   ctx.rules()       → analiz yazım kuralları (her analiz promptuna eklenir)
 //   ctx.analysisBlock({ playbook: true }) → prompt'a hazır blok
 
+//   ctx.platformFacts(data) → fetchAllData() çıktısından gerçek sayılar
+//   ctx.readable(stats)     → fetchAllData().stats, okunur sayılarla ("11.145")
+//   ctx.contentRules()      → yayına çıkan metinlerin doğruluk kuralları
+
 const fs   = require('fs');
 const path = require('path');
+const { site } = require('../config');
 
 const DIR = __dirname;
 const _cache = {};
@@ -83,4 +88,41 @@ function analysisBlock(opts = {}) {
   return parts.filter(Boolean).join('\n\n---\n\n');
 }
 
-module.exports = { framework, playbook, core, rules, analysisBlock };
+// ─── Platformun gerçek sayıları ──────────────────────────────────────────────
+// Yalnız gerçekten gelen sayılar yazılır: sıfır ya da boş satır modele "0 aktif ilan, 0 firma bekliyor!" yazdırıyordu.
+// Aktif ilan = sitede listelenen ilan; jobs.total yayından kalkanları da sayar.
+function platformFacts(data = {}, language = 'tr') {
+  const people = data.seafarers || {}, jobs = data.jobs || {}, locale = language === 'en' ? 'en-US' : 'tr-TR';
+  return [
+    ['kayıtlı gemi insanı (tüm rütbeler)', people.total],
+    ['aktif ilan (tüm rütbeler ve gemi tipleri)', jobs.active],
+    ['kayıtlı firma', jobs.companies],
+    ['gemi insanının profil doluluğu %80 altında (yalnız planlama için, metinlerde yazma)', people.incompleteProfiles],
+    ['son 7 günde yeni gemi insanı kaydı (yalnız planlama için, metinlerde yazma)', people.newThisWeek],
+  ].filter(([, n]) => Number(n) > 0).map(([label, n]) => `- ${Number(n).toLocaleString(locale)} ${label}`).join('\n')
+    || '- Şu an sayı yok: metinlerde rakam verme.';
+}
+
+// Ham "11145" metne de öyle geçiyor, bir e-postada "eleven thousand one45" olmuştu.
+function readable(stats = {}, language = 'tr') {
+  const number = value => /^\d+$/.test(value) ? Number(value).toLocaleString(language === 'en' ? 'en-US' : 'tr-TR') : value;
+  return Object.fromEntries(Object.entries(stats || {}).map(([key, value]) => [key, number(value)]));
+}
+
+// ─── Yayına çıkan metinlerin doğruluk kuralları ──────────────────────────────
+// Bu metinler kopyalanıp paylaşılıyor. Kural olmadan model toplamı "her gün 1023 ilan" diye büyütüyor, başlığa eski yıl
+// yazıyor, kanıtsız söz veriyor ("garantili mülakat", "%60 daha hızlı") ve sitede olmayan adresler uyduruyordu.
+// Tarih her çağrıda hesaplanır: süreç haftalarca açık kalabilir. plan: reklam planı gibi tahmin içeren belgeler.
+function contentRules({ plan = false, now = new Date() } = {}) {
+  const today = now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Istanbul' });
+  const year = Number(today.slice(-4)), page = name => site.url + site.pages[name];
+  return `ACCURACY RULES for every text a reader will see (posts, ads, articles, messages). They override all other instructions:
+- DATE: Today is ${today}. This is background only: do not write it in the text and do not present it as a future goal or deadline. If a year is needed, use ${year} or ${year + 1}, never an older one.
+- NUMBERS: Use only figures given in this prompt or in the user's request, in digits, not rounded, with the thousands separator of the text's language (dot in Turkish, comma in English). Platform totals are as of today, for all ranks and ship types together: never write them as "per day", "new" or "for your rank". No other figure or percentage, and no vague amount such as "hundreds", "thousands" or "countless" (Turkish "yüzlerce", "binlerce", "sayısız"). Without a number, write without an amount.
+- CLAIMS: Promise nothing this prompt does not state: no guarantee, no saved time or percentage, no "risk-free", "leading" or "largest" (Turkish "garantili", "risksiz", "lider", "en büyük"). Do not call profiles, seafarers or companies "verified" ("onaylı", "doğrulanmış"). Do not invent platform rules, success stories or threats.
+- LINKS: These pages exist: ${site.url} (home), ${page('seafarerSignup')} (seafarer sign-up), ${page('companySignup')} (company sign-up), ${page('cadetSignup')} (cadet sign-up), ${page('cvUpload')} (CV upload), ${page('editProfile')} (edit profile), ${page('jobs')} (job list), ${page('jobs')}/detail/{job number} (one job). UTM parameters may be added. Never write another page of the site, and leave no placeholder such as "[Link]".
+- SPELLING: Write naturally and correctly with the full alphabet of the requested language, in Turkish always with ç, ğ, ı, İ, ö, ş, ü, with one form of address throughout ("sen" or "siz") and with Turkish terms (gemi insanı for seafarer, rütbe for rank, gemi tipi for vessel type, deniz hizmeti for sea time). No characters from other scripts.${plan ? `
+- ESTIMATES: Planning figures (CPC, CPL, CTR, reach, search volume, traffic, competitor budgets) are allowed only outside the texts above. They are your estimates, not measurements: label each table or list of them as an estimate, give ranges, and end the plan with one line asking to check them in Keyword Planner or Ads Manager before spending.` : ''}`;
+}
+
+module.exports = { framework, playbook, core, rules, analysisBlock, platformFacts, readable, contentRules };

@@ -3,7 +3,7 @@ import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { mssqlDb, sqliteDb, type Db } from '../db/client';
+import { checkIdleConnectionsOnly, mssqlDb, sqliteDb, type Db } from '../db/client';
 import { setErrorSink } from './server-log';
 import { errorEventSink } from './error-events';
 
@@ -2020,9 +2020,11 @@ export function openPlatformDatabase(file = process.env.PLATFORM_DATABASE_PATH |
   // qualifying and the next step on the pipeline, the weekly goal, and the team's own network contacts. The two widened
   // step limits rebuild their tables. The sends point at the sequences, so the rebuild runs with foreign keys off (the
   // SQLite procedure for changing a table) and checks both tables before it commits.
-  // db:upgrade adds the columns and replaces the two CHECK constraints on SQL Server.
+  // A database from 26-28 November 2026 already has the columns and the contacts table (83 carried them for two days): only
+  // what is missing is added. db:upgrade adds the columns and replaces the two CHECK constraints on SQL Server.
   if(!db.prepare('SELECT 1 FROM platform_migrations WHERE version=86').get()){
    db.pragma('foreign_keys = OFF');
+   const addColumn=(table:string,column:string,definition:string)=>{if(!(db.prepare(`PRAGMA table_info(${table})`).all() as {name:string}[]).some(c=>c.name===column))db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);};
    try{db.transaction(()=>{db.exec(`
     CREATE TABLE platform_prospect_outreach_v86 (
       id TEXT PRIMARY KEY, prospect_id TEXT NOT NULL UNIQUE REFERENCES platform_prospects(id), organization_id TEXT NOT NULL, project_id TEXT NOT NULL,
@@ -2051,15 +2053,17 @@ export function openPlatformDatabase(file = process.env.PLATFORM_DATABASE_PATH |
     DROP TABLE platform_prospect_outreach_sends;
     ALTER TABLE platform_prospect_outreach_sends_v86 RENAME TO platform_prospect_outreach_sends;
     CREATE INDEX platform_prospect_outreach_sends_recent ON platform_prospect_outreach_sends(organization_id,project_id,submitted_at);
-    ALTER TABLE platform_prospect_pipeline ADD COLUMN qual_problem TEXT NOT NULL DEFAULT 'unknown' CHECK(qual_problem IN ('yes','no','unknown'));
-    ALTER TABLE platform_prospect_pipeline ADD COLUMN qual_budget TEXT NOT NULL DEFAULT 'unknown' CHECK(qual_budget IN ('yes','no','unknown'));
-    ALTER TABLE platform_prospect_pipeline ADD COLUMN qual_signer TEXT NOT NULL DEFAULT '';
-    ALTER TABLE platform_prospect_pipeline ADD COLUMN next_step TEXT NOT NULL DEFAULT '';
-    ALTER TABLE platform_prospect_pipeline ADD COLUMN next_step_at TEXT;
-    ALTER TABLE platform_prospect_pipeline ADD COLUMN stage_changed_at TEXT;
-    ALTER TABLE platform_prospect_pipeline ADD COLUMN feature_gap TEXT NOT NULL DEFAULT '';
-    ALTER TABLE platform_outreach_settings ADD COLUMN weekly_goal INTEGER NOT NULL DEFAULT 25 CHECK(weekly_goal >= 1 AND weekly_goal <= 500);
-    CREATE TABLE platform_network_contacts (
+   `);
+    addColumn('platform_prospect_pipeline','qual_problem',"TEXT NOT NULL DEFAULT 'unknown' CHECK(qual_problem IN ('yes','no','unknown'))");
+    addColumn('platform_prospect_pipeline','qual_budget',"TEXT NOT NULL DEFAULT 'unknown' CHECK(qual_budget IN ('yes','no','unknown'))");
+    addColumn('platform_prospect_pipeline','qual_signer',"TEXT NOT NULL DEFAULT ''");
+    addColumn('platform_prospect_pipeline','next_step',"TEXT NOT NULL DEFAULT ''");
+    addColumn('platform_prospect_pipeline','next_step_at',"TEXT");
+    addColumn('platform_prospect_pipeline','stage_changed_at',"TEXT");
+    addColumn('platform_prospect_pipeline','feature_gap',"TEXT NOT NULL DEFAULT ''");
+    addColumn('platform_outreach_settings','weekly_goal','INTEGER NOT NULL DEFAULT 25 CHECK(weekly_goal >= 1 AND weekly_goal <= 500)');
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS platform_network_contacts (
       id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, project_id TEXT NOT NULL, contact_key TEXT NOT NULL CHECK(length(contact_key) = 64), encrypted_person TEXT NOT NULL,
       company TEXT NOT NULL, company_key TEXT NOT NULL, position TEXT NOT NULL, connected_on TEXT,
       state TEXT NOT NULL CHECK(state IN ('new','asked','helped','not_relevant')), asked_at TEXT, prospect_id TEXT,
@@ -2067,7 +2071,7 @@ export function openPlatformDatabase(file = process.env.PLATFORM_DATABASE_PATH |
       UNIQUE(organization_id,project_id,contact_key),
       FOREIGN KEY(project_id,organization_id) REFERENCES platform_projects(id,organization_id)
     );
-    CREATE INDEX platform_network_contacts_company ON platform_network_contacts(organization_id,project_id,company_key);
+    CREATE INDEX IF NOT EXISTS platform_network_contacts_company ON platform_network_contacts(organization_id,project_id,company_key);
     INSERT INTO platform_migrations(version,applied_at) VALUES(86,datetime('now'));
    `);
     for(const table of ['platform_prospect_outreach','platform_prospect_outreach_sends'])
@@ -2151,7 +2155,7 @@ export function platformDatabase(): Db {
     const sql = require('mssql') as typeof import('mssql'), { connectionString } = require('../db/settings.cjs') as { connectionString(): string };
     const value = connectionString();
     if (!value) throw new Error('PLATFORM_DATABASE_PROVIDER=mssql needs ConnectionStrings.Platform in appsettings.json.');
-    globalDb.__marketingPlatformDb = mssqlDb(new sql.ConnectionPool(value), sql);
+    globalDb.__marketingPlatformDb = mssqlDb(checkIdleConnectionsOnly(new sql.ConnectionPool(value)), sql);
   } else globalDb.__marketingPlatformDb = sqliteDb(openPlatformDatabase());
   // Unexpected errors logged by routes also land in the operator's list (lib/platform/error-events.ts).
   setErrorSink(errorEventSink(globalDb.__marketingPlatformDb));

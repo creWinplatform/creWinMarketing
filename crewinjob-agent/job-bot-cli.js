@@ -8,9 +8,18 @@ console.log  = (...args) => process.stderr.write(util.format(...args) + '\n');
 console.info = console.log;
 
 const action    = process.argv[2] || '';
-const inputArg  = process.argv[3] || '{}';
-let input;
-try { input = JSON.parse(inputArg); } catch { input = {}; }
+let input = {};
+// Uzun girdi (ör. seçilen binlerce ilanın kimliği) Windows'ta komut satırına sığmaz (~32.000 karakter);
+// panel onu '-' argümanıyla stdin'den verir.
+async function readInput() {
+  let text = process.argv[3] || '{}';
+  if (text === '-') {
+    text = '';
+    process.stdin.setEncoding('utf8');
+    for await (const chunk of process.stdin) text += chunk;
+  }
+  try { return JSON.parse(text); } catch { return {}; }
+}
 
 const bot = require('./modules/job-bot');
 
@@ -157,9 +166,21 @@ async function main() {
 
   // ── Feature 1+2: İnceleme kuyruğu ──────────────────────────────────────────
   if (action === 'review_queue') {
-    const { loadReviewQueue } = require('./modules/auto-poster');
-    const queue = (await loadReviewQueue()).filter(i => i.status === 'pending');
-    process.stdout.write(JSON.stringify({ ok: true, queue, total: queue.length }));
+    const { loadReviewQueue, completeReviewItem } = require('./modules/auto-poster');
+    // En yeni önce ve yalnız istenen sayfa: binlerce bekleyen ilanda tam liste ekranı kilitliyor, panelin CLI'den
+    // okuyabildiği 8 MB'a da yaklaşıyordu. ids "tümünü seç" içindir.
+    const pending = (await loadReviewQueue()).filter(i => i.status === 'pending')
+      .sort((a, b) => new Date(b.queuedAt) - new Date(a.queuedAt));
+    const size  = Math.min(100, Math.max(1, Math.floor(Number(input.size)) || 25));
+    const pages = Math.max(1, Math.ceil(pending.length / size));
+    const page  = Math.min(pages - 1, Math.max(0, Math.floor(Number(input.page)) || 0));
+    // Sırayla: ilk ilan pozisyon listesini getirir, kalanlar aynı listeyi kullanır
+    const queue = [];
+    for (const item of pending.slice(page * size, (page + 1) * size)) queue.push(await completeReviewItem(item));
+    process.stdout.write(JSON.stringify({
+      ok: true, queue, total: pending.length, page, pages, size,
+      ids: pending.map(i => i.id),
+    }));
     return;
   }
   if (action === 'approve_review') {
@@ -237,24 +258,11 @@ async function main() {
   }
   if (action === 'job_stats') {
     // posted-jobs.json'daki ilanlar için başvuru sayısını çek (max 10 en yeni)
-    const { loadPosted, mutatePosted } = require('./modules/auto-poster');
-    const { fetchIlanApplicationCount } = require('./modules/job-bot');
-    const posted = await loadPosted();
-    const recent = posted.filter(p => p.ilanId).slice(-10).reverse();
-    for (const job of recent) {
-      try {
-        job.applicationCount = await fetchIlanApplicationCount(job.ilanId);
-      } catch { job.applicationCount = null; }
-    }
-    // Güncellenen sayıları geri yaz — liste taze okunur (ağ çağrıları sürerken yapılan değişiklikler ezilmez)
-    await mutatePosted(list => {
-      for (const r of recent) {
-        const idx = list.findIndex(p => p.ilanId === r.ilanId);
-        if (idx >= 0) list[idx].applicationCount = r.applicationCount;
-      }
-      return list;
-    });
-    process.stdout.write(JSON.stringify({ ok: true, jobs: recent }));
+    const { loadPosted } = require('./modules/auto-poster');
+    const { refreshApplicationCounts } = require('./modules/application-tracker');
+    const recent = (await loadPosted()).filter(p => p.ilanId).slice(-10).reverse();
+    const result = await refreshApplicationCounts(recent);
+    process.stdout.write(JSON.stringify({ ok: !result.error, ...result, jobs: recent }));
     return;
   }
 
@@ -286,7 +294,7 @@ async function main() {
   if (action === 'track_applications') {
     const { trackApplications } = require('./modules/application-tracker');
     const result = await trackApplications(input.maxCheck || 20);
-    process.stdout.write(JSON.stringify({ ok: true, result }));
+    process.stdout.write(JSON.stringify({ ok: !result.error, error: result.error, result }));
     return;
   }
 
@@ -307,6 +315,7 @@ const LONG_ACTIONS = new Set([
     try { await require('./modules/auto-poster').setPipelineState(action); } catch {}
   }
   try {
+    input = await readInput();
     await main();
   } catch (e) {
     process.stdout.write(JSON.stringify({ ok: false, error: e.message }));

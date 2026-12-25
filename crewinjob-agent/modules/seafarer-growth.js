@@ -84,6 +84,7 @@ Kayıt için yüzde hedefi vermek yerine somut adım söyle:
 
 // ─── Facebook Grup Mesaj Üretici ─────────────────────────────────────────────
 async function generateFBGroupMessage(group, weekNumber, stats) {
+  stats = ctx.readable(stats, group.lang);
   const isWeek1or2 = weekNumber <= 2;
   const isTurkish  = group.lang === 'tr';
 
@@ -127,6 +128,8 @@ YASAK:
 
 Grubun odağına (${group.focus}) uygun içerik yaz.
 Max 300 kelime.
+
+${ctx.contentRules()}
 `;
 
   const response = await client.messages.create({
@@ -206,7 +209,8 @@ ${sections}
 }
 
 // ─── Kayıt odaklı TikTok scriptleri ──────────────────────────────────────────
-async function generateRegistrationTikTok(scriptType, stats, language) {
+async function generateRegistrationTikTok(scriptType, stats, language, model) {
+  stats = ctx.readable(stats, language);
   const scripts = {
     problem_solution: {
       title: 'Problem → Çözüm',
@@ -226,7 +230,7 @@ async function generateRegistrationTikTok(scriptType, stats, language) {
     },
     testimonial: {
       title: 'Başarı Hikayesi',
-      brief: 'Platformdan iş bulan denizci formatı (role play)'
+      brief: 'Platformu kullanan bir denizciyi canlandır (role play). Ekranda "Temsili canlandırma" yazsın; gerçek bir kişi ya da bulunmuş bir iş iddia etme'
     },
   };
 
@@ -290,10 +294,12 @@ Alt yazı: "${stats.seafarers} denizci zaten sistemde"
 
 Tone: yukarıdaki dil kuralına uy.
 Tone: Enerjik, samimi, motivasyonel — ama reklam gibi değil.
+
+${ctx.contentRules()}
 `;
 
   const response = await client.messages.create({
-    max_tokens: 1500,
+    model, max_tokens: 1500,
     messages: [{ role: 'user', content: prompt }],
   });
 
@@ -301,7 +307,8 @@ Tone: Enerjik, samimi, motivasyonel — ama reklam gibi değil.
 }
 
 // ─── Kayıt odaklı tüm platform içerikleri ────────────────────────────────────
-async function generateRegistrationContent(platform, stats, language) {
+async function generateRegistrationContent(platform, stats, language, model) {
+  stats = ctx.readable(stats, language);
   const hooks = REGISTRATION_TEMPLATES;
   const lang  = language === 'en' ? 'en' : 'tr';
   const langLine = lang === 'tr'
@@ -312,7 +319,7 @@ async function generateRegistrationContent(platform, stats, language) {
 Sen crewinjob.com'un dijital pazarlama uzmanısın.
 AMAÇ: Seafarerleri platforma ÜCRETSİZ KAYIT olmaya teşvik etmek.
 PLATFORM: ${platform.toUpperCase()}
-STATS: ${stats.seafarers} kayıtlı seafarer, ${stats.businesses} şirket, ${stats.jobs} ilan
+STATS: ${stats.seafarers} kayıtlı gemi insanı, ${stats.businesses} şirket, ${stats.jobs} ilan
 ${langLine}
 
 ${ctx.core()}
@@ -340,10 +347,12 @@ Her birinde:
 - Tek dil (yukarıdaki LANGUAGE kuralına göre)
 
 Spam gibi görünmesin. Samimi, yardımsever ton.
+
+${ctx.contentRules()}
 `;
 
   const response = await client.messages.create({
-    max_tokens: 2000,
+    model, max_tokens: 2000,
     messages: [{ role: 'user', content: prompt }],
   });
 

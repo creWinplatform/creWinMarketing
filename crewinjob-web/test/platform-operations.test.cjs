@@ -7,6 +7,18 @@ const {PlatformAccounts,consumeLoginAttempt,securityVersion}=load('account.ts');
 const {ProjectOperations}=load('operations.ts');
 const {ProjectMarketingStore}=load('marketing-store.ts');
 test('Turkish tool searches accept case and accent variations without changing saved text',()=>{const {searchText}=load('client.ts');assert.equal(searchText('İçerik Kütüphanesi','tr'),'icerik kutuphanesi');assert.equal(searchText('KAYIT','tr'),searchText('Kayıt','tr'));assert.equal(searchText('Growth','en'),'growth');});
+test('the line that ties a task to its record is not shown to people, for every screen that hands work over',()=>{
+  const {splitTaskNote,joinTaskNote}=load('client.ts'),fs=require('fs'),path=require('path'),dir=path.join(__dirname,'..','lib','platform'),kinds=new Set();
+  for(const file of fs.readdirSync(dir))if(file.endsWith('.ts'))for(const [,kind] of fs.readFileSync(path.join(dir,file),'utf8').matchAll(/(?:note:\s*\[?\s*|marker\s*=\s*)`([a-z-]+):\$\{/g))kinds.add(kind);
+  assert.ok(kinds.size>=6,[...kinds].join(', '));
+  for(const kind of kinds){const {source,text}=splitTaskNote(`${kind}:rec_12-ab:x\nWhy it matters\nHow`);assert.equal(text,'Why it matters\nHow',kind);assert.equal(source,`${kind}:rec_12-ab:x`);}
+  assert.equal(splitTaskNote('coach:only').text,'');
+  // Edited, emptied and written again: the line stays as it is and never swallows the first word of the new text.
+  let stored='coach:rec_12\nWhy it matters';
+  for(const text of ['Call them','','Call them on Monday']){stored=joinTaskNote(splitTaskNote(stored).source,text).trim();assert.deepEqual({...splitTaskNote(stored)},{source:'coach:rec_12',text});}
+  assert.equal(joinTaskNote('','Ali’yi ara'),'Ali’yi ara');
+  for(const own of ['','Coach: call them on Monday','https://ryzevo.com\nCheck the page','Ali’yi ara'])assert.deepEqual({...splitTaskNote(own)},{source:'',text:own});
+});
 test('calendar day keys are timezone-aware and do not rely on locale date order',()=>{const {projectDateKey}=load('client.ts');const instant=new Date('2026-10-14T22:30:00Z');assert.equal(projectDateKey(instant,'Europe/Istanbul'),'2026-10-15');assert.equal(projectDateKey(instant,'UTC'),'2026-10-14');});
 async function fixture(){const db=openPlatformDatabase(':memory:'),repo=new PlatformRepository(db);await repo.bootstrapLegacy('admin');const provision=async name=>await repo.provision('legacy-admin',{organizationName:name,projectName:name,website:'https://example.com',username:name,password:'fixture-password-123'}),a=await provision('alpha'),b=await provision('beta'),scope=value=>({subject:value.userId,organizationId:value.organizationId,projectId:value.projectId});return {db,repo,a,b,scope,ops:new ProjectOperations(db,scope(a)),accounts:new PlatformAccounts(db)};}
 test('work plans enforce project ownership, references and write permissions',async ()=>{

@@ -222,6 +222,11 @@ export function blockedAiSearchBots(robots: string): string[] {
   return AI_SEARCH_BOTS.filter(bot => { const group = rule(bot); return Boolean(group && group.disallowAll && !group.allowAll); });
 }
 
+// The next step a page offers its visitor, in Turkish or English. Both lower cases are tried: "TEKLİF AL" and "SATIN AL"
+// need the Turkish one, "SIGN UP" the English one. Whole English words only, so a "Facebook" link is not "book".
+const ACTION = /kaydol|kayıt (?:ol|formu|yaptır)|(?:ön|online) kayıt|üye ol|abone ol|başvur|teklif|randevu|rezervasyon|satın al|sepete ekle|sipariş (?:ver|et|oluştur)|online sipariş|katıl(?:ın)?(?![a-zçğıöşü])|(?:hemen|şimdi|ücretsiz) (?:başla|dene|ara|indir)|başlayın|deneyin|indirin|bizi ara|arayın|iletişime geç|bize (?:ulaş|yaz)|whatsapp|demo (?:iste|talep)|(?:bilgi|fiyat) al|\b(?:register|sign ?up|join|apply|book|buy|order (?:now|online)|shop now|add to cart|subscribe|get started|start (?:free|now|your)|try (?:it )?(?:free|now)|free trial|contact us|get in touch|call (?:us|now)|get a quote|request a (?:demo|quote)|download)\b/;
+export const isCallToAction = (text: string) => [text.toLocaleLowerCase('tr'), text.toLowerCase()].some(value => ACTION.test(value) && !/paylaş|\bshare\b/.test(value));
+
 /** Exported for tests: the checks run on one page's HTML, without fetching anything. */
 export function inspectHtml(html: string, pageUrl: URL, status: number, redirects: string[]) {
   const findings: AuditFinding[] = [];
@@ -239,7 +244,7 @@ export function inspectHtml(html: string, pageUrl: URL, status: number, redirect
   const links = (html.match(/<a\b[^>]*>/gi) || []).map(tag => attribute(tag, 'href')).filter(Boolean);
   const linkTargets = links.filter(href => !href.startsWith('#') && !/^(mailto:|tel:|javascript:)/i.test(href)).map(href => { try { return new URL(href, pageUrl); } catch { return null; } }).filter((url): url is URL => Boolean(url) && url!.origin === pageUrl.origin).filter((url, index, all) => all.findIndex(item => item.href === url.href) === index).slice(0, MAX_LINK_CHECKS);
   const ctaText = [...Array.from(html.matchAll(/<(a|button)\b[^>]*>([\s\S]*?)<\/\1>/gi)).map(match => plain(match[2])), ...Array.from(html.matchAll(/<input\b[^>]*>/gi)).map(match => attribute(match[0], 'value') || attribute(match[0], 'aria-label'))].filter(Boolean);
-  const hasCta = ctaText.some(text => /(kaydol|üye ol|başvur|teklif|randevu|satın al|register|sign up|apply|book|buy|get started)/i.test(text));
+  const hasCta = ctaText.some(isCallToAction);
   const schemaTypes = schemas.flatMap(script => { try { const value = JSON.parse(script.replace(/^.*?>/, '').replace(/<\/script>$/i, '').trim()); const items = Array.isArray(value) ? value : Array.isArray(value?.['@graph']) ? value['@graph'] : [value]; return items.flatMap((item: { '@type'?: unknown }) => Array.isArray(item?.['@type']) ? item['@type'] : [item?.['@type']]).filter((type: unknown): type is string => typeof type === 'string'); } catch { return []; } });
   // Text a crawler that does not run JavaScript would read (scripts, styles and markup removed).
   const bodyText = plain((html.match(/<body\b[^>]*>([\s\S]*)<\/body>/i)?.[1] || html).replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi, ' '));

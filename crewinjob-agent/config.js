@@ -2,6 +2,16 @@
 module.exports = {
   site: {
     url: 'https://crewinjob.com',
+    // Sitede gerçekten açılan sayfalar. Metinlere, bota ve e-postalara yalnız bunlar yazılır: /register, /ilanlar,
+    // /firma-kayit ve /account/profile sitede yok (404).
+    pages: {
+      seafarerSignup: '/account/register/seafarer',
+      companySignup:  '/account/register/maritime-business',
+      cadetSignup:    '/account/register/cadet',
+      cvUpload:       '/seafarer/profile/import-document',
+      editProfile:    '/seafarer/profile/general-information',
+      jobs:           '/jobs',
+    },
     name: 'crewinjob',
     slogan: 'The Right Job, The Right Talent',
     description: 'AI-powered maritime recruitment platform connecting seafarers with the right opportunities worldwide.',

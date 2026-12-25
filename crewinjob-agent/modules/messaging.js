@@ -22,7 +22,7 @@ ${ctx.core()}
 ## İçerik Kalite Kuralları
 
 - **Somut sayı kullan:** Elindeki gerçek rakamları kullan. "Yüzlerce ilan" değil, tam sayı.
-- **Kullanıcıyı suçlama:** Gemide internet kısıtlı, vardiya ağır — koşulları say, kararı bırak.
+- **Kullanıcıyı suçlama:** Gemide internet kısıtlı, vardiya ağır; anlayışlı yaz, kararı bırak. Bu cümleyi metinlerde tekrarlama.
 - **"%100 tamamla" deme:** Somut adım söyle: deniz hizmetini ve sertifikalarını ekle.
 `;
 
@@ -37,8 +37,6 @@ async function generateClickToWhatsApp(params, data, model) {
     customGoal    = '',
   } = params;
 
-  const stats = data.stats || data;
-
   const audienceLabels = {
     seafarer_global: 'Global Seafarers (Filipinler, Hindistan, Endonezya, Pakistan)',
     seafarer_tr:     'Türk Gemi Adamları',
@@ -52,22 +50,13 @@ async function generateClickToWhatsApp(params, data, model) {
     company_signup: 'Firma/armatör kaydı (crewing hizmeti)',
   };
 
-  const realStats = {
-    totalSeafarers: stats.seafarers?.total || 0,
-    totalJobs:      stats.jobs?.total || 0,
-    totalCompanies: stats.jobs?.companies || 0,
-    topCountries:   Object.keys(stats.seafarers?.byNationality || {}).slice(0, 5),
-  };
-
   const prompt = `
 Sen crewinjob.com'un dijital pazarlama uzmanısın. WhatsApp Business üzerinden yeni kullanıcı kazanımı için
 Click-to-WhatsApp reklam kampanyası ve otomatik bot karşılama akışı tasarlayacaksın.
 ${MESSAGING_METRICS_NOTE}
 
 📊 GERÇEK PLATFORM VERİSİ:
-- ${realStats.totalSeafarers.toLocaleString()} kayıtlı gemi adamı
-- ${realStats.totalJobs} aktif ilan, ${realStats.totalCompanies} firma
-- En çok kullanıcı: ${realStats.topCountries.join(', ')}
+${ctx.platformFacts(data, language)}
 
 🎯 KAMPANYA PARAMETRELERİ:
 - Hedef kitle: ${audienceLabels[audience] || audience}
@@ -114,7 +103,8 @@ Kullanıcıya sunulacak 3 seçenek (WhatsApp quick reply buttons):
 
 ### Adım 5 — Kayıt Linki Gönderimi
 > Kişiselleştirilmiş mesaj + crewinjob.com kayıt linki
-> Örn: "Chief Officer olarak Bulk Carrier'da iş arıyorsunuz — tam size göre 8 ilan var 👇"
+> Örn: "Chief Officer olarak Bulk Carrier'da iş arıyorsunuz — ilanlara buradan bakabilirsiniz 👇"
+> (Rütbeye uyan ilan sayısı bilinmiyor: mesajda böyle bir sayı verme)
 
 ### Adım 6 — Follow-up (24 saat sonra, kayıt olmadıysa)
 > Tek mesaj hatırlatma (FOMO odaklı)
@@ -148,6 +138,8 @@ KRITIK:
 - Gerçek Crewin rakamlarını kullan
 - Bot mesajları samimi, robot gibi değil — denizci diline uygun
 - Quick reply butonlar max 3 seçenek, max 20 karakter
+
+${ctx.contentRules({ plan: true })}
 `;
 
   return await client.generateWithRetry(prompt, model);
@@ -162,17 +154,6 @@ async function generateTelegramChannel(params, data, model) {
     niche         = 'all',           // all | officers | engineers | cadets | offshore
     telegramHandle = '',
   } = params;
-
-  const stats = data.stats || data;
-  const jobs   = data.jobs   || [];
-
-  const realStats = {
-    totalSeafarers: stats.seafarers?.total || 0,
-    totalJobs:      stats.jobs?.total || 0,
-    totalCompanies: stats.jobs?.companies || 0,
-    newThisWeek:    stats.seafarers?.newThisWeek || 0,
-    topCountries:   Object.keys(stats.seafarers?.byNationality || {}).slice(0, 6),
-  };
 
   const contentLabels = {
     weekly_plan:      'Haftalık İçerik Takvimi (7 günlük tam plan)',
@@ -196,17 +177,16 @@ Telegram kanalını büyütecek ve etkili içerikler üreteceksin.
 ${MESSAGING_METRICS_NOTE}
 
 📊 GERÇEK PLATFORM VERİSİ:
-- ${realStats.totalSeafarers.toLocaleString()} kayıtlı gemi adamı
-- ${realStats.totalJobs} aktif ilan, ${realStats.totalCompanies} firma
-- Son 7 gün yeni kayıt: +${realStats.newThisWeek}
-- En çok kullanıcı: ${realStats.topCountries.join(', ')}
+${ctx.platformFacts(data, language)}${channelLang === 'multi' ? `
+Aynı sayılar ${language === 'en' ? 'TR' : 'EN ve Tagalog'} satırlarda şöyle yazılır:
+${ctx.platformFacts(data, language === 'en' ? 'tr' : 'en')}` : ''}
 
 🎯 PARAMETRELER:
 - İçerik tipi: ${contentLabels[contentType] || contentType}
-- Kanal dili: ${channelLang === 'multi' ? 'Çok dilli (EN ana, TR + Tagalog ek)' : channelLang.toUpperCase()}
+- Kanal dili: ${channelLang === 'multi' ? 'Çok dilli: her gönderi metnini üç dilde ver (önce EN, sonra TR ve Tagalog; diller aynı metinde karışmasın)' : channelLang.toUpperCase()}
 - Niche: ${nicheLabels[niche] || niche}
 - Kanal adresi: ${telegramHandle || '@crewinjob (ekleyin)'}
-- Üretim dili: ${language === 'tr' ? 'Türkçe' : 'English'}
+- ${channelLang === 'multi' ? 'Gönderi dışındaki açıklamaların dili' : 'Üretim dili'}: ${language === 'tr' ? 'Türkçe' : 'English'}
 
 GÖREV: ${contentLabels[contentType]} üret (markdown):
 
@@ -246,7 +226,7 @@ Aşağıdaki formatlarda 5 farklı şablon üret:
 📅 Başlangıç: [TARİH]
 ✅ [GEREKSİNİM 1]
 ✅ [GEREKSİNİM 2]
-🔗 Başvur: crewinjob.com/jobs/[ID]
+🔗 Başvur: crewinjob.com/jobs/detail/[ID]
 📲 Detay için: [WHATSAPP]
 
 ## Şablon 2 — Çoklu İlan Özeti
@@ -357,6 +337,8 @@ KRITIK:
 - Emoji'yi stratejik kullan, aşırıya kaçma
 - Gerçek Crewin istatistiklerini içeriklere yansıt
 - Seafarer topluluğuna saygılı, değer odaklı ton
+
+${ctx.contentRules({ plan: true })}
 `;
 
   return await client.generateWithRetry(prompt, model);
@@ -371,15 +353,6 @@ async function generateTelegramBot(params, data, model) {
     features   = [],               // ['job_search', 'cv_tips', 'salary_info', 'alerts']
   } = params;
 
-  const stats = data.stats || data;
-
-  const realStats = {
-    totalSeafarers: stats.seafarers?.total || 0,
-    totalJobs:      stats.jobs?.total || 0,
-    totalCompanies: stats.jobs?.companies || 0,
-    topCountries:   Object.keys(stats.seafarers?.byNationality || {}).slice(0, 5),
-  };
-
   const botTypeLabels = {
     registration: 'Seafarer Kayıt Botu (yeni kullanıcı kazanımı)',
     job_search:   'İş Arama Botu (ilan filtreleme)',
@@ -393,9 +366,7 @@ crewinjob.com'a yönlendirmek için profesyonel bir Telegram botu tasarlayacaks�
 ${MESSAGING_METRICS_NOTE}
 
 📊 GERÇEK PLATFORM VERİSİ:
-- ${realStats.totalSeafarers.toLocaleString()} kayıtlı gemi adamı
-- ${realStats.totalJobs} aktif ilan, ${realStats.totalCompanies} firma
-- En çok kullanıcı: ${realStats.topCountries.join(', ')}
+${ctx.platformFacts(data, language)}
 
 🎯 PARAMETRELER:
 - Bot tipi: ${botTypeLabels[botType] || botType}
@@ -462,13 +433,14 @@ Butonlar: < 1 yıl | 1–3 yıl | 3–5 yıl | 5–10 yıl | 10+ yıl
 
 ### Adım 5: Kişiselleştirilmiş İlan Özeti + Kayıt CTA
 \`\`\`
-[Mesaj metni — rütbe ve gemi tipine göre dinamik, gerçek sayıları kullan]
+[Mesaj metni — rütbe ve gemi tipine göre dinamik]
 Örn: "Chief Officer olarak Bulk Carrier'da çalışmak istiyorsunuz.
-Crewinjob'da şu an [X] böyle ilan var.
+Crewinjob'da şu an {matching_jobs} böyle ilan var.
 Ücretsiz kayıt ol, hemen başvur 👇"
+({matching_jobs} değerini bot canlı veriden doldurur; yerine sayı yazma)
 \`\`\`
 Butonlar:
-- 🔗 Hemen Kayıt Ol → crewinjob.com/register?utm_source=telegram&utm_medium=bot
+- 🔗 Hemen Kayıt Ol → crewinjob.com/account/register/seafarer?utm_source=telegram&utm_medium=bot
 - 📋 İlanları Listele → /jobs komutunu tetikle
 - ❓ Sorularım Var → /help
 
@@ -537,8 +509,10 @@ KRITIK:
 - Buton metinleri max 64 karakter, net ve net CTA
 - Seafarer jargonunu doğru kullan (gemi adamına saygılı ton)
 - Her mesaj max 4096 karakter (Telegram limiti)
-- Gerçek Crewin verisini mesajlara yansıt (${realStats.totalJobs} ilan, ${realStats.totalSeafarers.toLocaleString()} üye)
+- Gerçek Crewin verisini (yukarıdaki toplamlar) mesajlara yansıt
 - Markdown formatting kullan (bold, code blocks)
+
+${ctx.contentRules({ plan: true })}
 `;
 
   return await client.generateWithRetry(prompt, model);

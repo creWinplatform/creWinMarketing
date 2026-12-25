@@ -19,6 +19,12 @@ test('only AI search crawlers that are disallowed from the whole site are report
   assert.deepEqual(plain(blockedAiSearchBots('User-agent: ChatGPT-User\nDisallow: /private')),[],'a partial disallow is not a block');
 });
 
+test('a page’s main action is recognised in Turkish and English, also in capitals; a Facebook or share link is not one',()=>{
+  const missing=label=>inspectHtml(page(`<a href="/x">${label}</a>`,org),new URL('https://example.com/'),200,[]).findings.some(item=>item.title==='Belirgin bir ana CTA bulunamadı');
+  for(const label of ['Davetle katıl','Hemen arayın','Sepete ekle','TEKLİF AL','SATIN AL','İLETİŞİME GEÇ','WhatsApp’tan yazın','Ücretsiz deneyin','Ön kayıt','Randevu','SIGN UP','JOIN','Get started','Book a table','Contact us'])assert.equal(missing(label),false,label);
+  for(const label of ['Facebook','Hakkımızda','Katılımcılar','Deneyimlerimiz','İndirimler','WhatsApp’ta paylaş','Share on WhatsApp','Ara'])assert.equal(missing(label),true,label);
+});
+
 test('pages are checked for readable text without JavaScript and for structured data',()=>{
   assert.deepEqual(titles(page(text,org)),[],'a readable page with business markup passes');
   assert.deepEqual(titles(page('<div id="root"></div><script src="/app.js"></script>',org)),['Sayfa içeriği JavaScript olmadan okunamıyor']);

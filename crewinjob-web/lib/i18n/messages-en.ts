@@ -2,6 +2,9 @@
 // Bu dosya scripts/i18n-messages.cjs ile denetlenir; düz nesne değişmezi olarak kalmalıdır.
 // Yeni Türkçe sunucu mesajı eklediğinizde İngilizcesini buraya ekleyin (docs/RYZEVO-I18N.md).
 export const MESSAGES_EN: Record<string, string> = {
+  "Başvuru sayıları okunamadı: {0}": "The application counts couldn't be read: {0}",
+  "Servis hesabının bu ilanların başvurularını görme yetkisi yok.": "The service account isn't allowed to see the applications for these job postings.",
+  "İlan listesi alınamadı veya yayında ilan yok; e-posta gönderilmedi.": "The job list couldn't be loaded or no job is published; no email was sent.",
   ".env.local içinde FACEBOOK_APP_ID eksik": "FACEBOOK_APP_ID is missing in .env.local",
   ".env.local içinde LINKEDIN_CLIENT_ID eksik": "LINKEDIN_CLIENT_ID is missing in .env.local",
   ".env.local içinde TWITTER_CLIENT_ID eksik": "TWITTER_CLIENT_ID is missing in .env.local",
@@ -169,6 +172,7 @@ export const MESSAGES_EN: Record<string, string> = {
   "createIlan ID döndürmedi": "createIlan didn't return an ID",
   "CREWINJOB_API_USERNAME / PASSWORD .env dosyasında tanımlı değil": "CREWINJOB_API_USERNAME / PASSWORD are not set in the .env file",
   "CREWINJOB_ILAN_EDIT_GETTER geçersiz: \"{0}\"": "Invalid CREWINJOB_ILAN_EDIT_GETTER: \"{0}\"",
+  "Crewin’den güncel sayılar alınamadı. Yanlış rakam yazmamak için metin üretilmedi; biraz sonra tekrar deneyin.": "Crewin did not return current figures. No text was written, so that it does not contain wrong numbers; please try again shortly.",
   "Crewin eksik profil segmenti döndürmedi; içerik için tahmini segment üretilmedi.": "Crewin did not return an incomplete-profile segment; no estimated segment was generated for the content.",
   "Cursor alan yolu ve parametresi birlikte tanımlanmalı.": "Cursor field path and parameter must be defined together.",
   "CV servis hesabı token'ıyla backend'e iletildi; backend parse işlemini servis hesabı bağlamında yapar.": "The CV was sent to the backend with the service account token; the backend parses it in the service account context.",

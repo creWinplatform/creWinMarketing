@@ -10,6 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { LIGHT_TEXT_MODEL, TEXT_MODEL, textConfig } from '@/lib/platform/gemini-models';
 import { recordLegacyAiUsage } from '@/lib/legacy-ai-usage';
+import { parseModelJson } from '@/lib/model-json';
 
 // Next 14 route içindeki fetch'leri (agent modülleri dahil) veri önbelleğine alabilir → bayat login token'ı; kapat.
 export const fetchCache = 'force-no-store';
@@ -106,16 +107,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Model yanıt vermedi' }, { status: 500 });
   }
 
-  try {
-    // Bazen model JSON'u markdown code block içine sarabilir
-    const clean = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/\s*```$/, '')
-      .trim();
-    const result = JSON.parse(clean);
-    return NextResponse.json(result);
-  } catch {
-    // JSON parse hata → ham metni döndür
-    return NextResponse.json({ error: 'JSON parse hatası', raw: rawText.slice(0, 500) }, { status: 500 });
-  }
+  const result = parseModelJson(rawText);
+  if (result && typeof result === 'object') return NextResponse.json(result);
+  // JSON okunamadı → ham metni döndür
+  return NextResponse.json({ error: 'JSON parse hatası', raw: rawText.slice(0, 500) }, { status: 500 });
 }

@@ -2,6 +2,7 @@
 // Profili yarım kalanları tespit eder, geri kazanma içerikleri üretir
 const client = require('../ai-client');
 const ctx    = require('../context');
+const { site } = require('../config');
 const fs     = require('fs-extra');
 const path   = require('path');
 
@@ -59,7 +60,8 @@ const RETENTION_MESSAGES = {
 };
 
 // ─── Segment bazlı retention içeriği ─────────────────────────────────────────
-async function generateRetentionContent(segment, stats, language) {
+async function generateRetentionContent(segment, stats, language, model) {
+  stats = ctx.readable(stats, language);
   const msg  = RETENTION_MESSAGES[segment.missingField] || RETENTION_MESSAGES.seaService;
   const lang = language === 'en' ? 'en' : 'tr';
   const langLine = lang === 'tr'
@@ -90,7 +92,7 @@ ${segment.lastActiveDays != null
   ? `Son aktif: ortalama ${segment.lastActiveDays} gün önce.`
   : 'Son aktiflik verisi henüz izlenmiyor — mesajlarda "X gündür uğramadın" gibi zaman iddiasında BULUNMA.'}
 NEDEN ÖNEMLİ: ${msg.why}
-PLATFORM STATS: ${stats.seafarers} toplam seafarer, ${stats.jobs} aktif ilan
+PLATFORM STATS: ${stats.seafarers} kayıtlı gemi insanı, ${stats.jobs} aktif ilan
 
 ## MESAJ KURALLARI (hepsi zorunlu)
 
@@ -124,8 +126,7 @@ GÖREV: Bu segment için re-engagement içerikleri yaz:
 
 ### Instagram (görsel + caption)
 **GÖRSEL BRIEF:** [Tasarımcıya yönelik açıklama]
-**CAPTION (TR):** [Acı noktasını göster → çözüm → CTA]
-**CAPTION (EN):** [Aynısı İngilizce]
+**CAPTION:** [Acı noktasını göster → çözüm → CTA]
 
 ### TikTok Script (30 saniye)
 **HOOK:** [0-3 sn]
@@ -141,16 +142,18 @@ GÖREV: Bu segment için re-engagement içerikleri yaz:
 Kısa, samimi, baskı yapmayan. Max 3 cümle.
 
 ### Acil Hatırlatma (kayıt sonrası 7. gün)  
-Daha güçlü, fırsat odaklı. "X ilan senin profiline uygun ama göremiyoruz."
+Daha güçlü, fırsat odaklı: profil boşken hangi ilanlara uygun olduğunu sistemin bilemediğini anlat.
 
-### Son Şans (kayıt sonrası 14. gün)
-"Profilini tamamlamazsan seni eşleşmelerden çıkarmak zorundayız" — nazik ama net.
+### Son Hatırlatma (kayıt sonrası 14. gün)
+Kısa ve nazik: bu konudaki son mesaj olduğunu ve profilini istediği zaman tamamlayabileceğini söyle. Hesabı kapatma ya da listeden çıkarma tehdidi YOK.
 
 Tüm mesajlar samimi olsun. Kullanıcıyı suçlama, motive et.
+
+${ctx.contentRules()}
 `;
 
   const response = await client.messages.create({
-    max_tokens: 2000,
+    model, max_tokens: 2000,
     messages: [{ role: 'user', content: prompt }],
   });
 
@@ -347,16 +350,16 @@ const BUCKET_TO_MESSAGE = {
   zero: {
     ...RETENTION_MESSAGES.neverStarted,
     // Hiç başlamamış → CV yükle akışına yönlendir
-    ctaPath:    '/account/profile?onboarding=cv',
+    ctaPath:    site.pages.cvUpload,
     strategy:   `Kullanıcı profiline hiç girmedi.
 STRATEJI: En büyük engel "uzun form" korkusudur. Çözümü tek adım olarak sun: CV yükle → profil otomatik dolar.
 ÖZEL KURAL: "Profilini tamamla" deme; bunun yerine "CV yükle" veya "tek adımda başla" gibi ifade kullan.
-MEKANIZMA CÜMLESİ (mutlaka dahil et): Şu an hiç profil verisi olmadığı için arama filtrelerinde tamamen görünmezsin — rank, vessel type, sea time alanları boş olan profiller sonuçlara girmez.`,
+MEKANIZMA CÜMLESİ (mutlaka dahil et): Şu an hiç profil verisi olmadığı için arama filtrelerinde tamamen görünmezsin — rütbe, gemi tipi, deniz hizmeti alanları boş olan profiller sonuçlara girmez.`,
   },
   low:  {
     ...RETENTION_MESSAGES.startedIncomplete,
     // Başlamış ama %1-49 dolulukta → profil düzenlemeye yönlendir
-    ctaPath:    '/account/profile',
+    ctaPath:    site.pages.editProfile,
     strategy:   `Kullanıcı profile girmiş ama %1-49 dolulukta kalmış.
 STRATEJI: Somut ilerleme yolu göster. "Biraz daha" dil, ama somut: hangi alanlar eksikse onu ima et (sea service veya STCW/COC).
 MEKANIZMA CÜMLESİ (mutlaka dahil et): %80 aktivasyon eşiğinin altındaki profiller şirketlerin "işe hazır" filtrelerinde görünmüyor; şu an bu eşiğin oldukça gerisinde.`,
@@ -366,7 +369,7 @@ MEKANIZMA CÜMLESİ (mutlaka dahil et): %80 aktivasyon eşiğinin altındaki pro
     urgency: 'ORTA',
     why:     'Birkaç ekleme ile %80 aktivasyon eşiğini geçip şirketlere görünür olacak.',
     cta:     'Profilini tamamla, işe hazır ol →',
-    ctaPath: '/account/profile',
+    ctaPath: site.pages.editProfile,
     strategy: `Kullanıcı %50-79 dolulukta — %80 aktivasyon eşiğine yakın.
 STRATEJI: Yakınlık hissini kullan ("neredeyse oradasın"), ama asla belirsiz bırakma — somut bir alan öner (STCW/COC sertifikası veya sea service güncellemesi).
 MEKANIZMA CÜMLESİ (mutlaka dahil et): Şu an şirketlerin "hazır adaylar" filtresinin dışındasın — %80 eşiğini geçen profiller bu filtrede otomatik görünür.
@@ -898,7 +901,8 @@ function renderJobMatchEmail(jobs, options) {
  * @param {string} language — dil kodu ('tr','en',...) veya {@link resolveLanguageFromNationality} çıktısı
  * @returns {{ subject: string, html: string }}
  */
-async function generateReactivationEmail(bucket, bucketStats, stats, language) {
+async function generateReactivationEmail(bucket, bucketStats, stats, language, model) {
+  stats = ctx.readable(stats, language);
   const msg = BUCKET_TO_MESSAGE[bucket] || BUCKET_TO_MESSAGE.zero;
   const target = LANGUAGE_BY_CODE[language] || (language === 'tr' ? LANGUAGE_BY_CODE.tr : LANGUAGE_BY_CODE.en);
   const lang = target.code;
@@ -912,13 +916,13 @@ SADECE DÜZ METİN yaz — HTML, markdown, madde imi karakteri KULLANMA. Format 
 
 SEGMENT: "${msg.label}" (${bucketStats.count} kişilik grup)
 NEDEN ÖNEMLİ: ${msg.why}
-PLATFORM: ${stats.seafarers} toplam seafarer, ${stats.jobs} aktif ilan.
+PLATFORM: ${stats.seafarers} kayıtlı gemi insanı, ${stats.jobs} aktif ilan.
 
 BU SEGMENT İÇİN ÖZEL STRATEJİ (bu talimatlara öncelik ver):
 ${msg.strategy}
 
 TON — TEKNİK VE MEKANİZMA ODAKLI:
-- Şirketlerin filtreleme mantığını somut anlat: rank, vessel type, sea time, STCW/COC gibi alanlar
+- Şirketlerin filtreleme mantığını somut anlat: rütbe, gemi tipi, deniz hizmeti, STCW/COC gibi alanlar
   boşsa aday havuzunda görünmezsin — bunu "eksik form" değil "arama filtresi" olarak çerçevele.
 - Jenerik motivasyon dilinden kaçın; spesifik denizcilik terminolojisi kullan.
 
@@ -936,6 +940,8 @@ KURALLAR:
 - CTA: max 4 kelime, emir kipiyle (ör. "CV Yükle, Başla").
 - STAT: max 8 kelime, mutlaka sayı içersin (ör. "${stats.jobs} aktif ilan yayında"). Nokta koyma.
 
+${ctx.contentRules()}
+
 Çıktıyı TAM OLARAK şu formatta ver, başka hiçbir şey ekleme:
 
 SUBJECT: [konu satırı, max 60 karakter, emoji kullanma]
@@ -950,7 +956,7 @@ STAT: [...]
 `;
 
   const response = await client.messages.create({
-    max_tokens: 700,
+    model, max_tokens: 700,
     messages: [{ role: 'user', content: prompt }],
   });
 

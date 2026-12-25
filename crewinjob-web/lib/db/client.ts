@@ -104,6 +104,21 @@ export function transientConnectionError(error: unknown) {
   return Boolean(item && item.name === 'ConnectionError' && TRANSIENT_CONNECT.has(String(item.code)));
 }
 
+// mssql checks a pooled connection with SELECT 1 before every statement, which doubles the round trips of a page. One
+// used moments ago needs no check; one that sat idle (a server restart, a dropped network path) still gets it.
+export function checkIdleConnectionsOnly<T extends object>(pool: T, idleMs = 5000): T {
+  type Connection = { closed?: boolean; hasError?: boolean };
+  const inner = pool as { _poolValidate?: (connection?: Connection) => unknown }, check = inner._poolValidate;
+  if (typeof check !== 'function') return pool;
+  const used = new WeakMap<object, number>();
+  inner._poolValidate = connection => {
+    const last = connection && used.get(connection), now = Date.now();
+    if (connection) used.set(connection, now);
+    return connection && last !== undefined && now - last < idleMs && !connection.closed && !connection.hasError ? true : check.call(pool, connection);
+  };
+  return pool;
+}
+
 export function mssqlDb(pool: import('mssql').ConnectionPool, sql: MssqlModule = require('mssql'), retryDelayMs = 1000): Db {
   const scope = new AsyncLocalStorage<TxState>();
   // The pool connects on first use; a failed connect is retried by the next statement.

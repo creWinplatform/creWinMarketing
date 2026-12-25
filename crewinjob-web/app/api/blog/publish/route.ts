@@ -12,6 +12,7 @@ import fs   from 'fs';
 import path from 'path';
 import { internalFetch, publicAppUrl } from '@/lib/internal-fetch';
 import { recordActivity } from '@/lib/activity-log-server';
+import { blogBody, blogTitle } from '@/lib/blog-article';
 
 export const dynamic = 'force-dynamic';
 // Next 14 route içindeki fetch'leri (agent modülleri dahil) veri önbelleğine alabilir → bayat login token'ı; kapat.
@@ -59,15 +60,6 @@ function ensureBlogImgDir() {
   fs.mkdirSync(BLOG_IMG_DIR, { recursive: true });
 }
 
-// ── Başlıktan noktalama temizle (URL slug için) ───────────────────────────────
-function cleanTitle(title: string): string {
-  return title
-    .replace(/[:\-–—!?,"'`;]/g, ' ')  // noktalama → boşluk
-    .replace(/\s+/g, ' ')              // çoklu boşluk → tek
-    .trim()
-    .slice(0, 120);
-}
-
 // ── Başlıktan URL-safe slug üret ──────────────────────────────────────────────
 function toSlug(title: string): string {
   return title
@@ -77,51 +69,6 @@ function toSlug(title: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 50);
-}
-
-// ── H1 başlığını çıkar ve temizle ─────────────────────────────────────────────
-function extractTitle(content: string): string {
-  const h1 = content.match(/^#\s+(.+)$/m)
-    ?? content.match(/^H1:\s*\[?(.+?)\]?\s*$/m)
-    ?? content.match(/H1:\s*\[?([^\]\n]+)\]?/);
-  const raw = h1
-    ? h1[1].trim().replace(/[\[\]]/g, '')
-    : (content.split('\n').find(l => l.trim() && !l.startsWith('#'))?.trim() || 'CrewinJob Blog');
-  return cleanTitle(raw);
-}
-
-// ── Sadece makale gövdesini çıkar (SEO metadata + sosyal medya bölümlerini at) ─
-function extractArticleBody(content: string): string {
-  let body = content;
-
-  // 1. "## MAKALE ..." satırından başla — ama o satırın kendisini at
-  const makaleMatch = body.match(/^##\s*MAKALE[^\n]*/im);
-  if (makaleMatch) {
-    const idx = body.indexOf(makaleMatch[0]);
-    body = body.slice(idx + makaleMatch[0].length).trim();
-  }
-
-  // 2. H1 satırını (başlık tekrarı) at — makale içeriği H2'den başlasın
-  body = body.replace(/^H1:\s*\[?[^\]\n]+\]?\s*/im, '').trim();
-  body = body.replace(/^#\s+[^\n]+\n/, '').trim();
-
-  // 3. "## SEO METADATA" ve sonrasını kes
-  const stopPatterns = [
-    /^##\s*(SEO\s*METADATA|META\s*DATA|METADATA)/im,
-    /^##\s*SOSYAL\s*MEDYA/im,
-    /^##\s*SOCIAL\s*MEDIA/im,
-    /^##\s*(✅\s*)?ONAY/im,
-    /^---+$/m,
-  ];
-  for (const pat of stopPatterns) {
-    const m = body.match(pat);
-    if (m) {
-      const idx = body.indexOf(m[0]);
-      if (idx > 100) body = body.slice(0, idx);
-    }
-  }
-
-  return body.trim();
 }
 
 // ── Görseli crewinjob S3'e yükle → public URL döner ──────────────────────────
@@ -282,7 +229,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 1. Başlık + slug
-  const title = extractTitle(content);
+  const title = blogTitle(content);
   const slug  = toSlug(title);
 
   // 2. Görsel — gönderilmediyse üret
@@ -337,8 +284,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 4. Sadece makale gövdesini al, sonra Markdown → HTML
-  const articleBody = extractArticleBody(content);
-  const htmlContent = mdToHtml(articleBody);
+  const htmlContent = mdToHtml(blogBody(content));
 
   // 5. Blog yayınla (ABP endpoint'i yetkili çağrı ister)
   let abpToken: string;

@@ -21,10 +21,13 @@ const host = (website: string) => { try { return new URL(website).hostname.repla
 const sameSite = (domain: string, site: string) => { const value = domain.replace(/^www\./, '').toLowerCase(); return value === site || value.endsWith(`.${site}`); };
 const view = (row: CheckRow): AiVisibilityCheck => ({ askedAt: row.asked_at, status: row.status, brandMentioned: row.brand_mentioned === null ? null : Boolean(row.brand_mentioned), siteCited: row.site_cited === null ? null : Boolean(row.site_cited), competitors: JSON.parse(row.competitors_json), sources: JSON.parse(row.sources_json), queries: JSON.parse(row.queries_json), excerpt: row.excerpt, via: row.via });
 
-/** What the answer says about the project: read from the answer text and the cited sources only. */
+// Left to itself the model answers some questions from memory, and then no site can be cited; the search is asked for.
+export const visibilityPrompt = (question: string, language: 'tr' | 'en') => `${language === 'en' ? 'Search Google for current information first, then answer in English.' : 'Önce Google’da güncel bilgiyi ara, sonra Türkçe cevap ver.'} ${question}`;
+/** What the answer says about the project: read from the answer text and the cited sources only. An answer without any
+ * source says nothing about the site (null: not measured). */
 export function judgeAnswer(answer: Pick<GroundedAnswer, 'text' | 'sources'>, brand: string, website: string, competitors: string[]) {
   const site = host(website), brandMentioned = contains(answer.text, brand) || Boolean(site && answer.text.toLowerCase().includes(site));
-  const siteCited = Boolean(site && answer.sources.some(source => sameSite(source.domain, site)));
+  const siteCited = answer.sources.length ? Boolean(site && answer.sources.some(source => sameSite(source.domain, site))) : null;
   return { brandMentioned, siteCited, competitors: competitors.filter(name => contains(answer.text, name)).slice(0, 10) };
 }
 
@@ -101,7 +104,7 @@ export class AiVisibility {
     const sources = answer.sources.filter(item => item.domain).slice(0, 10).map(item => ({ domain: item.domain.slice(0, 120), title: item.title.slice(0, 160) }));
     await this.db.transaction(async () => {
       await this.db.prepare("INSERT INTO platform_ai_visibility_checks(id,organization_id,project_id,question_id,provider,model,status,brand_mentioned,site_cited,competitors_json,sources_json,queries_json,excerpt,asked_by,via,asked_at) VALUES(?,?,?,?,?,?,'ok',?,?,?,?,?,?,?,?,?)")
-        .run(`aic_${randomUUID()}`, ...this.args(), row.id, answer.provider.slice(0, 40), answer.model.slice(0, 80), judged.brandMentioned ? 1 : 0, judged.siteCited ? 1 : 0, JSON.stringify(judged.competitors), JSON.stringify(sources), JSON.stringify(answer.queries.slice(0, 5).map(item => item.slice(0, 200))), answer.text.replace(/\s+/g, ' ').trim().slice(0, 600), this.scope.subject, via, at());
+        .run(`aic_${randomUUID()}`, ...this.args(), row.id, answer.provider.slice(0, 40), answer.model.slice(0, 80), judged.brandMentioned ? 1 : 0, judged.siteCited === null ? null : judged.siteCited ? 1 : 0, JSON.stringify(judged.competitors), JSON.stringify(sources), JSON.stringify(answer.queries.slice(0, 5).map(item => item.slice(0, 200))), answer.text.replace(/\s+/g, ' ').trim().slice(0, 600), this.scope.subject, via, at());
       await operations.completeAi(reservation); if (answer.usage) await recordAiUsage(this.db, this.scope, reservation, answer.usage);
       await this.audit(via === 'schedule' ? 'ai_visibility.check.scheduled' : 'ai_visibility.check');
     });

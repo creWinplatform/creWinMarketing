@@ -58,7 +58,7 @@ interface SendBody {
   html:        string; // {{UNSUBSCRIBE_URL}} ve {{CTA_URL}} placeholder'ları içerebilir
   text?:       string; // düz metin gövde — verilirse korunur (aynı placeholder'lar)
   campaign?:   string; // ör. "reactivation-zero" — açılma/tıklama event'lerinde metadata olarak taşınır
-  ctaPath?:    string; // ör. "/account/profile?onboarding=cv" — bucket'a özgü hedef sayfa
+  ctaPath?:    string; // ör. "/seafarer/profile/import-document" — bucket'a özgü hedef sayfa
   // Backend unsubscribe linki olmayan alıcılar (prospect/şirket/manuel adres) için mailto ile
   // "yanıtla-çık" bağlantısı kullanılsın mı? Yalnızca kampanya yürütücüsü açar.
   allowMailtoUnsubscribe?: boolean;

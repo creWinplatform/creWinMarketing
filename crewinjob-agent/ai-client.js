@@ -249,6 +249,33 @@ function buildModelParams(modelName, options) {
 // arka planda üretilmeye ve faturalanmaya devam ederdi.
 const timeoutFor = options => options.timeoutMs || ((options.maxOutputTokens || 0) > 2000 ? LONG_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
 
+// Tek istek: süre dolunca gerçekten iptal edilir (kendi sinyalimiz: SDK'nın timeout sayacı temizlenmiyor ve CLI sürecini
+// açık tutuyordu); Promise.race yalnız yedek.
+async function askModel(modelName, prompt, options) {
+  const timeout = timeoutFor(options), controller = new AbortController(), abort = setTimeout(() => controller.abort(), timeout);
+  const model = genAI.getGenerativeModel(buildModelParams(modelName, options));
+  const result = await withTimeout(model.generateContent(prompt, { signal: controller.signal }), timeout + 2_000).finally(() => clearTimeout(abort));
+  const usage = result.response.usageMetadata;
+  if (usage) await trackUsage(modelName, usage.promptTokenCount, (usage.candidatesTokenCount || 0) + (usage.thoughtsTokenCount || 0));
+  return result.response.text();
+}
+
+// Flash-Lite arada cümlenin ortasına başka alfabeden tek bir kelime karıştırıyor ("radarஇந்நிலையில் yerini al"). Metnin tamamı
+// yeniden üretilmez: yalnız o satır küçük bir istekle düzeltilir, düzelmezse yabancı harfler çıkarılır. Birden çok yabancı
+// kelime bilerek yazılmıştır (ör. Rusça anahtar kelimeler), istekte geçen kelime de (ör. ilandaki şirket adı) kalır.
+const OTHER_SCRIPT = /(?:(?![\p{Script=Latin}\p{Script=Greek}\p{Script=Common}\p{Script=Inherited}])[\p{L}\p{M}])+/gu;
+async function fixStrayWord(text, modelName, prompt, options) {
+  const stray = text.match(OTHER_SCRIPT);
+  if (stray?.length !== 1 || JSON.stringify([prompt, options.systemInstruction]).includes(stray[0])) return text;
+  const line = text.split('\n').find(item => item.includes(stray[0]));
+  let fixed = '';
+  if (!options.json) try {
+    fixed = (await askModel(modelName, `The line below contains "${stray[0]}", a stray piece from another script. Write the line again in its own language with the correct word or ending in that place and change nothing else. Return only the line.\n\n${line}`, { maxOutputTokens: 2000 })).trim();
+  } catch (err) { console.warn('[ai-client] yabancı kelime düzeltilemedi:', err.message?.slice(0, 80)); }
+  const usable = fixed && !fixed.includes('\n') && !fixed.match(OTHER_SCRIPT) && Math.abs(fixed.length - line.length) < 40;
+  return text.replace(line, () => usable ? fixed : line.replace(OTHER_SCRIPT, ''));
+}
+
 /**
  * @param {string|{contents:Array}} prompt  — düz metin ya da hazır Gemini contents isteği
  * @param {string} [preferredModel]         — allowlist dışındaysa yok sayılır
@@ -267,16 +294,7 @@ async function generateWithRetry(prompt, preferredModel, options = {}) {
 
     for (let attempt = 0; ; attempt++) {
       try {
-        // Süre dolunca istek gerçekten iptal edilir (kendi sinyalimiz: SDK'nın timeout sayacı temizlenmiyor ve
-        // CLI sürecini açık tutuyordu); Promise.race yalnız yedek.
-        const timeout = timeoutFor(options), controller = new AbortController(), abort = setTimeout(() => controller.abort(), timeout);
-        const model = genAI.getGenerativeModel(buildModelParams(modelName, options));
-        const result = await withTimeout(model.generateContent(prompt, { signal: controller.signal }), timeout + 2_000).finally(() => clearTimeout(abort));
-        const usage = result.response.usageMetadata;
-        if (usage) {
-          await trackUsage(modelName, usage.promptTokenCount, (usage.candidatesTokenCount || 0) + (usage.thoughtsTokenCount || 0));
-        }
-        return result.response.text();
+        return await fixStrayWord(await askModel(modelName, prompt, options), modelName, prompt, options);
       } catch (err) {
         lastError = err;
         // 429 / kota: aynı modelde üstel geri çekilme ile tekrar dene (retry-after'a uy)
@@ -344,4 +362,20 @@ const messages = {
   }
 };
 
-module.exports = { messages, generateWithRetry, trackUsage, trackFiltered, loadUsage, resolveModel, priceFor, ALLOWED_MODELS, DEFAULT_MODEL };
+// Modelin yazdığı JSON: bazen ``` içinde, bazen etrafında cümleyle, bazen metnin içinde gerçek satır sonuyla ya da anahtarın
+// ilk tırnağı eksik gelir. Kullanılamıyorsa undefined döner; yarım kalmış yanıt kısmen okunmaz. Panelde aynı okuyucu:
+// crewinjob-web/lib/model-json.ts.
+function readJson(text) {
+  const body = String(text || '').replace(/```(?:json)?/gi, '').trim();
+  const from = body.search(/[[{]/), to = Math.max(body.lastIndexOf(']'), body.lastIndexOf('}'));
+  if (from < 0 || to < from) return undefined;
+  const json = body.slice(from, to + 1);
+  const lines = value => value.replace(/"(?:[^"\\]|\\[\s\S])*"/g, item => item.replace(/[ \t]*\r?\n[ \t]*/g, '\\n').replace(/\t/g, ' '));
+  const keys = () => json.replace(/([{,]\s*\n\s*)([A-Za-z_]\w*)"?(\s*:)/g, '$1"$2"$3');
+  for (const attempt of [() => json, () => lines(json), () => lines(keys())]) {
+    try { return JSON.parse(attempt()); } catch { /* sıradaki onarımı dene */ }
+  }
+  return undefined;
+}
+
+module.exports = { messages, readJson, generateWithRetry, trackUsage, trackFiltered, loadUsage, resolveModel, priceFor, ALLOWED_MODELS, DEFAULT_MODEL };

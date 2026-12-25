@@ -8,7 +8,8 @@ import { ProjectMarketingStore, type MarketingScope } from './marketing-store';
 import { MarketingStoreError } from './errors';
 import { ProjectOperations } from './operations';
 import { GrowthCoach, coachWeekKey, zonedShiftDays, COACH_BANNED, type CoachGenerator } from './coach';
-import { parseCoachJson, recordAiUsage } from './coach-ai';
+import { aiFailure, parseCoachJson, recordAiUsage } from './coach-ai';
+import { logUnexpected } from './server-log';
 import { CoachContentPlan } from './coach-content';
 import { coachStarterDraft } from './coach-first-week';
 import { coachDraftChannel, type CoachBrief, type CoachContentItem, type CoachWeeklyPackView } from './coach-types';
@@ -106,7 +107,7 @@ export class CoachWeeklyPack {
             const text = typeof output === 'string' ? output : output.text, parsed = parseWeeklyDraft(text, item);
             draft = { ...draft, headline: parsed.headline, content: parsed.content };
             await this.db.transaction(async () => { await operations.completeAi(reservation!); if (typeof output !== 'string' && output.usage) await recordAiUsage(this.db, this.scope, reservation!, output.usage); }); completed = true; ai++;
-          } catch { note = note || 'ai_failed'; }
+          } catch (error) { note = note || 'ai_failed'; logUnexpected('coach-weekly-pack', aiFailure(error)); }
           finally { if (!completed) { try { await operations.refundAi(reservation); } catch { console.error('platform_usage_release_failed'); } } }
         }
       }

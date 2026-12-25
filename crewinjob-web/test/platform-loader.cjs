@@ -4,6 +4,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 const cache = new Map();
+// A test process removes the temp folders it made when it ends; before, a full run left about 160 MB behind.
+const folders = [], { mkdtempSync } = fs;
+fs.mkdtempSync = (...args) => { const folder = mkdtempSync(...args); folders.push(folder); return folder; };
+process.on('exit', () => { for (const folder of folders) try { fs.rmSync(folder, { recursive: true, force: true }); } catch { /* still open: stays */ } });
 function load(file) {
   const full = path.resolve(__dirname, '../lib/platform', file);
   if (cache.has(full)) return cache.get(full);

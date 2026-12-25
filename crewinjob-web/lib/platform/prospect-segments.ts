@@ -180,7 +180,7 @@ Do not repeat these existing groups: ${JSON.stringify(existing.map(row => row.na
 Facts: ${JSON.stringify({ business: project.name, website: realWebsite(project.website), positioning, customerProfile: profile, pains: (basis.brief?.icp?.pains || []).slice(0, 5).map(item => line(item, 160)), competitors: basis.competitors.map(item => ({ name: line(item.name, 80), says: line(item.says, 200) })), approvedSectors: [...bySector].map(([sector, item]) => ({ sector, approved: item.count, won: item.won })) })}
 Return JSON only: {"segments":[{"name":"...","reason":"...","fit":0,"keyword":"...","signals":["..."]}]}`;
     return await runCoachAi(this.db, this.scope, generator, prompt, output => {
-      const list = coachObject(parseCoachJson(output)).segments, fail = () => new MarketingStoreError('AI önerisi kurallara uymadı. Grubu kendiniz ekleyebilir veya tekrar deneyebilirsiniz.', 422);
+      const list = parseCoachJson(output, 'segments').segments, fail = () => new MarketingStoreError('AI önerisi kurallara uymadı. Grubu kendiniz ekleyebilir veya tekrar deneyebilirsiniz.', 422);
       if (!Array.isArray(list) || !list.length) throw fail();
       // An item with a missing name or search phrase is left out; the others stay.
       const items = list.slice(0, LIMITS.suggestions).map(item => { try { const value = coachObject(item); return { name: line(value.name, LIMITS.name), reason: line(value.reason, LIMITS.reason), keyword: line(value.keyword, LIMITS.keyword), fit: Math.max(1, Math.min(95, Math.round(Number(value.fit) || 50))), signals: signalsOf(value.signals) }; } catch { return null; } })

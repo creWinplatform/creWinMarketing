@@ -1,8 +1,9 @@
 import { MarketingStoreError } from './errors';
 // Routes answer an unexpected failure with a general message; this keeps the cause in the server log, so a fault that
 // only shows on one database (Dec 2026: SQL Server read a JSON true as 'true') is seen in a day, not months. Expected
-// errors (MarketingStoreError: validation, permissions, conflicts) are the user's answer and are not logged. Only the
-// error's kind, a short message and the first code frames are written: no request body, no user data.
+// errors (MarketingStoreError: validation, permissions, conflicts) are the user's answer and are not logged, unless they
+// carry a `cause` (a failed AI step). Only the error's kind, a short message and the first code frames are written: no
+// request body, no user data.
 // The same record also goes to the operator's "Son hatalar" list when the application's database registered a sink
 // (lib/platform/error-events.ts); tests and scripts that open their own database have none.
 export type UnexpectedError = { where: string; name: string; code: string | null; message: string; frames: string[] };
@@ -11,7 +12,7 @@ const holder = globalThis as typeof globalThis & { __ryzevoErrorSink?: Sink };
 export function setErrorSink(sink: Sink | undefined): void { holder.__ryzevoErrorSink = sink; }
 
 export function logUnexpected(where: string, error: unknown): void {
-  if (error instanceof MarketingStoreError) return;
+  if (error instanceof MarketingStoreError) { if (!error.cause) return; error = error.cause; }
   try {
     // Read by shape, not instanceof: drivers and sandboxes may throw errors from another realm.
     const value = (error && typeof error === 'object' ? error : {}) as { name?: unknown; message?: unknown; stack?: unknown; code?: unknown; number?: unknown };

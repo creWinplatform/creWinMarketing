@@ -53,7 +53,7 @@ const AUDIENCE_PRESETS = {
     name: 'Retention — Yarım Profil Kullanıcıları',
     audience_type: 'Custom Audience',
     source: 'Site ziyaretçileri (yarım profil bırakmış)',
-    notes: 'Crewin\'e kayıt olup profilini bitirmemiş 10.836 kullanıcıya yönelik. Lookalike de oluşturulabilir.',
+    notes: 'Crewin\'e kayıt olup profilini bitirmemiş kullanıcılara yönelik. Lookalike de oluşturulabilir.',
   },
 };
 
@@ -69,24 +69,12 @@ async function generateFacebookCampaign(params, stats, model) {
 
   const audienceData = AUDIENCE_PRESETS[audience] || AUDIENCE_PRESETS.seafarer_global;
 
-  const realStats = {
-    totalSeafarers:  stats.seafarers?.total || 0,
-    totalCompanies:  stats.jobs?.companies || 0,
-    totalJobs:       stats.jobs?.total || 0,
-    incompleteUsers: stats.seafarers?.incompleteProfiles || 0,
-    topCountries:    Object.keys(stats.seafarers?.byNationality || {}).slice(0, 5),
-  };
-
   const prompt = `
 Sen crewinjob.com'un dijital pazarlama uzmanısın. Profesyonel bir Facebook Ads kampanyası tasarlayacaksın.
 ${ADS_METRICS_NOTE}
 
 📊 GERÇEK PLATFORM VERİSİ (Crewin API):
-- Toplam gemi adamı: ${realStats.totalSeafarers.toLocaleString()}
-- Toplam firma: ${realStats.totalCompanies.toLocaleString()}
-- Aktif ilan: ${realStats.totalJobs.toLocaleString()}
-- Yarım profil kullanıcı: ${realStats.incompleteUsers.toLocaleString()}
-- En çok kullanıcı olan ülkeler: ${realStats.topCountries.join(', ')}
+${ctx.platformFacts(stats, language)}
 
 🎯 KAMPANYA PARAMETRELERİ:
 - Amaç: ${objective}
@@ -158,6 +146,8 @@ KRITIK KURALLAR:
 - Meta Ads Library'de görülebilecek profesyonel bir kalite
 - Maritime sektör jargonunu doğru kullan
 - Belirsiz değil, NET ve SAYISAL öneriler ver
+
+${ctx.contentRules({ plan: true })}
 `;
 
   return await client.generateWithRetry(prompt, model);
@@ -173,19 +163,12 @@ async function generateGoogleCampaign(params, stats, model) {
     targetCountry = 'all',
   } = params;
 
-  const realStats = {
-    totalSeafarers: stats.seafarers?.total || 0,
-    totalJobs:      stats.jobs?.total || 0,
-    topCountries:   Object.keys(stats.seafarers?.byNationality || {}).slice(0, 5),
-  };
-
   const prompt = `
 Sen crewinjob.com'un Google Ads uzmanısın. Search-first kampanya tasarlayacaksın.
 ${ADS_METRICS_NOTE}
 
 📊 GERÇEK PLATFORM VERİSİ:
-- ${realStats.totalSeafarers.toLocaleString()} gemi adamı, ${realStats.totalJobs} aktif ilan
-- En çok kullanıcı: ${realStats.topCountries.join(', ')}
+${ctx.platformFacts(stats, language)}
 
 🎯 PARAMETRELER:
 - Kampanya tipi: ${campaignType}
@@ -206,7 +189,7 @@ GÖREV: Aşağıdaki Google Ads kampanya planını markdown formatında üret:
 ## 2. 🎯 Keyword Strategy
 **High Intent (Exact Match):** 10 adet
 **Mid Intent (Phrase Match):** 10 adet
-**Discovery (Broad Match Modifier):** 5 adet
+**Discovery (Broad Match):** 5 adet (eski "+kelime" yazımı Google Ads'te kalktı, kullanma)
 Her birinin yanında: tahmini aylık arama hacmi, CPC, rekabet seviyesi (Low/Med/High)
 
 ## 3. 🚫 Negative Keywords
@@ -218,10 +201,10 @@ Her Ad Group için:
 - 3 tanesi keyword-rich
 - 3 tanesi value proposition (ücretsiz, hızlı, profesyonel vs.)
 - 3 tanesi CTA odaklı (Apply Now, Get Hired)
-- 3 tanesi sosyal proof (10K+ seafarers)
+- 3 tanesi sosyal proof (yukarıdaki gerçek sayılarla)
 - 3 tanesi acil/scarcity
 
-**4 Description** (max 90 karakter)
+**4 Description** (max 90 karakter; içinde adres yok, adres ayrı "Final URL" satırında)
 - 1 ana teklif
 - 1 fayda listesi
 - 1 sosyal proof
@@ -263,8 +246,10 @@ KRITIK KURALLAR:
 - ${language === 'tr' ? 'Headlines + descriptions TÜRKÇE' : 'Headlines + descriptions in ENGLISH'}
 - Karakter sınırlarına UY (Headlines ≤30, Description ≤90)
 - Maritime sektör keyword'lerini doğru kullan
-- Gerçek arama hacmi tahminleri (Türkiye + global)
+- Arama hacmi tahminleri (Türkiye + global)
 - Sayısal, uygulanabilir öneriler
+
+${ctx.contentRules({ plan: true })}
 `;
 
   return await client.generateWithRetry(prompt, model);
@@ -286,8 +271,7 @@ Sen crewinjob.com'un SEO uzmanısın. Maritime/denizcilik sektörü için derin 
 🌍 Dil: ${language === 'tr' ? 'Türkçe' : 'English'}
 
 📊 Crewin platform verisi:
-- ${stats.seafarers?.total || 0} gemi adamı (${Object.keys(stats.seafarers?.byNationality || {}).slice(0, 3).join(', ')} ağırlıklı)
-- ${stats.jobs?.total || 0} aktif ilan, ${stats.jobs?.companies || 0} firma
+${ctx.platformFacts(stats, language)}
 
 GÖREV: Maritime sektöründe 30+ keyword öner, her biri için:
 
@@ -315,6 +299,8 @@ KRITIK:
 - ${language === 'tr' ? 'Türkçe keyword\'lere ağırlık ver' : 'English-first, but include Filipino/Russian alternatives'}
 - Sayısal tahminlerde gerçekçi ol (denizcilik niche)
 - Crewin'in zayıf olabileceği alanları işaretle
+
+${ctx.contentRules({ plan: true })}
 `;
 
   return await client.generateWithRetry(prompt, model);
@@ -328,9 +314,7 @@ async function generateCompetitorAnalysis(params, stats, model) {
 Sen crewinjob.com'un dijital pazarlama stratejistisin. Maritime sektöründeki rakipleri analiz et.
 
 📊 Crewin verisi:
-- ${stats.seafarers?.total || 0} kayıtlı gemi adamı (${stats.seafarers?.profileCompletion || 0}% ortalama profil doluluğu)
-- ${stats.jobs?.companies || 0} firma, ${stats.jobs?.total || 0} aktif ilan
-- Ana ülkeler: ${Object.keys(stats.seafarers?.byNationality || {}).slice(0, 5).join(', ')}
+${ctx.platformFacts(stats, language)}
 
 🎯 RAKİPLER:
 1. **Martide** (martide.com) — recruitment + crew management
@@ -385,6 +369,9 @@ KRITIK:
 - Belirsiz değil, NET öneri ver
 - Sayısal tahminlerde gerçekçi ol
 - Crewin'in mevcut güçlerini abartma — dürüst değerlendirme
+- Rakiplerin sitelerine bakamıyorsun: bilgin eğitim verinden gelir. Emin olmadığın her şeyi "kontrol edin" diye işaretle; bugün yaptıkları reklam ya da kampanyayı kesin bilgi gibi yazma
+
+${ctx.contentRules({ plan: true })}
 `;
 
   return await client.generateWithRetry(prompt, model);
@@ -403,14 +390,6 @@ async function generateInstagramCampaign(params, stats, model) {
 
   const audienceData = AUDIENCE_PRESETS[audience] || AUDIENCE_PRESETS.seafarer_global;
 
-  const realStats = {
-    totalSeafarers:  stats.seafarers?.total || 0,
-    totalCompanies:  stats.jobs?.companies || 0,
-    totalJobs:       stats.jobs?.total || 0,
-    incompleteUsers: stats.seafarers?.incompleteProfiles || 0,
-    topCountries:    Object.keys(stats.seafarers?.byNationality || {}).slice(0, 5),
-  };
-
   const formatLabels = {
     feed:     'Feed (Kare / Dikey Görsel)',
     stories:  'Stories (9:16 tam ekran)',
@@ -423,11 +402,7 @@ Sen crewinjob.com'un Instagram Ads uzmanısın. Maritime/denizcilik sektörü i�
 ${ADS_METRICS_NOTE}
 
 📊 GERÇEK PLATFORM VERİSİ (Crewin API):
-- Toplam gemi adamı: ${realStats.totalSeafarers.toLocaleString()}
-- Toplam firma: ${realStats.totalCompanies.toLocaleString()}
-- Aktif ilan: ${realStats.totalJobs.toLocaleString()}
-- Yarım profil kullanıcı: ${realStats.incompleteUsers.toLocaleString()}
-- En çok kullanıcı: ${realStats.topCountries.join(', ')}
+${ctx.platformFacts(stats, language)}
 
 🎯 KAMPANYA PARAMETRELERİ:
 - Amaç: ${objective}
@@ -520,6 +495,8 @@ KRITIK KURALLAR:
 - Maritime sektör estetiğini doğru yakala
 - Gerçek Crewin rakamlarını kullan
 - Mobil-first tasarım odağı
+
+${ctx.contentRules({ plan: true })}
 `;
 
   return await client.generateWithRetry(prompt, model);
@@ -535,13 +512,6 @@ async function generateLinkedInCampaign(params, stats, model) {
     language      = 'en',
     customGoal    = '',
   } = params;
-
-  const realStats = {
-    totalSeafarers:  stats.seafarers?.total || 0,
-    totalCompanies:  stats.jobs?.companies || 0,
-    totalJobs:       stats.jobs?.total || 0,
-    topCountries:    Object.keys(stats.seafarers?.byNationality || {}).slice(0, 5),
-  };
 
   const targetingProfiles = {
     shipowner: {
@@ -597,10 +567,7 @@ ilk 14 günde ilan yayınlayan veya aday shortlist eden şirket oranı.
 Kampanya hedeflerini buna göre yaz.
 
 📊 GERÇEK PLATFORM VERİSİ (Crewin API):
-- Toplam gemi adamı: ${realStats.totalSeafarers.toLocaleString()}
-- Toplam firma: ${realStats.totalCompanies.toLocaleString()}
-- Aktif ilan: ${realStats.totalJobs.toLocaleString()}
-- Ana ülkeler: ${realStats.topCountries.join(', ')}
+${ctx.platformFacts(stats, language)}
 
 🎯 KAMPANYA PARAMETRELERİ:
 - Objective: ${objective}
@@ -724,6 +691,8 @@ KRITIK KURALLAR:
 - B2B tone — net ROI çerçevesi, jargon değil değer
 - Maritime profesyonellere saygılı, satışa odaklı değil ilişkiye odaklı
 - LinkedIn Advertising Policies uyumu
+
+${ctx.contentRules({ plan: true })}
 `;
 
   return await client.generateWithRetry(prompt, model);

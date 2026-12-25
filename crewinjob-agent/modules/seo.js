@@ -1,5 +1,6 @@
 // ─── SEO Meta Üretici ────────────────────────────────────────────────────────
 const client = require('../ai-client');
+const ctx    = require('../context');
 const fs     = require('fs-extra');
 const path   = require('path');
 
@@ -8,7 +9,7 @@ const path   = require('path');
 // hedeflenmek istenen spesifik arama sorgusu (opsiyonel). Verilirse focusKeyword
 // bu terime kilitlenir, metaTitle/metaDescription bunu doğal şekilde içerecek
 // şekilde üretilir — araştırma ile üretim arasındaki döngüyü kapatır.
-async function generateJobSEO(job, language, targetKeyword) {
+async function generateJobSEO(job, language, targetKeyword, model) {
   const lang = language === 'en' ? 'en' : 'tr';
   const langLine = lang === 'tr'
     ? 'DİL: Tüm metin alanlarını Türkçe yaz (slug hariç).'
@@ -24,9 +25,9 @@ ${langLine}${keywordLine}
 İlan:
 - Pozisyon: ${job.title}
 - Gemi Tipi: ${job.vesselType}
-- Şirket: ${job.company || 'Gizli Şirket'}
-- Lokasyon: ${job.location}
-- Maaş: ${job.salary || 'Görüşülür'}
+- Şirket: ${job.company || 'Belirtilmemiş'}
+- Lokasyon: ${job.location || 'Belirtilmemiş'}
+- Maaş: ${job.salary || 'Belirtilmemiş'}
 - Sözleşme: ${job.contractDuration || 'Belirtilmemiş'}
 - Gereksinimler: ${(job.requirements || []).join(', ')}
 
@@ -42,18 +43,20 @@ ${langLine}${keywordLine}
   "openGraphDescription": "Sosyal medya açıklaması (200 karakter max)"
 }
 
+"Belirtilmemiş" yazan bilgiyi hiçbir alana yazma ve tahmin etme (özellikle maaş).
 Sadece JSON döndür, başka açıklama ekleme.
 `;
 
   const response = await client.messages.create({
-    max_tokens: 600,
+    model, max_tokens: 600,
+    json: true,
     messages: [{ role: 'user', content: prompt }],
   });
 
   try {
-    const text = response.content[0].text.trim();
-    const clean = text.replace(/```json|```/g, '').trim();
-    return { jobId: job.id, jobTitle: job.title, ...JSON.parse(clean) };
+    const answer = client.readJson(response.content[0].text), meta = Array.isArray(answer) ? answer[0] : answer;
+    if (!meta?.metaTitle) throw new Error('AI beklenmeyen format döndürdü');
+    return { jobId: job.id, jobTitle: job.title, ...meta };
   } catch {
     return {
       jobId:              job.id,
@@ -163,10 +166,12 @@ SORUNLU SAYFALAR:
 ${rowsList}
 
 Her sayfa için düzeltme öner:
-- suggestedTitle: Max 60 karakter. Aranan sorguyu doğal şekilde içersin, somut bir fayda/sayı vurgusu olsun
-  (maaş aralığı, "Hemen Başvur", güncel yıl gibi). Tıklama isteği uyandırmalı.
+- suggestedTitle: Max 60 karakter. Aranan sorguyu doğal şekilde içersin, somut bir fayda vurgusu olsun
+  ("Hemen Başvur", güncel yıl gibi). Tıklama isteği uyandırmalı. Yukarıda verilmeyen maaş ya da ilan sayısını yazma.
 - suggestedDescription: Max 155 karakter. Net bir CTA içersin, sorgudaki niyeti karşıladığını göstersin.
 - reasoning: Mevcut CTR'ın neden düşük olabileceğine dair 1 cümlelik somut teşhis (max 20 kelime).
+
+${ctx.contentRules()}
 
 SADECE şu JSON formatında bir array döndür, başka açıklama ekleme:
 [
@@ -177,14 +182,15 @@ SADECE şu JSON formatında bir array döndür, başka açıklama ekleme:
   const client   = require('../ai-client');
   const response = await client.messages.create({
     max_tokens: 2200,
+    json: true,
     messages: [{ role: 'user', content: prompt }],
   });
 
-  const text  = response.content[0].text.trim();
-  const clean = text.replace(/```json|```/g, '').trim();
-  const parsed = JSON.parse(clean);
-  if (!Array.isArray(parsed)) throw new Error('AI beklenmeyen format döndürdü');
-  return parsed;
+  const answer = client.readJson(response.content[0].text);
+  // Tek sayfada liste yerine tek nesne, bazen de {"suggestions":[…]} gelir.
+  const list = Array.isArray(answer) ? answer : answer?.suggestedTitle ? [answer] : Object.values(answer || {}).find(Array.isArray);
+  if (!list) throw new Error('AI beklenmeyen format döndürdü');
+  return list;
 }
 
 module.exports = { generateJobSEO, generateBulkJobSEO, generateCtrFixSuggestions };

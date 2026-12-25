@@ -94,6 +94,12 @@ export async function POST(request: NextRequest) {
     // Her alıcı için kişisel ilan listesi çek (userId yoksa genel liste)
     const jobsMap   = await fetchJobsInBatches(api, recipients);
 
+    // "Aşağıdaki ilanları inceleyin" diyen e-posta ilansız gitmez: liste boşsa veya servis yanıt vermediyse alıcı atlanır.
+    const asked = recipients.length;
+    recipients = recipients.filter(r => jobsMap.get(r.email)?.length);
+    const withoutJobs = asked - recipients.length;
+    if (!recipients.length) return NextResponse.json({ error: 'İlan listesi alınamadı veya yayında ilan yok; e-posta gönderilmedi.' }, { status: 502 });
+
     // crewinjob.com linkleri (ilanlar dahil) bu e-posta türünün rz_ etiketini taşır; abonelikten çıkma linkine dokunulmaz.
     const tag = crewinTag('email', `job-match:${campaign}`);
     let tagged = 0;
@@ -137,7 +143,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json({ ...result, iys });
+    return NextResponse.json({ ...result, iys, withoutJobs });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Bilinmeyen hata';
     return NextResponse.json({ error: message }, { status: 500 });

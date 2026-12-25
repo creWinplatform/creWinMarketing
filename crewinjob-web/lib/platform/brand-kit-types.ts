@@ -52,7 +52,7 @@ export function inkOn(background: string, colors: BrandColors) {
 export type DesignSize = { id: string; w: number; h: number; label: string; group: string };
 // Size and group names are network terms; the few Turkish ones get an English twin here.
 const EN_NAMES: Record<string, string> = { 'Genel': 'General', 'Google duyarlı': 'Google responsive', 'Profil': 'Profile', 'Kapak': 'Cover', 'Öne çıkanlar': 'Highlights', 'Profil fotoğrafı 1:1': 'Profile picture 1:1', 'Facebook kapak': 'Facebook cover', 'LinkedIn sayfa kapağı': 'LinkedIn page cover', 'X başlık': 'X header', 'YouTube kanal kapağı': 'YouTube channel banner', 'Instagram öne çıkan kapağı': 'Instagram highlight cover', 'Akış videosu': 'Feed video', 'Kare video': 'Square video' };
-export function sizeName(value: string, lang: 'tr' | 'en') { if (lang === 'tr') return value; const prefix = Object.keys(EN_NAMES).find(key => value === key || value.startsWith(key + ' ')); return prefix ? EN_NAMES[prefix] + value.slice(prefix.length) : value; }
+export function sizeName(value: string, lang: 'tr' | 'en') { if (lang === 'tr') return value; const prefix = Object.keys(EN_NAMES).filter(key => value === key || value.startsWith(key + ' ')).sort((a, b) => b.length - a.length)[0]; return prefix ? EN_NAMES[prefix] + value.slice(prefix.length) : value; }
 const size = (id: string, w: number, h: number, label: string, group: string): DesignSize => ({ id, w, h, label, group });
 export const POST_SIZES: Record<string, DesignSize[]> = {
   instagram: [size('ig-portrait', 1080, 1350, 'Instagram 4:5', 'Instagram'), size('ig-square', 1080, 1080, 'Instagram 1:1', 'Instagram'), size('ig-story', 1080, 1920, 'Story / Reels 9:16', 'Instagram')],

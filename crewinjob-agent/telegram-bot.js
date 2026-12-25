@@ -3,6 +3,8 @@ require('dotenv').config();
 const _tgLib      = require('node-telegram-bot-api');
 const TelegramBot = _tgLib.default || _tgLib;
 const poster      = require('./modules/telegram-poster');
+const { site }    = require('./config');
+const page        = (name) => site.url + site.pages[name]; // yalnız sitede açılan sayfalar; utm ve etiket gönderirken eklenir
 
 const TOKEN         = process.env.TELEGRAM_BOT_TOKEN   || '';
 const SCRAPE_GROUPS = (process.env.TELEGRAM_SCRAPE_GROUPS || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -51,24 +53,24 @@ const i18n = {
     en: '📅 Total sea service duration:',
   },
   profile: {
-    tr: (r, s, e) => `✅ <b>Profiliniz Kaydedildi!</b>\n\n📋 Rütbe: ${r}\n🚢 Gemi: ${s}\n📅 Deneyim: ${e}\n\n`,
-    en: (r, s, e) => `✅ <b>Profile Saved!</b>\n\n📋 Rank: ${r}\n🚢 Vessel: ${s}\n📅 Experience: ${e}\n\n`,
+    tr: (r, s, e) => `✅ <b>Seçimleriniz</b>\n\n📋 Rütbe: ${r}\n🚢 Gemi: ${s}\n📅 Deneyim: ${e}\n\n`,
+    en: (r, s, e) => `✅ <b>Your choices</b>\n\n📋 Rank: ${r}\n🚢 Vessel: ${s}\n📅 Experience: ${e}\n\n`,
   },
   jobsLink: {
-    tr: '🔍 Size uygun ilanlar:\n',
-    en: '🔍 Jobs matching your profile:\n',
+    tr: `📝 Başvurmak için: <a href="${page('seafarerSignup')}">ücretsiz kayıt</a>\n🔍 Güncel ilanlar: `,
+    en: `📝 To apply: <a href="${page('seafarerSignup')}">free sign-up</a>\n🔍 Current jobs: `,
   },
   jobsCmd: {
     tr: '📲 /jobs komutuyla güncel ilanları görebilirsiniz.',
     en: '📲 Use /jobs to see the latest openings.',
   },
   company: {
-    tr: `🏢 <b>İşveren Portalı</b>\n\nCrewinJob'da ilan yayınlamak ve nitelikli denizci bulmak için:\n\n🌐 <a href="https://crewinjob.com/firma-kayit?utm_source=telegram">crewinjob.com/firma-kayit</a>\n\n📧 <a href="mailto:info@crewision.com">info@crewision.com</a>`,
-    en: `🏢 <b>Employer Portal</b>\n\nTo post jobs and find qualified seafarers on CrewinJob:\n\n🌐 <a href="https://crewinjob.com/firma-kayit?utm_source=telegram">crewinjob.com/employer</a>\n\n📧 <a href="mailto:info@crewision.com">info@crewision.com</a>`,
+    tr: `🏢 <b>İşveren Portalı</b>\n\nCrewinJob'da ilan yayınlamak ve nitelikli denizci bulmak için:\n\n🌐 <a href="${page('companySignup')}">Firma kaydı — crewinjob.com</a>\n\n📧 <a href="mailto:info@crewision.com">info@crewision.com</a>`,
+    en: `🏢 <b>Employer Portal</b>\n\nTo post jobs and find qualified seafarers on CrewinJob:\n\n🌐 <a href="${page('companySignup')}">Company sign-up — crewinjob.com</a>\n\n📧 <a href="mailto:info@crewision.com">info@crewision.com</a>`,
   },
   cadet: {
-    tr: `🎓 <b>Stajyer / Kadet Programı</b>\n\nİlk gemicilik deneyiminiz için staj ilanlarımızı inceleyin:\n\n🔗 <a href="https://crewinjob.com/staj?utm_source=telegram">crewinjob.com/staj</a>`,
-    en: `🎓 <b>Cadet Program</b>\n\nFind cadet / trainee positions:\n\n🔗 <a href="https://crewinjob.com/cadet?utm_source=telegram">crewinjob.com/cadet</a>`,
+    tr: `🎓 <b>Stajyer / Kadet Programı</b>\n\nİlk gemicilik deneyiminiz için stajyer hesabı açın ve ilanlara bakın:\n\n📝 <a href="${page('cadetSignup')}">Stajyer kaydı</a>\n🔍 <a href="${page('jobs')}">Güncel ilanlar</a>`,
+    en: `🎓 <b>Cadet Program</b>\n\nOpen a cadet account for your first sea experience and browse the jobs:\n\n📝 <a href="${page('cadetSignup')}">Cadet sign-up</a>\n🔍 <a href="${page('jobs')}">Current jobs</a>`,
   },
   noJobs: {
     tr: '📭 Şu an aktif ilan bulunamadı.\n🔗 https://crewinjob.com',
@@ -285,10 +287,9 @@ bot.on('callback_query', async (query) => {
     sess.step = 'idle';
 
     const { rank, shipType, experience } = sess.data;
-    const url = `https://crewinjob.com/ilanlar?rank=${rank}&shipType=${shipType}&utm_source=telegram&utm_medium=bot`;
     await bot.sendMessage(chatId,
       t('profile', lang, rank, shipType, experience) +
-      t('jobsLink', lang) + `<a href="${url}">${url}</a>\n\n` +
+      t('jobsLink', lang) + `<a href="${page('jobs')}">crewinjob.com/jobs</a>\n\n` +
       t('jobsCmd', lang),
       { parse_mode: 'HTML', disable_web_page_preview: false }
     );

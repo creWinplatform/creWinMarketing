@@ -4,6 +4,8 @@ import { ART_DIRECTIONS, pickArtDirection } from '@/lib/art-directions';
 import { fetchAllData } from '@/lib/agent-bridge';
 import { imageModels, imageThinking, LIGHT_TEXT_MODEL, TEXT_MODEL, textConfig } from '@/lib/platform/gemini-models';
 import { recordLegacyAiUsage } from '@/lib/legacy-ai-usage';
+import { headlineOptions, joinHeadline, localHeadline, readyHeadline, SEAFARERS_TOKEN } from '@/lib/image-headlines';
+import { parseModelJson } from '@/lib/model-json';
 
 // Next 14 route içindeki fetch'leri (agent modülleri dahil) veri önbelleğine alabilir → bayat login token'ı; kapat.
 export const fetchCache = 'force-no-store';
@@ -97,48 +99,8 @@ const CONTENT_THEMES: Record<string, string> = {
   etkinlik_duyurusu:   'illustrated grand maritime conference scene — bright spotlight illuminating a keynote speaker at a nautical-themed stage with a giant ship projection backdrop, packed audience of seafarers and executives, exciting event energy, deep blue stage lighting with golden accents',
 };
 
-const HEADLINES: Record<string, string> = {
-  ilan_ozeti:          'Fresh Jobs\nOn Board Now',
-  acil_ilan:           'Urgent Hiring\nApply Today',
-  yeni_ilan:           'New Opening\nJust Posted',
-  toplu_ilan:          'Hundreds of Jobs\nWaiting for You',
-  kariyer_ipucu:       'Level Up\nYour Career',
-  kariyer_yol_haritasi:'From Cadet\nto Captain',
-  cv_rehberi:          'Build a CV\nThat Gets Hired',
-  mulakat_hazirlik:    'Ace Your\nNext Interview',
-  sertifika_rehberi:   'Certify Your\nSkills at Sea',
-  maas_bilgisi:        'Know Your\nMarket Value',
-  platform_tanitim:    'Smart Hiring\nStarts Here',
-  bullseye_ozellik:    'Perfect Match\nEvery Time',
-  akilli_eslestirme:   'AI-Powered\nJob Matching',
-  istatistik:          'Maritime Stats\nYou Need to See',
-  kpi:                 'Platform Growth\nThis Week',
-  basari_istatistigi:  'Milestone\nReached',
-  buyume_grafigi:      'Growing Fast\nJoin the Fleet',
-  ulke_istatistigi:    'Seafarers\nAround the Globe',
-  motivasyon:          'Your Career\nBegins Here',
-  ilham_hikayesi:      'From Dream\nto Captain',
-  topluluk:            'One Community\nOne Ocean',
-  basari_hikayesi:     'Success Found\nOn CrewinJob',
-  denizci_yasami:      'Life at Sea\nRedefined',
-  video_script:        'Watch This\nBefore You Ship',
-  blog:                'Seafarer\nCareer Guide',
-  retention:           'Complete Your\nProfile Today',
-  // {SEAFARERS} → canlı denizci sayısı (resolveStatTokens); veri yoksa nötr başlığa döner
-  registration:        'Join {SEAFARERS}\nSeafarers',
-  seo_job:             'Maritime Jobs\nWorldwide',
-  tiktok_cta:          'Right Job\nRight Talent',
-  sektor_haberi:       'Maritime News\nThis Week',
-  trend_analiz:        'The Future of\nSeafaring',
-  etkinlik_duyurusu:   'Maritime Event\nDon\'t Miss It',
-};
-
-/** Sabit sayı yazmak yerine canlı istatistik kullanılır ("11,000+" zamanla yanlış kalıyordu). */
-const SEAFARERS_TOKEN    = '{SEAFARERS}';
-const NEUTRAL_JOIN_TITLE = 'Join the\nCrewinJob Fleet';
-
 /** Toplam denizci sayısını aşağı yuvarlayıp "11,000+" biçiminde döner; veri yoksa null. */
-async function seafarerCountLabel(): Promise<string | null> {
+async function seafarerCountLabel(language: string): Promise<string | null> {
   try {
     const data  = await Promise.race([
       fetchAllData(),
@@ -147,18 +109,18 @@ async function seafarerCountLabel(): Promise<string | null> {
     const total = Number(data?.seafarers?.total || 0);
     if (!data?.isRealData || !Number.isFinite(total) || total < 100) return null;
     const step  = total >= 1000 ? 1000 : 100;
-    return `${(Math.floor(total / step) * step).toLocaleString('en-US')}+`;
+    return `${(Math.floor(total / step) * step).toLocaleString(language === 'tr' ? 'tr-TR' : 'en-US')}+`;
   } catch {
     return null;
   }
 }
 
 /** Başlık/önerilerdeki istatistik yer tutucularını çözer (yalnızca gerektiğinde API çağrısı). */
-async function resolveStatTokens(headline: string, suggestions: string[]): Promise<{ headline: string; suggestions: string[] }> {
+async function resolveStatTokens(headline: string, suggestions: string[], language: string): Promise<{ headline: string; suggestions: string[] }> {
   const all = [headline, ...suggestions];
   if (!all.some(h => h.includes(SEAFARERS_TOKEN))) return { headline, suggestions };
-  const label = await seafarerCountLabel();
-  const fix   = (h: string) => !h.includes(SEAFARERS_TOKEN) ? h : label ? h.split(SEAFARERS_TOKEN).join(label) : NEUTRAL_JOIN_TITLE;
+  const label = await seafarerCountLabel(language);
+  const fix   = (h: string) => !h.includes(SEAFARERS_TOKEN) ? h : label ? h.split(SEAFARERS_TOKEN).join(label) : joinHeadline(language);
   return { headline: fix(headline), suggestions: suggestions.map(fix) };
 }
 
@@ -219,54 +181,6 @@ const STYLE_CACHE    = new Lru<string>(12);
 const HEADLINE_CACHE = new Lru<{ headline: string; suggestions: string[] }>(40);
 
 /**
- * Metinden API çağrısı olmadan anahtar kelimelerle başlık üret (fallback).
- */
-function extractHeadlineLocal(textContent: string): string {
-  const text = textContent.slice(0, 400);
-
-  // Hashtag'leri temizle
-  const clean = text.replace(/#\w+/g, '').replace(/\s+/g, ' ').trim();
-
-  // Özel gün/kutlama tespiti
-  const celebrations: [RegExp, string][] = [
-    [/seafarer.*day|world seafarers/i,     'Day of the\nSeafarer'],
-    [/world maritime/i,                     'World Maritime\nDay'],
-    [/new year/i,                           'Happy New Year\nFrom CrewinJob'],
-    [/ramadan|ramazan/i,                    'Ramadan Mubarak\nFrom CrewinJob'],
-    [/eid|bayram/i,                         'Eid Mubarak\nFrom CrewinJob'],
-    [/congratulat|tebrik/i,                 'Congratulations\nFrom the Fleet'],
-    [/hiring|we.re hiring|işe alım/i,       'Now Hiring\nApply Today'],
-    [/job.*open|ilan/i,                     'Fresh Jobs\nJust Posted'],
-    [/career tip|kariyer ipucu/i,           'Level Up\nYour Career'],
-    [/salary|maaş/i,                        'Know Your\nMarket Value'],
-    [/certif|sertifika/i,                   'Certify Your\nSkills at Sea'],
-    [/interview|mülakat/i,                  'Ace Your\nInterview'],
-    [/community|topluluk/i,                 'One Community\nOne Ocean'],
-    [/success|başarı/i,                     'Success Found\nAt Sea'],
-    [/tip|advice|ipucu/i,                   'Pro Tips\nFor Seafarers'],
-    [/news|haber/i,                         'Maritime News\nThis Week'],
-    [/event|etkinlik/i,                     'Maritime Event\nDon\'t Miss It'],
-    [/partner|ortaklık/i,                   'Stronger Together\nAt Sea'],
-    [/join|katıl/i,                         `Join ${SEAFARERS_TOKEN}\nSeafarers`],
-    [/platform|app/i,                       'Smart Hiring\nStarts Here'],
-  ];
-
-  for (const [pattern, headline] of celebrations) {
-    if (pattern.test(clean)) return headline;
-  }
-
-  // İlk anlamlı cümleyi al ve kıs
-  const firstSentence = clean.split(/[.!?]/)[0].trim();
-  const words = firstSentence.split(' ').filter(w => w.length > 2);
-  if (words.length >= 4) {
-    const line1 = words.slice(0, 3).join(' ');
-    const line2 = words.slice(3, 6).join(' ');
-    return line2 ? `${line1}\n${line2}` : line1;
-  }
-  return firstSentence.slice(0, 35) || 'The Right Job\nThe Right Talent';
-}
-
-/**
  * İçerikten 4 başlık seçeneği üretir (görsel overlay için).
  * Döner: { headline: string (en iyi), suggestions: string[] (alternatifler) }
  * language: 'tr' → Türkçe, diğer → İngilizce
@@ -283,14 +197,14 @@ async function generateHeadlineFromContent(
 Kurallar:
 - Her başlık maks. 2 satır, satır başına 2-4 kelime
 - YALNIZCA Türkçe, noktalama işareti yok, tırnak yok
-- Satır arası için gerçek yeni satır kullan (Enter)
+- Başlığın iki satırını JSON metni içinde \\n ile ayır
 - Her seçenek birbirinden farklı ton ve açıdan yaklaşsın:
   Seçenek 1: İçeriğin özünü en güçlü ifade eden (en iyi)
   Seçenek 2: Duygusal/ilham verici ton
   Seçenek 3: Eylem odaklı/CTA tonu
   Seçenek 4: Kısa ve çarpıcı (tek satır)
 - Yanıt formatı — SADECE geçerli JSON dizisi, başka hiçbir şey:
-["Başlık bir\nikinci satır", "Başlık iki", "Başlık üç\nalt satır", "Başlık dört"]
+["Başlık bir\\nikinci satır", "Başlık iki", "Başlık üç\\nalt satır", "Başlık dört"]
 
 İÇERİK (ilk 400 karakter):
 ${textContent.slice(0, 400)}`
@@ -299,7 +213,7 @@ ${textContent.slice(0, 400)}`
 Rules:
 - Each headline: max 2 lines, 2-4 words per line
 - English only, no punctuation, no quotes
-- Use real newline (Enter) to separate lines within a headline
+- Separate the two lines of a headline with \\n inside the JSON string
 - Each option should have a distinctly different angle:
   Option 1: Core message, strongest impact (best pick)
   Option 2: Emotional / inspirational tone
@@ -311,7 +225,7 @@ Rules:
 POST CONTENT (first 400 chars):
 ${textContent.slice(0, 400)}`;
 
-  const fallback = extractHeadlineLocal(textContent);
+  const fallback = localHeadline(textContent, language);
 
   // Başlık yalnızca içerik + dile bağlı. Aynı içerik için stil/konsept
   // denerken her seferinde yeniden üretmek boşuna çağrıydı.
@@ -332,27 +246,16 @@ ${textContent.slice(0, 400)}`;
     await recordLegacyAiUsage(data, LIGHT_TEXT_MODEL);
     const parts    = data?.candidates?.[0]?.content?.parts || [];
     const textPart = parts.find((p: GeminiPart) => p.text);
-    const raw      = (textPart?.text?.trim() || '').replace(/```json|```/g, '').trim();
-
-    // JSON dizisi parse et
-    const match = raw.match(/\[[\s\S]*\]/);
-    if (match) {
-      const arr: string[] = JSON.parse(match[0]);
-      if (Array.isArray(arr) && arr.length > 0) {
-        const normalized = arr.map(h => h.replace(/\\n/g, '\n').trim()).filter(Boolean);
-        const [headline, ...suggestions] = normalized;
-        const out = { headline: headline || fallback, suggestions };
-        HEADLINE_CACHE.set(cacheKey, out);
-        return out;
-      }
+    const [headline, ...suggestions] = headlineOptions(textPart?.text || '');
+    if (!headline) {
+      console.warn('[headline] yanıt okunamadı — hazır başlık kullanılıyor');
+      return { headline: fallback, suggestions: [] };
     }
-
-    // Fallback: ilk satırı başlık, geri kalanları öneri olarak al
-    const lines = raw.split('\n').map((l: string) => l.trim()).filter(Boolean);
-    const out = { headline: lines[0] || fallback, suggestions: lines.slice(1) };
-    if (lines.length) HEADLINE_CACHE.set(cacheKey, out);
+    const out = { headline, suggestions };
+    HEADLINE_CACHE.set(cacheKey, out);
     return out;
-  } catch {
+  } catch (error) {
+    console.warn(`[headline] istek tamamlanamadı (${error instanceof Error ? error.name : 'hata'}) — hazır başlık kullanılıyor`);
     return { headline: fallback, suggestions: [] };
   }
 }
@@ -403,14 +306,10 @@ ${textContent.slice(0, 500)}`;
     const textPart = parts.find((p: GeminiPart) => p.text);
     const raw      = (textPart?.text?.trim() || '').replace(/```json|```/g, '').trim();
 
-    const match = raw.match(/\[[\s\S]*\]/);
-    if (match) {
-      const arr: string[] = JSON.parse(match[0]);
-      const clean = arr.map(s => String(s).trim()).filter(Boolean);
-      if (clean.length) return { scene: clean[0], alternatives: clean.slice(1) };
-    }
-    // JSON gelmezse düz metni tek konsept olarak kullan
-    return raw ? { scene: raw, alternatives: [] } : { scene: '', alternatives: [] };
+    const value = parseModelJson(raw), clean = Array.isArray(value) ? value.map(s => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean) : [];
+    if (clean.length) return { scene: clean[0], alternatives: clean.slice(1) };
+    // JSON gelmezse düz metni tek konsept olarak kullan; yarım JSON kullanılmaz
+    return raw && !/^[[{]/.test(raw) ? { scene: raw, alternatives: [] } : { scene: '', alternatives: [] };
   } catch {
     return { scene: '', alternatives: [] };
   }
@@ -586,11 +485,10 @@ export async function POST(request: NextRequest) {
   // Adım 1a: Sahne + başlık belirleme
   // Öncelik: 1) Kullanıcı tarifi (userScene) → 2) İçerikten AI türet → 3) contentType varsayılanı
   let contentScene  = CONTENT_THEMES[contentType] || CONTENT_THEMES.ilan_ozeti;
-  let headline      = HEADLINES[contentType]       || 'The Right Job\nThe Right Talent';
+  const lang = language || 'en';
+  let headline      = readyHeadline(contentType, lang);
   let suggestions: string[] = [];
   let sceneSuggestions: string[] = [];
-
-  const lang = language || 'en';
 
   if (sceneInstruction && sceneInstruction.trim().length > 2) {
     // Talimat modu: mevcut sahneyi koruyarak revize et.
@@ -639,7 +537,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Sabit sayı yerine canlı istatistik ({SEAFARERS} yer tutucusu varsa)
-  ({ headline, suggestions } = await resolveStatTokens(headline, suggestions));
+  ({ headline, suggestions } = await resolveStatTokens(headline, suggestions, lang));
 
   // Sanat yönü: kullanıcı seçtiyse o, seçmediyse rastgele — "Yeniden Üret" çeşitlilik versin
   const direction = pickArtDirection(artDirection);

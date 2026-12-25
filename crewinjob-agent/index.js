@@ -481,7 +481,7 @@ async function seoMenu(apiData) {
     return;
   }
   const creds   = await loadCreds();
-  const jobStats = { jobs: apiData.jobs.total, seafarers: apiData.seafarers.total };
+  const jobStats = { jobs: apiData.jobs.active ?? apiData.jobs.total, seafarers: apiData.seafarers.total };
 
   console.log('\n' + bold('  ─── 🔍 Google SEO ──────────────────────────────'));
   console.log(`  ${cyan('a')}  Teknik SEO       ${gray('(Core Web Vitals, indexleme, crawl)')}`);

@@ -38,6 +38,27 @@ test('two persisted organizations have isolated project and member reads/writes'
   } finally { db.close(); }
 });
 
+test('a permission needs one read, and one project’s workspace does not read the user’s other projects', async () => {
+  const { db, repository, a, b } = await fixture();
+  try {
+    // The owner of Alpha also works in Beta, as an editor.
+    await db.prepare('INSERT INTO platform_memberships VALUES(?,?,?,?,1)').run(a.userId, b.organizationId, b.projectId, 'editor');
+    const both = await repository.workspaces(a.userId), plain = value => JSON.parse(JSON.stringify(value)); assert.equal(both.length, 2);
+    for (const tenant of [a, b]) assert.deepEqual(plain(await repository.workspace(a.userId, tenant.organizationId, tenant.projectId)), plain(both.find(item => item.project.id === tenant.projectId)), 'the same workspace either way');
+    assert.deepEqual(plain((await repository.workspace(a.userId, b.organizationId, b.projectId)).permissions), ['read', 'content.write', 'campaign.dispatch']);
+    const statements = [], prepare = db.prepare; db.prepare = sql => { statements.push(sql); return prepare.call(db, sql); };
+    const count = pattern => statements.filter(sql => pattern.test(sql)).length;
+    assert.equal(await repository.can(a.userId, a.organizationId, a.projectId, 'members.manage'), true); assert.equal(statements.length, 1);
+    statements.length = 0; await repository.workspace(a.userId, a.organizationId, a.projectId);
+    assert.equal(count(/FROM platform_memberships/), 1, 'eight permissions, one read'); assert.equal(count(/FROM platform_project_entitlements/), 1, 'only the asked project');
+    delete db.prepare;
+    await db.prepare('UPDATE platform_memberships SET active=0 WHERE user_id=? AND project_id=?').run(a.userId, b.projectId);
+    assert.equal(await repository.can(a.userId, b.organizationId, b.projectId, 'read'), false); assert.equal(await repository.workspace(a.userId, b.organizationId, b.projectId), null);
+    await db.prepare('UPDATE platform_users SET active=0 WHERE id=?').run(a.userId);
+    assert.equal(await repository.can(a.userId, a.organizationId, a.projectId, 'read'), false); assert.equal(await repository.workspace(a.userId, a.organizationId, a.projectId), null); assert.equal((await repository.workspaces(a.userId)).length, 0);
+  } finally { db.close(); }
+});
+
 const draft = id => ({ id, name: 'Same campaign name', status: 'draft', content: { text: 'Draft text' }, updatedAt: new Date().toISOString() });
 const scopedStore = (db, tenant) => new ProjectMarketingStore(db, { subject: tenant.userId, organizationId: tenant.organizationId, projectId: tenant.projectId });
 const scopedJobs = (db, tenant) => new ConnectionJobs(db, { subject: tenant.userId, organizationId: tenant.organizationId, projectId: tenant.projectId });

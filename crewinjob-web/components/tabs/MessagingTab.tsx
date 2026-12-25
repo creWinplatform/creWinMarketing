@@ -11,6 +11,7 @@ import Msg from '@/components/Msg';
 import { IYS_REASON_LABELS, IYS_SOURCE_LABELS, IYS_SOURCES, type IysGateReason } from '@/lib/platform/iys-types';
 import type { StatsResponse } from '@/lib/types';
 import { urlView } from '@/lib/url-view';
+import { addIys, sendInGroups, withoutDone, type CampaignTotals, type IysSendSummary } from '@/lib/email-campaign';
 
 type SubTab = 'whatsapp' | 'telegram_channel' | 'telegram_bot' | 'notify_wa' | 'notify_tg' | 'notify_email' | 'notify_job_match';
 
@@ -39,13 +40,6 @@ const WA_OPT_OUT_SOURCES = {
   team:  { labelTr: 'panelden',    labelEn: 'from the panel' },
   meta:  { labelTr: 'Meta bildirdi', labelEn: 'reported by Meta' },
 } as const;
-// ── E-postada İYS (lib/crewin-iys-email.ts): parça parça gönderimlerin İYS özetleri toplanır ─────
-type IysSendSummary = { mode: 'measure' | 'enforce'; skipped: number; wouldSkip: number; queued: number };
-const addIys = (acc: IysSendSummary | undefined, value: unknown): IysSendSummary | undefined => {
-  const item = value as Partial<IysSendSummary> | undefined;
-  if (!item || (item.mode !== 'measure' && item.mode !== 'enforce')) return acc;
-  return { mode: item.mode, skipped: (acc?.skipped || 0) + Number(item.skipped || 0), wouldSkip: (acc?.wouldSkip || 0) + Number(item.wouldSkip || 0), queued: (acc?.queued || 0) + Number(item.queued || 0) };
-};
 const WA_SKIPS: Record<WaSkipReason, { labelTr: string; labelEn: string }> = {
   no_consent: { labelTr: 'izin yok',  labelEn: 'no consent' },
   opted_out:  { labelTr: 'çıkmış',    labelEn: 'opted out' },
@@ -54,6 +48,7 @@ const WA_SKIPS: Record<WaSkipReason, { labelTr: string; labelEn: string }> = {
 };
 
 // ── E-posta re-aktivasyon ────────────────────────────────────────────────────
+const postJson = (url: string, body: unknown) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const EMAIL_BUCKETS = [
   { value: 'zero', labelTr: '🚫 Hiç Başlamamış (%0)',   labelEn: '🚫 Never started (0%)',   color: 'bg-red-500' },
   { value: 'low',   labelTr: '⚠️ Eksik Profil (%1–49)', labelEn: '⚠️ Incomplete profile (1–49%)', color: 'bg-amber-500' },
@@ -209,7 +204,7 @@ export default function MessagingTab({ stats }: Props) {
   const [emailRecipients, setEmailRecipients] = useState(''); // manuel yapıştırma (fallback)
   const [recipientDetails,setRecipientDetails]= useState<EmailRecipient[]>([]); // segmentten yüklenen — doluluk + son güncelleme
   const [minStaleDays,    setMinStaleDays]    = useState(0); // sadece X günden uzun süredir güncellenmeyenleri hedefle
-  const [emailSendResult, setEmailSendResult] = useState<{ sent?: number; failed?: number; success?: boolean; error?: string; iys?: IysSendSummary } | null>(null);
+  const [emailSendResult, setEmailSendResult] = useState<CampaignTotals | null>(null);
   const [emailSendLoading,setEmailSendLoading]= useState(false);
   const [emailSendProgress, setEmailSendProgress] = useState<{ done: number; total: number } | null>(null);
   const [segmentLoading,  setSegmentLoading]  = useState(false);
@@ -231,7 +226,7 @@ export default function MessagingTab({ stats }: Props) {
   const [jobMatchSegLoading,  setJobMatchSegLoading]  = useState(false);
   const [jobMatchSegProgress, setJobMatchSegProgress] = useState<{ loaded: number; total: number | null } | null>(null);
   const [jobMatchSegError,    setJobMatchSegError]    = useState('');
-  const [jobMatchSendResult,  setJobMatchSendResult]  = useState<{ sent?: number; failed?: number; success?: boolean; error?: string; iys?: IysSendSummary } | null>(null);
+  const [jobMatchSendResult,  setJobMatchSendResult]  = useState<CampaignTotals | null>(null);
   const [jobMatchSendLoading, setJobMatchSendLoading] = useState(false);
 
   const bucketCount = stats?.seafarers?.fillRateBuckets?.[emailBucket] ?? 0;
@@ -354,6 +349,7 @@ export default function MessagingTab({ stats }: Props) {
       const data = await res.json();
       if (data.error) throw new Error(data.error);
       setJobListings(data.jobs ?? []);
+      if (!data.jobs?.length) setJobListError(lang === 'tr' ? 'Yayında ilan bulunamadı.' : 'No published job postings found.');
     } catch (e: unknown) {
       setJobListError(e instanceof Error ? e.message : lang === 'tr' ? 'Hata oluştu' : 'An error occurred');
     } finally {
@@ -415,77 +411,38 @@ export default function MessagingTab({ stats }: Props) {
   const sendJobMatchCampaign = async () => {
     setJobMatchSendLoading(true);
     setJobMatchSendResult(null);
-    const CHUNK = 100; // Route başına max 100 alıcı gönder (timeout önlemi)
-    const included = jobMatchRecipients.filter(r => r.include);
-    const chunks: EmailRecipient[][] = [];
-    for (let i = 0; i < included.length; i += CHUNK) chunks.push(included.slice(i, i + CHUNK));
-    let totalSent = 0, totalFailed = 0, iys: IysSendSummary | undefined;
-    try {
-      for (const chunk of chunks) {
-        const recipients = chunk.map(r => ({
-          email:          r.email,
-          userId:         r.userId ?? null,
-          nationality:    r.nationality ?? null,  // dil kişi başı nationality'den otomatik çözülür
-          unsubscribeUrl: r.unsubscribeUrl ?? null,
-        }));
-        const res = await fetch('/api/messaging/email/send-job-match', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          // Her alıcı için: backend'den kişisel ilan + nationality'den dil belirlenir
-          body: JSON.stringify({ recipients, lang: jobMatchLang, campaign: `job-match-${jobMatchBucket}` }),
-        });
-        const data = await res.json();
-        if (data.error) throw new Error(data.error);
-        totalSent   += data.sent   ?? 0;
-        totalFailed += data.failed ?? 0;
-        iys = addIys(iys, data.iys);
-      }
-      const result = { sent: totalSent, failed: totalFailed, iys };
-      setJobMatchSendResult(result);
-      logActivity('email_sent', `${lang === 'tr' ? 'İş eşleşme maili gönderildi' : 'Job match email sent'} (${jobMatchBucket})`, `${totalSent} sent`);
-    } catch (e: unknown) {
-      setJobMatchSendResult({ error: e instanceof Error ? e.message : lang === 'tr' ? 'Hata oluştu' : 'An error occurred' });
-    } finally {
-      setJobMatchSendLoading(false);
-    }
+    // Route başına max 100 alıcı (timeout önlemi). Her alıcı için backend'den ilan listesi + nationality'den dil belirlenir.
+    const { done, ...result } = await sendInGroups(jobMatchRecipients.filter(r => r.include), 100, group => postJson('/api/messaging/email/send-job-match', {
+      recipients: group.map(r => ({ email: r.email, userId: r.userId ?? null, nationality: r.nationality ?? null, unsubscribeUrl: r.unsubscribeUrl ?? null })),
+      lang: jobMatchLang, campaign: `job-match-${jobMatchBucket}`,
+    }));
+    if (result.error) setJobMatchRecipients(withoutDone(done));
+    setJobMatchSendResult(result);
+    if (!result.error || result.sent) logActivity('email_sent', `${lang === 'tr' ? 'İş eşleşme maili gönderildi' : 'Job match email sent'} (${jobMatchBucket})`, `${result.sent} sent`);
+    setJobMatchSendLoading(false);
+  };
+
+  // Yarıda kalan gönderimden sonra e-posta gitmiş alıcılar seçimden (elle yazılan listede listeden) çıkar.
+  const dropMailed = (done: { email: string }[]) => {
+    const mailed = new Set(done.map(r => r.email));
+    setRecipientDetails(withoutDone(done));
+    setEmailRecipients(text => text.split('\n').filter(line => !mailed.has(line.trim())).join('\n'));
   };
 
   // Route istek başına en fazla 500 alıcı kabul eder → istemcide 200'lük parçalar halinde, ilerlemeyle gönder
   const sendEmailCampaign = async () => {
-    const CHUNK = 200;
     const recipients = effectiveRecipients;
     setEmailSendLoading(true);
     setEmailSendResult(null);
     setEmailSendProgress({ done: 0, total: recipients.length });
-    let totalSent = 0, totalFailed = 0, iys: IysSendSummary | undefined;
-    try {
-      for (let i = 0; i < recipients.length; i += CHUNK) {
-        const chunk = recipients.slice(i, i + CHUNK);
-        const res = await fetch('/api/messaging/email/send', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'broadcast', recipients: chunk, subject: emailSubject, html: emailHtml, campaign: `reactivation-${emailBucket}`, ctaPath: emailCtaPath || undefined }),
-        });
-        const data = await res.json();
-        if (!res.ok || data.error) {
-          const sentSoFar = lang === 'tr'
-            ? ` (${totalSent} gönderildi, ${recipients.length - i} alıcı gönderilmedi)`
-            : ` (${totalSent} sent, ${recipients.length - i} recipients not sent)`;
-          throw new Error(`${data.error || `HTTP ${res.status}`}${i > 0 ? sentSoFar : ''}`);
-        }
-        totalSent   += data.sent   ?? 0;
-        totalFailed += data.failed ?? 0;
-        iys = addIys(iys, data.iys);
-        setEmailSendProgress({ done: Math.min(i + CHUNK, recipients.length), total: recipients.length });
-      }
-      setEmailSendResult({ sent: totalSent, failed: totalFailed, iys });
-      logActivity('email_sent', `${lang === 'tr' ? 'E-posta kampanyası gönderildi' : 'Email campaign sent'} (${emailBucket})`, emailSubject);
-    } catch (e: unknown) {
-      setEmailSendResult({ sent: totalSent, failed: totalFailed, iys, error: e instanceof Error ? e.message : lang === 'tr' ? 'Hata oluştu' : 'An error occurred' });
-    } finally {
-      setEmailSendLoading(false);
-      setEmailSendProgress(null);
-    }
+    const { done, ...result } = await sendInGroups(recipients, 200,
+      group => postJson('/api/messaging/email/send', { mode: 'broadcast', recipients: group, subject: emailSubject, html: emailHtml, campaign: `reactivation-${emailBucket}`, ctaPath: emailCtaPath || undefined }),
+      count => setEmailSendProgress({ done: count, total: recipients.length }));
+    if (result.error) dropMailed(done);
+    setEmailSendResult(result);
+    if (!result.error || result.sent) logActivity('email_sent', `${lang === 'tr' ? 'E-posta kampanyası gönderildi' : 'Email campaign sent'} (${emailBucket})`, emailSubject);
+    setEmailSendLoading(false);
+    setEmailSendProgress(null);
   };
 
   // ── Dil bazlı toplu gönderim — her dil grubuna ayrı AI emaili üret + gönder ────
@@ -505,7 +462,7 @@ export default function MessagingTab({ stats }: Props) {
     setBatchLoading(true);
     setEmailSendResult(null);
 
-    let totalSent = 0, totalFailed = 0, iys: IysSendSummary | undefined;
+    const total: CampaignTotals = { sent: 0, failed: 0, withoutJobs: 0, left: 0 }, mailed: { email: string }[] = [];
 
     for (const [groupLang, groupRecipients] of Object.entries(groups)) {
       const l = groupLang as EmailLang;
@@ -526,38 +483,23 @@ export default function MessagingTab({ stats }: Props) {
         groupCtaPath = genData.ctaPath  ?? '';
       } catch (e) {
         setBatchProgress(prev => ({ ...prev!, [l]: { status: { error: e instanceof Error ? e.message : (lang === 'tr' ? 'AI içerik üretemedi' : "Couldn't generate the content") } } }));
+        total.left += groupRecipients!.length;
         continue;
       }
 
       // 2. Gruba gönder (100'lük parçalar halinde)
       setBatchProgress(prev => ({ ...prev!, [l]: { status: 'sending' } }));
-      const CHUNK = 100;
-      let groupSent = 0, groupFailed = 0;
-      try {
-        for (let i = 0; i < groupRecipients!.length; i += CHUNK) {
-          const chunk = groupRecipients!.slice(i, i + CHUNK);
-          const res   = await fetch('/api/messaging/email/send', {
-            method:  'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode: 'broadcast', recipients: chunk, subject, html, campaign: `reactivation-${emailBucket}`, ctaPath: groupCtaPath || undefined }),
-          });
-          const data = await res.json();
-          if (data.error) throw new Error(data.error);
-          groupSent   += data.sent   ?? 0;
-          groupFailed += data.failed ?? 0;
-          iys = addIys(iys, data.iys);
-        }
-        totalSent   += groupSent;
-        totalFailed += groupFailed;
-        setBatchProgress(prev => ({ ...prev!, [l]: { status: 'done', sent: groupSent, failed: groupFailed } }));
-      } catch (e) {
-        setBatchProgress(prev => ({ ...prev!, [l]: { status: { error: e instanceof Error ? e.message : (lang === 'tr' ? 'Gönderim başarısız' : 'Send failed') } } }));
-      }
+      const { done, ...result } = await sendInGroups(groupRecipients!, 100,
+        group => postJson('/api/messaging/email/send', { mode: 'broadcast', recipients: group, subject, html, campaign: `reactivation-${emailBucket}`, ctaPath: groupCtaPath || undefined }));
+      total.sent += result.sent; total.failed += result.failed; total.left += result.left; total.iys = addIys(total.iys, result.iys);
+      mailed.push(...done);
+      setBatchProgress(prev => ({ ...prev!, [l]: result.error ? { status: { error: result.error } } : { status: 'done', sent: result.sent, failed: result.failed } }));
     }
 
     setBatchLoading(false);
-    setEmailSendResult({ sent: totalSent, failed: totalFailed, iys });
-    logActivity('email_sent', `${lang === 'tr' ? 'Dil bazlı toplu e-posta gönderildi' : 'Language-based batch email sent'} (${emailBucket})`, `${totalSent} sent`);
+    if (total.left) dropMailed(mailed);
+    setEmailSendResult(total);
+    if (!total.left || total.sent) logActivity('email_sent', `${lang === 'tr' ? 'Dil bazlı toplu e-posta gönderildi' : 'Language-based batch email sent'} (${emailBucket})`, `${total.sent} sent`);
   };
 
   // ── Send state ──────────────────────────────────────────────────
@@ -1577,12 +1519,12 @@ export default function MessagingTab({ stats }: Props) {
         {/* Send job match email button */}
         {subTab === 'notify_job_match' && (
           <div className="mt-auto space-y-2">
-            {/* Kişiselleştirilmiş gönderim notu */}
+            {/* Gönderim notu */}
             {jobMatchRecipients.filter(r => r.include).length > 0 && !jobMatchSendLoading && (
               <p className="text-xs text-teal-700 dark:text-teal-400 text-center">
-                🎯 {lang === 'tr'
-                  ? 'Her seafarer kendi profiline uygun ilanlarla kişisel mail alır'
-                  : 'Each seafarer gets a personal email with job postings that match their profile'}
+                ✉️ {lang === 'tr'
+                  ? 'Her alıcıya en yeni 6 ilan kendi dilinde gider; ilanlar profile göre seçilmez'
+                  : "Each recipient gets the 6 newest job postings in their own language; they aren't picked by profile"}
               </p>
             )}
             <button
@@ -1668,7 +1610,7 @@ export default function MessagingTab({ stats }: Props) {
                   🌍 {lang === 'tr' ? 'Dil Bazlı Gönderim' : 'Sending by language group'}
                   {batchLoading
                     ? <span className="font-normal text-indigo-500">&nbsp;— {lang === 'tr' ? 'devam ediyor…' : 'in progress…'}</span>
-                    : <span className="font-normal text-indigo-500">&nbsp;— {lang === 'tr' ? 'tamamlandı' : 'complete'}</span>}
+                    : <span className="font-normal text-indigo-500">&nbsp;— {Object.values(batchProgress).some(({ status }) => typeof status === 'object') ? (lang === 'tr' ? 'yarıda kaldı' : 'stopped part-way') : (lang === 'tr' ? 'tamamlandı' : 'complete')}</span>}
                 </p>
                 <div className="flex flex-col gap-1.5">
                   {Object.entries(batchProgress).map(([l, state]) => {
@@ -1717,39 +1659,7 @@ export default function MessagingTab({ stats }: Props) {
               </div>
             )}
 
-            {emailSendResult && !emailSendLoading && (
-              <div className={`rounded-xl p-5 border ${
-                emailSendResult.error
-                  ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-700'
-                  : 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-700'
-              }`}>
-                {emailSendResult.error ? (
-                  <div role="alert" className="flex gap-2 items-start text-red-700 dark:text-red-300">
-                    <span className="text-lg" aria-hidden="true">❌</span>
-                    <div>
-                      <p className="font-semibold text-sm">{lang === 'tr' ? 'Gönderim başarısız' : 'Send failed'}</p>
-                      <p className="text-xs mt-1 opacity-80"><Msg text={emailSendResult.error} /></p>
-                    </div>
-                  </div>
-                ) : (
-                  <div role="status" className="flex gap-2 items-start text-green-700 dark:text-green-300">
-                    <span className="text-lg" aria-hidden="true">✅</span>
-                    <div>
-                      <p className="font-semibold text-sm">{lang === 'tr' ? 'Gönderim tamamlandı' : 'Send complete'}</p>
-                      {emailSendResult.sent !== undefined && (
-                        <div className="mt-2 flex gap-4 text-xs">
-                          <span>✓ {lang === 'tr' ? 'Gönderilen' : 'Sent'}: <strong>{emailSendResult.sent.toLocaleString(locale)}</strong></span>
-                          {(emailSendResult.failed ?? 0) > 0 && (
-                            <span className="text-amber-600 dark:text-amber-400">✗ {lang === 'tr' ? 'Başarısız' : 'Failed'}: <strong>{(emailSendResult.failed ?? 0).toLocaleString(locale)}</strong></span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-                <IysEmailLine iys={emailSendResult.iys} lang={lang} locale={locale} />
-              </div>
-            )}
+            {emailSendResult && !emailSendLoading && <CampaignResult result={emailSendResult} lang={lang} locale={locale} />}
           </div>
         )}
 
@@ -1799,39 +1709,7 @@ export default function MessagingTab({ stats }: Props) {
               </div>
             )}
 
-            {jobMatchSendResult && !jobMatchSendLoading && (
-              <div className={`rounded-xl p-5 border ${
-                jobMatchSendResult.error
-                  ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-700'
-                  : 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-700'
-              }`}>
-                {jobMatchSendResult.error ? (
-                  <div role="alert" className="flex gap-2 items-start text-red-700 dark:text-red-300">
-                    <span className="text-lg" aria-hidden="true">❌</span>
-                    <div>
-                      <p className="font-semibold text-sm">{lang === 'tr' ? 'Gönderim başarısız' : 'Send failed'}</p>
-                      <p className="text-xs mt-1 opacity-80"><Msg text={jobMatchSendResult.error} /></p>
-                    </div>
-                  </div>
-                ) : (
-                  <div role="status" className="flex gap-2 items-start text-green-700 dark:text-green-300">
-                    <span className="text-lg" aria-hidden="true">✅</span>
-                    <div>
-                      <p className="font-semibold text-sm">{lang === 'tr' ? 'Gönderim tamamlandı' : 'Send complete'}</p>
-                      {jobMatchSendResult.sent !== undefined && (
-                        <div className="mt-2 flex gap-4 text-xs">
-                          <span>✓ {lang === 'tr' ? 'Gönderilen' : 'Sent'}: <strong>{jobMatchSendResult.sent.toLocaleString(locale)}</strong></span>
-                          {(jobMatchSendResult.failed ?? 0) > 0 && (
-                            <span className="text-amber-600 dark:text-amber-400">✗ {lang === 'tr' ? 'Başarısız' : 'Failed'}: <strong>{(jobMatchSendResult.failed ?? 0).toLocaleString(locale)}</strong></span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-                <IysEmailLine iys={jobMatchSendResult.iys} lang={lang} locale={locale} />
-              </div>
-            )}
+            {jobMatchSendResult && !jobMatchSendLoading && <CampaignResult result={jobMatchSendResult} lang={lang} locale={locale} />}
           </div>
         )}
 
@@ -1910,7 +1788,7 @@ export default function MessagingTab({ stats }: Props) {
               }`}>
                 {sendResult.error ? (
                   <div role="alert" className="flex gap-2 items-start text-red-700 dark:text-red-300">
-                    <span className="text-lg" aria-hidden="true">❌</span>
+                    <span className="text-lg shrink-0" aria-hidden="true">❌</span>
                     <div>
                       <p className="font-semibold text-sm">{lang === 'tr' ? 'Gönderim başarısız' : 'Send failed'}</p>
                       <p className="text-xs mt-1 opacity-80"><Msg text={sendResult.error} /></p>
@@ -1918,7 +1796,7 @@ export default function MessagingTab({ stats }: Props) {
                   </div>
                 ) : (
                   <div role="status" className="flex gap-2 items-start text-green-700 dark:text-green-300">
-                    <span className="text-lg" aria-hidden="true">✅</span>
+                    <span className="text-lg shrink-0" aria-hidden="true">✅</span>
                     <div>
                       <p className="font-semibold text-sm">{lang === 'tr' ? 'Gönderim tamamlandı' : 'Send complete'}</p>
                       {sendResult.sent !== undefined && (
@@ -1970,6 +1848,31 @@ export default function MessagingTab({ stats }: Props) {
 }
 
 const selectClass = 'w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2.5 text-sm bg-white dark:bg-slate-700 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-ocean focus:border-ocean placeholder:text-slate-500 dark:placeholder:text-slate-500';
+
+// How an email campaign ended: complete, not started, or stopped part-way with the numbers of both sides.
+function CampaignResult({ result, lang, locale }: { result: CampaignTotals; lang: string; locale: string }) {
+  const tr = lang === 'tr', stopped = result.left > 0;
+  const numbers: [string, number][] = [[tr ? '✗ Başarısız' : '✗ Failed', result.failed], [tr ? 'İlan bulunamadığı için atlanan' : 'Skipped, no job postings', result.withoutJobs], [tr ? 'Kalan' : 'Left', result.left]];
+  return (
+    <div className={`rounded-xl p-5 border ${stopped ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-700' : 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-700'}`}>
+      <div role={stopped ? 'alert' : 'status'} className={`flex gap-2 items-start ${stopped ? 'text-red-700 dark:text-red-300' : 'text-green-700 dark:text-green-300'}`}>
+        <span className="text-lg shrink-0" aria-hidden="true">{stopped ? '❌' : '✅'}</span>
+        <div>
+          <p className="font-semibold text-sm">{!stopped ? (tr ? 'Gönderim tamamlandı' : 'Send complete') : result.sent ? (tr ? 'Gönderim yarıda kaldı' : 'The send stopped part-way') : (tr ? 'Gönderim başarısız' : 'Send failed')}</p>
+          {result.error && <p className="text-xs mt-1 opacity-80"><Msg text={result.error} /></p>}
+          {(!stopped || result.sent > 0) && (
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+              <span>✓ {tr ? 'Gönderilen' : 'Sent'}: <strong>{result.sent.toLocaleString(locale)}</strong></span>
+              {numbers.filter(([, count]) => count > 0).map(([label, count]) => <span key={label} className="text-amber-700 dark:text-amber-400">{label}: <strong>{count.toLocaleString(locale)}</strong></span>)}
+            </div>
+          )}
+          {stopped && result.sent > 0 && <p className="text-xs mt-2">{tr ? 'Yalnız kalan alıcılar seçili; yeniden gönderince onlarla devam eder.' : 'Only the recipients that are left stay selected; sending again continues with them.'}</p>}
+        </div>
+      </div>
+      <IysEmailLine iys={result.iys} lang={lang} locale={locale} />
+    </div>
+  );
+}
 
 // What İYS did (enforce) or would have done (measure) in an email send.
 function IysEmailLine({ iys, lang, locale }: { iys?: IysSendSummary; lang: string; locale: string }) {

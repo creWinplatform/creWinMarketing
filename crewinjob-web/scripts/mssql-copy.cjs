@@ -167,7 +167,7 @@ async function verify(pool, source) {
     } finally { await pool.close(); }
   } finally {
     source.db.close();
-    fs.rmSync(source.file, { force: true });
+    for (const end of ['', '-shm', '-wal']) fs.rmSync(source.file + end, { force: true });
   }
   log(`Done in ${((Date.now() - started) / 1000).toFixed(1)} s.`);
 })().catch(error => { console.error(`${error.name}: ${error.message}`); process.exit(1); });

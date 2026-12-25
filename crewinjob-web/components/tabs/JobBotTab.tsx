@@ -5,6 +5,7 @@ import { useLang } from '@/lib/lang';
 import { localeTag } from '@/lib/i18n/shared';
 import Msg from '@/components/Msg';
 import { urlView } from '@/lib/url-view';
+import { aiFormFields, applyAiJob, jobsFromAi, type AiFill, type AiJob } from '@/lib/job-bot-form';
 
 // ── Sabit lookup veriler (crewinjob API'sinden alınmış) ──────────────────────
 const SHIP_TYPES = [
@@ -262,6 +263,11 @@ export default function JobBotTab() {
   const [subTab, setSubTab]  = useState<'create' | 'queue' | 'history'>(() => urlView(['create', 'queue', 'history'] as const, 'create'));
   const [form,    setForm]    = useState<JobForm>(EMPTY_FORM);
   const [aiLoad,  setAiLoad]  = useState(false);
+  const [aiJobs,  setAiJobs]  = useState<AiJob[]>([]);      // metinde bulunan ilanlar
+  const [aiPick,  setAiPick]  = useState(-1);               // formdaki ilan
+  const aiFill                = useRef<AiFill<JobForm> | null>(null); // AI'nın son yazdığı alanlar: iki ilan karışmasın
+  const latestForm            = useRef(form);               // AI cevap verene kadar form değişmiş olabilir
+  useEffect(() => { latestForm.current = form; }, [form]);
   const aiTextRef             = useRef<HTMLTextAreaElement>(null);
   const [positions,  setPositions]  = useState<PosOption[]>([]);
   const [posLoad,    setPosLoad]    = useState(false);
@@ -360,43 +366,12 @@ export default function JobBotTab() {
   const compOptions  = companies.map(c => ({ id: c.id, label: c.name, sub: c.country || undefined }));
 
   // ── AI sonucunu forma uygula (parse + generate ortak) ─────────────────────
-  const applyAiResult = (d: Record<string, string | number | null>) => {
-    // Pozisyon eşleştir
-    const posOpt = posOptions.length > 0
-      ? posOptions.find(o => o.label.toLowerCase() === String(d.positionName || '').toLowerCase()) ||
-        posOptions.find(o => o.label.toLowerCase().includes(String(d.positionName || '').toLowerCase())) ||
-        posOptions.find(o => String(d.positionName || '').toLowerCase().includes(o.label.toLowerCase()))
-      : undefined;
-
-    const shipOpt = matchOption(String(d.shipType || ''), SHIP_TYPES);
-    const ctOpt   = CONTRACT_TYPES.find(c => c.name === d.contractType);
-    const curOpt  = CURRENCIES.find(c => c.name === d.currency);
-    const cntOpt  = ALL_COUNTRIES.find(c =>
-      c.name.toLowerCase() === String(d.country || '').toLowerCase() ||
-      c.tr?.toLowerCase() === String(d.country || '').toLowerCase() ||
-      c.name.toLowerCase().includes(String(d.country || '').toLowerCase())
-    );
-
-    setForm(f => ({
-      ...f,
-      positionId:      posOpt?.id    ?? f.positionId,
-      positionText:    posOpt?.label ?? String(d.positionName || f.positionText),
-      shipTypeId:      shipOpt?.id   ?? f.shipTypeId,
-      shipTypeText:    shipOpt?.name ?? String(d.shipType || f.shipTypeText),
-      countryId:       cntOpt?.id    ?? f.countryId,
-      countryText:     cntOpt?.name  ?? String(d.country || f.countryText),
-      contractTypeId:  ctOpt?.id     ?? f.contractTypeId,
-      contractTypeText: ctOpt?.name  ?? String(d.contractType || f.contractTypeText),
-      currencyId:      curOpt?.id    ?? f.currencyId,
-      currencyText:    curOpt?.name  ?? String(d.currency || f.currencyText),
-      minPrice:        d.minPrice    != null ? String(d.minPrice) : f.minPrice,
-      maxPrice:        d.maxPrice    != null ? String(d.maxPrice) : f.maxPrice,
-      email:           String(d.email        || f.email),
-      explanation:     String(d.explanation  || f.explanation),
-      startDate:       String(d.startDate    || f.startDate),
-      expirationDate:  String(d.expirationDate || f.expirationDate),
-    }));
+  const applyAiResult = (jobs: AiJob[], index: number) => {
+    const next = applyAiJob<JobForm>(latestForm.current, aiFormFields(jobs[index], { positions, shipTypes: SHIP_TYPES, countries: ALL_COUNTRIES, contractTypes: CONTRACT_TYPES, currencies: CURRENCIES }), aiFill.current);
+    aiFill.current = next.fill; setForm(next.form);
+    setAiPick(index);
   };
+  const resetForm = (next: JobForm = EMPTY_FORM) => { aiFill.current = null; setAiPick(-1); setForm(next); };
 
   // ── AI ile Doldur — metin varsa parse, boşsa sıfırdan üret ────────────────
   const handleAiParse = async () => {
@@ -415,7 +390,9 @@ export default function JobBotTab() {
       const data = await res.json();
       if (!data.ok) { showMsg(data.message || t('AI işlemi başarısız', 'AI operation failed'), false); return; }
 
-      applyAiResult(data.data as Record<string, string | number | null>);
+      const jobs = jobsFromAi(data.data); setAiJobs(jobs);
+      if (!jobs.length) { showMsg(t('Bu metinde iş ilanı bulunamadı; form değişmedi.', 'No job posting was found in this text; the form is unchanged.'), false); return; }
+      applyAiResult(jobs, 0);
 
       if (aiTextRef.current) aiTextRef.current.value = '';
       showMsg(generateMode
@@ -488,7 +465,7 @@ export default function JobBotTab() {
         body: JSON.stringify({ action: 'create_direct', jobData: formToJobData() }),
       });
       const data = await res.json();
-      if (data.ok) { setForm(EMPTY_FORM); showMsg(t('🎉 İlan crewinjob.com\'a yayınlandı!', '🎉 Job posting published to crewinjob.com!'), true, data.ilanUrl || null); }
+      if (data.ok) { resetForm(); showMsg(t('🎉 İlan crewinjob.com\'a yayınlandı!', '🎉 Job posting published to crewinjob.com!'), true, data.ilanUrl || null); }
       else showMsg(data.message || t('API hatası', 'API error'), false);
     } catch { showMsg(t('Bağlantı hatası', 'Connection error'), false); }
     setBusy(null);
@@ -504,7 +481,7 @@ export default function JobBotTab() {
         body: JSON.stringify({ action: 'add_to_queue', jobData: formToJobData(), source: 'manual' }),
       });
       const data = await res.json();
-      if (data.ok) { setForm(EMPTY_FORM); await loadQueue(); setSubTab('queue'); showMsg(t('✅ Kuyruğa eklendi', '✅ Added to queue')); }
+      if (data.ok) { resetForm(); await loadQueue(); setSubTab('queue'); showMsg(t('✅ Kuyruğa eklendi', '✅ Added to queue')); }
       else showMsg(data.message || t('Hata', 'Error'), false);
     } catch { showMsg(t('Bağlantı hatası', 'Connection error'), false); }
     setBusy(null);
@@ -539,7 +516,7 @@ export default function JobBotTab() {
 
   const handleEdit = (item: QueueItem) => {
     const d = item.data as Record<string, unknown>;
-    setForm({
+    resetForm({
       positionId:      (d.positionId as number)     ?? null,
       positionText:    (d._positionName as string)  || '',
       shipTypeId:      (d.shipTypeId as number)     ?? null,
@@ -579,7 +556,7 @@ export default function JobBotTab() {
         body: JSON.stringify({ action: 'update', id: editId, jobData: formToJobData() }),
       });
       const data = await res.json();
-      if (data.ok) { setForm(EMPTY_FORM); setEditId(null); await loadQueue(); showMsg(t('Güncellendi', 'Updated')); }
+      if (data.ok) { resetForm(); setEditId(null); await loadQueue(); showMsg(t('Güncellendi', 'Updated')); }
       else showMsg(data.message || t('Hata', 'Error'), false);
     } catch { showMsg(t('Bağlantı hatası', 'Connection error'), false); }
     setBusy(null);
@@ -662,7 +639,7 @@ export default function JobBotTab() {
           {editId && (
             <div className="flex items-center gap-3 bg-blue-50 border border-blue-200 rounded-lg px-4 py-2 text-sm text-blue-700 dark:bg-blue-900/30 dark:border-blue-800 dark:text-blue-300">
               <span aria-hidden="true">✏️ </span>{t('Kuyruk öğesi düzenleniyor', 'Editing queue item')}
-              <button onClick={() => { setForm(EMPTY_FORM); setEditId(null); }} className="ml-auto underline text-blue-500 dark:text-blue-400">{t('İptal', 'Cancel')}</button>
+              <button onClick={() => { resetForm(); setEditId(null); }} className="ml-auto underline text-blue-500 dark:text-blue-400">{t('İptal', 'Cancel')}</button>
             </div>
           )}
 
@@ -700,6 +677,17 @@ export default function JobBotTab() {
                 </>
               ) : t('✨ AI ile Doldur / Üret', '✨ Fill / Generate with AI')}
             </button>
+            {aiJobs.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-gray-700 dark:text-slate-200" role="group" aria-label={t('Metindeki ilanlar', 'Job postings in the text')}>
+                <span>{t(`Metinde ${aiJobs.length} ilan var; forma almak için seçin:`, `The text has ${aiJobs.length} job postings; choose one for the form:`)}</span>
+                {aiJobs.map((job, i) => (
+                  <button key={i} type="button" aria-pressed={i === aiPick} onClick={() => applyAiResult(aiJobs, i)}
+                    className={`px-2.5 py-1 rounded-full border font-semibold ${i === aiPick ? 'bg-purple-600 border-purple-600 text-white' : 'bg-white border-purple-200 text-purple-700 dark:bg-slate-800 dark:border-purple-800 dark:text-purple-300'}`}>
+                    {i + 1}. {String(job._positionName || job.positionName || t('Pozisyon yok', 'No position'))}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* ── Form ───────────────────────────────────────────────────── */}
@@ -961,7 +949,7 @@ export default function JobBotTab() {
                   <button onClick={handleUpdateQueue} disabled={busy === 'update'} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold disabled:opacity-50">
                     {busy === 'update' ? t('Kaydediliyor…', 'Saving…') : t('💾 Kuyruğu Güncelle', '💾 Update queue item')}
                   </button>
-                  <button onClick={() => { setForm(EMPTY_FORM); setEditId(null); }} className="px-5 py-2.5 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg text-sm font-semibold dark:bg-slate-600 dark:text-slate-200">
+                  <button onClick={() => { resetForm(); setEditId(null); }} className="px-5 py-2.5 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg text-sm font-semibold dark:bg-slate-600 dark:text-slate-200">
                     {t('İptal', 'Cancel')}
                   </button>
                 </>
@@ -973,7 +961,7 @@ export default function JobBotTab() {
                   <button onClick={handleAddQueue} disabled={!!busy} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold disabled:opacity-50">
                     {busy === 'queue' ? t('Ekleniyor…', 'Adding…') : t('📥 Kuyruğa Ekle', '📥 Add to queue')}
                   </button>
-                  <button onClick={() => setForm(EMPTY_FORM)} className="px-5 py-2.5 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg text-sm font-semibold dark:bg-slate-600 dark:text-slate-200">
+                  <button onClick={() => resetForm()} className="px-5 py-2.5 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg text-sm font-semibold dark:bg-slate-600 dark:text-slate-200">
                     {t('Temizle', 'Clear')}
                   </button>
                 </>

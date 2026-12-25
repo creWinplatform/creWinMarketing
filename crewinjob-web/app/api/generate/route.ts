@@ -7,11 +7,8 @@ import { gscConfigured, createGscClient } from '@/lib/gsc';
 // Next 14 route içindeki fetch'leri (agent modülleri dahil) veri önbelleğine alabilir → bayat login token'ı; kapat.
 export const fetchCache = 'force-no-store';
 
-// Process-level cache — api.js'deki cache ile aynı TTL (90 sn)
-// api.js'in require cache'i atlandığında bile bu devreye girer
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let _cachedData: any = null;
-let _cacheExpiry = 0;
+// Bu metinler platform sayılarını doğrudan yazar. Crewin yanıt vermezse "0 aktif ilan" diye paylaşılacak metin üretilmez.
+const WRITES_TOTALS = ['blog', 'registration', 'tiktok_cta', 'retention', 'reactivation_email'];
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
@@ -19,12 +16,10 @@ export async function POST(request: NextRequest) {
 
   try {
     const api = agentModule('modules/api.js');
-    // Process-level cache: 90 sn boyunca api.crewin.org çağrısı tekrar yapılmaz
-    if (!_cachedData || Date.now() > _cacheExpiry) {
-      _cachedData  = await api.fetchAllData();
-      _cacheExpiry = Date.now() + 90_000;
+    const data = await api.fetchAllData(); // api.js gerçek veriyi 90 sn saklar
+    if ((WRITES_TOTALS.includes(type) || (type === 'social' && !params.customPrompt)) && !(Number(data.stats?.seafarers) > 0 && Number(data.stats?.jobs) > 0)) {
+      return NextResponse.json({ error: 'Crewin’den güncel sayılar alınamadı. Yanlış rakam yazmamak için metin üretilmedi; biraz sonra tekrar deneyin.' }, { status: 502 });
     }
-    const data = _cachedData;
     let content: string;
 
     switch (type) {
@@ -42,17 +37,17 @@ export async function POST(request: NextRequest) {
         const topicData = params.topic
           ? { topic: params.topic, keyword: params.topic.toLowerCase(), priority: 'manual' }
           : blog.MONTHLY_BLOG_TOPICS[0];
-        content = await blog.generateBlogArticle(topicData, data.stats, params.language);
+        content = await blog.generateBlogArticle(topicData, data.stats, params.language, textModel);
         break;
       }
       case 'registration': {
         const growth = agentModule('modules/seafarer-growth.js');
-        content = await growth.generateRegistrationContent(params.platform, data.stats, params.language);
+        content = await growth.generateRegistrationContent(params.platform, data.stats, params.language, textModel);
         break;
       }
       case 'tiktok_cta': {
         const growth = agentModule('modules/seafarer-growth.js');
-        content = await growth.generateRegistrationTikTok(params.scriptType, data.stats, params.language);
+        content = await growth.generateRegistrationTikTok(params.scriptType, data.stats, params.language, textModel);
         break;
       }
       case 'retention': {
@@ -62,14 +57,14 @@ export async function POST(request: NextRequest) {
         if (!seg) {
           return NextResponse.json({ error: 'Crewin eksik profil segmenti döndürmedi; içerik için tahmini segment üretilmedi.' }, { status: 422 });
         }
-        content = await ret.generateRetentionContent(seg, data.stats, params.language);
+        content = await ret.generateRetentionContent(seg, data.stats, params.language, textModel);
         break;
       }
       case 'reactivation_email': {
         const ret = agentModule('modules/retention.js');
         const bucket = (params.bucket as 'zero' | 'low' | 'mid') ?? 'zero';
         const bucketCount = (data.seafarers?.fillRateBuckets?.[bucket] as number | undefined) ?? 0;
-        const result = await ret.generateReactivationEmail(bucket, { count: bucketCount }, data.stats, params.language);
+        const result = await ret.generateReactivationEmail(bucket, { count: bucketCount }, data.stats, params.language, textModel);
         return NextResponse.json(result);
       }
       case 'seo_job': {
@@ -83,13 +78,11 @@ export async function POST(request: NextRequest) {
           id: null,
           title: params.jobTitle || 'Chief Officer',
           vesselType: params.vesselType || 'Bulk Carrier',
-          salary: '$5,000–7,000/mo',
-          location: 'Worldwide',
         };
         const targetKeyword = typeof params.targetKeyword === 'string' && params.targetKeyword.trim()
           ? params.targetKeyword.trim()
           : undefined;
-        const result = await seoMod.generateJobSEO(job, params.language, targetKeyword);
+        const result = await seoMod.generateJobSEO(job, params.language, targetKeyword, textModel);
         // Nesneyi okunabilir Markdown formatına çevir
         if (typeof result === 'string') {
           content = result;
@@ -204,7 +197,7 @@ Kısa, özlü ve aksiyon odaklı yaz. Bullet point kullan.` : `Please analyze in
 Be concise and action-focused. Use bullet points.`}`;
 
         const client = agentModule('ai-client.js');
-        const res = await client.messages.create({ messages: [{ role: 'user', content: prompt }] });
+        const res = await client.messages.create({ model: textModel, messages: [{ role: 'user', content: prompt }] });
         content = res.content[0].text;
         break;
       }

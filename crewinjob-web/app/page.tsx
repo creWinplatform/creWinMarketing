@@ -231,7 +231,7 @@ export default function Home() {
                       tr ? 'Son 7 gün kayıt' : 'Registrations / 7d',
                       stats.seafarers?.newThisWeek,
                     ],
-                    [tr ? 'İlanlar' : 'Jobs', stats.jobs?.total],
+                    [tr ? 'İlanlar' : 'Jobs', stats.jobs?.active ?? stats.jobs?.total],
                     [tr ? 'Firmalar' : 'Companies', stats.jobs?.companies],
                   ].map(([label, value]) => (
                     <div className="studio-stat" key={String(label)}>

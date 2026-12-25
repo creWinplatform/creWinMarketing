@@ -133,3 +133,37 @@ test('every call has an output cap, and json asks for JSON', async () => {
   });
   assert.equal(ai.resolveModel('gemini-3.8-flash'), 'gemini-3.8-flash', 'the strong model stays available when picked');
 });
+
+// 25 Aralık 2026: Türkçe blogun son paragrafına Tamilce, bir LinkedIn metnine Çince tek kelime karıştı.
+test('a stray word from another script: only its line is written again, with one small request', async () => {
+  const text = 'Giriş paragrafı.\n\nBelgelerini tamamla, şirketlerin radarஇந்நிலையில் yerini al.\n\nSon.', right = 'Belgelerini tamamla, şirketlerin radarında yerini al.';
+  await withFetch((call, n) => geminiOk(n === 1 ? text : right), async (calls) => {
+    assert.equal(await ai.generateWithRetry('Bir yazı yaz'), `Giriş paragrafı.\n\n${right}\n\nSon.`);
+    assert.equal(calls.length, 2);
+    assert.ok(!JSON.stringify(calls[1].body).includes('Giriş paragrafı'), 'the whole text is not paid again');
+  });
+  // The repair fails, or answers with something else: the piece is removed, the rest stays.
+  for (const second of [() => geminiError(500, 'internal'), () => geminiOk('şirketlerin radarஇ'), () => geminiOk('Here is the line:\nx')]) await withFetch((call, n) => (n === 1 ? geminiOk(text) : second()), async () => {
+    assert.equal(await ai.generateWithRetry('Bir yazı yaz'), text.replace('இந்நிலையில்', ''));
+  });
+});
+
+test('foreign words that were asked for or came with the request stay, without another request', async () => {
+  const keywords = 'Anahtar kelimeler: "работа в море", "вакансии"';
+  await withFetch(() => geminiOk(keywords), async (calls) => {
+    assert.equal(await ai.generateWithRetry('Rusça anahtar kelimeler öner'), keywords);
+    assert.equal(calls.length, 1);
+  });
+  await withFetch(() => geminiOk('{"company":"Совкомфлот"}'), async (calls) => {
+    assert.equal((await ai.messages.create({ json: true, messages: [{ role: 'user', content: 'İlan: Совкомфлот, 3/O' }] })).content[0].text, '{"company":"Совкомфлот"}');
+    assert.equal(calls.length, 1);
+  });
+  await withFetch(() => geminiOk('{"title":"Yeni 毕业生ilan"}'), async (calls) => {
+    assert.equal((await ai.messages.create({ json: true, messages: [{ role: 'user', content: 'Başlık yaz' }] })).content[0].text, '{"title":"Yeni ilan"}');
+    assert.equal(calls.length, 1, 'JSON is only cleaned');
+  });
+  await withFetch(() => geminiOk('Emoji ⚓️, kalın 𝗖𝗿𝗲𝘄𝗶𝗻, i̇ ve µ kalır'), async (calls) => {
+    assert.equal(await ai.generateWithRetry('x'), 'Emoji ⚓️, kalın 𝗖𝗿𝗲𝘄𝗶𝗻, i̇ ve µ kalır');
+    assert.equal(calls.length, 1);
+  });
+});

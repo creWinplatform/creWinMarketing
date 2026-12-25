@@ -122,6 +122,30 @@ test('fetchAllData: some calls succeeding → isRealData true, partial flag', as
   });
 });
 
+// 25 Aralık 2026: toplam ilan ucu 1023 (yayından kalkanlar dahil), sitenin kendi listesi 893 dönüyordu; metinler 1023 yazıyordu.
+test('fetchAllData: active jobs are the ones listed on the site, not the total with closed jobs', async () => {
+  const answers = { 'Ilan/GetTotalCountOfIlan': 1023, 'Ilan/GetAll': { totalCount: 893, items: [{}] }, 'GemiAdamiGenel/GetTotalCountOfGemiAdamiGenel': 11145 };
+  const run = async (known) => {
+    const api = loadApi({ CREWINJOB_API_KEY: 'static-key' });
+    let data;
+    await withFetch((url) => {
+      const name = new URL(url).pathname.replace('/api/services/app/', '');
+      return name in known ? jsonResponse(200, { result: known[name] }) : jsonResponse(404, {});
+    }, async () => { data = await api.fetchAllData(); });
+    return data;
+  };
+  const data = await run(answers);
+  assert.equal(data.jobs.total, 1023);
+  assert.equal(data.jobs.active, 893);
+  assert.equal(data.stats.jobs, '893');
+
+  const { 'Ilan/GetAll': _, ...withoutList } = answers;
+  const partial = await run(withoutList);
+  assert.equal(partial.jobs.active, null, 'okunamayan sayı toplamla doldurulmaz');
+  assert.equal(partial.stats.jobs, '0');
+  assert.ok(partial.apiErrors.some((e) => e.startsWith('Ilan/GetAll')));
+});
+
 test('postOnboardingAction requires a target userId and sends it', async () => {
   const api = loadApi({ CREWINJOB_API_KEY: 'static-key' });
   await withFetch(() => jsonResponse(200, { result: null }), async (calls) => {
@@ -144,5 +168,38 @@ test('firma kredi permission check fails closed when configuration endpoint erro
   }, async (calls) => {
     await assert.rejects(api.firmaKrediGet('GetAll', {}), (err) => err.status === 503);
     assert.equal(calls.filter((c) => c.url.includes('FirmaKrediYonetimi')).length, 0);
+  });
+});
+
+test('getJobListings does not filter on noticeType (the backend stores 0 for every posting)', async () => {
+  const api = loadApi({ CREWINJOB_API_KEY: 'static-key' });
+  await withFetch(() => jsonResponse(200, { result: { items: [{ ilan: { id: 11841, positionName: 'Chief Officer', firmName: 'HSS', ship: 'Bulk Carrier', noticeType: 0 } }] } }), async (calls) => {
+    const jobs = await api.getJobListings(5, 6);
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].title, 'Chief Officer');
+    assert.equal(jobs[0].applyUrl, 'https://www.crewinjob.com/jobs/detail/11841');
+    const url = new URL(calls[0].url);
+    assert.equal(url.searchParams.has('noticeType'), false);
+    assert.equal(url.searchParams.get('userId'), '5');
+  });
+});
+
+test('last registered companies: a server error falls back to the newest companies of the full list', async () => {
+  const api = loadApi({ CREWINJOB_API_KEY: 'static-key' });
+  const items = [9, 8, 7].map((id) => ({ firmaGenel: { id, companyName: 'Firma ' + id, countryName: 'Turkey', companyType: 4 } }));
+  await withFetch((url) => url.includes('GetLastRegisteredCompanies') ? jsonResponse(500, { error: { message: 'internal' } }) : jsonResponse(200, { result: { items } }), async (calls) => {
+    const { companies } = await api.getLastCompanies(2);
+    assert.deepEqual(companies.map((c) => [c.id, c.name, c.country]), [[9, 'Firma 9', 'Turkey'], [8, 'Firma 8', 'Turkey']]);
+    // Ekran type.toLowerCase() ile arar: sayı kodu metin alanına geçmemeli
+    assert.equal(companies[0].type, '');
+    assert.equal(new URL(calls[1].url).searchParams.get('sorting'), 'id desc');
+  });
+});
+
+test('last registered companies: a permission error is not hidden behind the fallback', async () => {
+  const api = loadApi({ CREWINJOB_API_KEY: 'static-key' });
+  await withFetch(() => jsonResponse(403, { error: { message: 'no' } }), async (calls) => {
+    await assert.rejects(api.getLastCompanies(3), (err) => err.status === 403);
+    assert.equal(calls.length, 1);
   });
 });

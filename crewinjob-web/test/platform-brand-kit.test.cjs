@@ -98,6 +98,8 @@ test('layout: shapes, wrapping, fitting with an ellipsis and readable colours',(
   // Whole words first: a highlight title is shrunk rather than split mid-word ("Hakkı / mızda").
   for(const label of ["Hakkımızda","Kampanyalar","Ürünler"]){const text=layoutDesign({...EMPTY_CONTENT,headline:label},{template:"highlight",w:1080,h:1920,kit:DEFAULT_BRAND_KIT,hasLogo:false,hasPhoto:false,theme:"light"}).find(op=>op.kind==="text");assert.deepEqual(plain(text.lines),[label],label);}
   assert.equal(sizeName('Google duyarlı 1:1','en'),'Google responsive 1:1');assert.equal(sizeName('Meta 1:1','en'),'Meta 1:1');
+  const all=[...Object.values(POST_SIZES).flat(),...Object.values(AD_SIZES).flat(),...PROFILE_SIZES,HIGHLIGHT_SIZE];assert.ok(all.length>20);
+  for(const item of all)for(const name of [item.label,item.group])assert.doesNotMatch(sizeName(name,'en'),/[ğışçöüĞİŞÇÖÜ]/,`${name} is not in English`);
 });
 test('carousel: cover, one slide per point and a closing slide, never more than the channel allows',()=>{
   const slides=carouselSlides(long,5);

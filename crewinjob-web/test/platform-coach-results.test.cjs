@@ -6,7 +6,7 @@ const {coachRun,plain}=require('./coach-fixture.cjs');
 const {CoachLearning}=load('coach-learning.ts');
 const {CoachContentPlan,coachMonthKey,coachContentPrompt}=load('coach-content.ts');
 const {CoachWeeklyReview}=load('coach-review.ts');
-const {coachStarterRefresh}=load('coach-refresh.ts');
+const {coachStarterRefresh,coachRefreshPrompt}=load('coach-refresh.ts');
 const {normalizeCoachBrief,coachPrompt}=load('coach.ts');
 const {ProjectMarketingStore}=load('marketing-store.ts');
 const {ProductWebhooks,authenticateProductWebhook}=load('product-webhooks.ts');
@@ -82,6 +82,8 @@ test('a plan action or content item may name the goal stage it should move; unkn
  assert.deepEqual(plain(brief.plan.map(item=>[item.goalId??null,item.stage??null])),[['demo',1],[null,null],[null,null],[null,null],[null,null]]);
  assert.ok(!('goalId' in brief.plan[4]),'an action without a target keeps its old shape');
  assert.match(coachPrompt(f.answers,'en',{name:'Acme',website:'https://example.com',goals}),/"goalId":string\|null,"stage":number\|null/);
+ // A plan names the screens as the customer sees them, never by tool id.
+ for(const [lang,name] of [['tr','library = İçerik stüdyosu'],['en','library = Content studio']])assert.ok(coachPrompt(f.answers,lang,{name:'Acme',website:'https://example.com'}).includes(name)&&coachRefreshPrompt({...brief,language:lang},{},{name:'Acme',website:'https://example.com'}).includes(name),name);
  await f.approve();
  const plan=new CoachContentPlan(f.db,f.scope),month=coachMonthKey(new Date(),1);
  const added=(await plan.add({month,channel:'linkedin',theme:'Guides',title:'Setup guide',angle:'Why it matters.',goalId:'demo',stageIndex:1,plannedFor:`${month}-15`})).items.find(item=>item.title==='Setup guide');

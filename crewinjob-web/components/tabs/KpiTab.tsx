@@ -336,6 +336,7 @@ export default function KpiTab({ stats }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: 'kpi_compare',
+          textModel: getTextModel(),
           language: lang,
           reportA: { date: promptDate(older.timestamp, lang), content: older.content, metadata: older.metadata },
           reportB: { date: promptDate(newer.timestamp, lang), content: newer.content, metadata: newer.metadata },
@@ -391,7 +392,7 @@ export default function KpiTab({ stats }: Props) {
             mid:          sf.fillRateBuckets?.mid,
             high:         sf.fillRateBuckets?.high,
             newThisWeek:  sf.newThisWeek,
-            activeJobs:   jb?.active,
+            activeJobs:   jb?.total,
             companies:    jb?.companies,
             newCompanies: jb?.newCompaniesThisWeek,
           } : undefined,
@@ -427,7 +428,7 @@ export default function KpiTab({ stats }: Props) {
     // ── Şirket tarafı ─────────────────────────────────────────────────────────
     { label: lang === 'tr' ? 'Toplam Şirket'      : 'Total companies',    value: num(jb?.companies),    icon: '🏢', hint: lang === 'tr' ? 'Kayıtlı firma'                 : 'Registered companies',    color: 'bg-indigo-50 dark:bg-indigo-900/20 border-indigo-200 dark:border-indigo-700 text-indigo-800 dark:text-indigo-300' },
     { label: lang === 'tr' ? 'Yeni Şirket'        : 'New companies',      value: plus(jb?.newCompaniesThisWeek), icon: '🆕', hint: lang === 'tr' ? 'Bu hafta'               : 'This week',               color: 'bg-violet-50 dark:bg-violet-900/20 border-violet-200 dark:border-violet-700 text-violet-800 dark:text-violet-300' },
-    { label: lang === 'tr' ? 'Toplam İlan'        : 'Total job postings', value: num(jb?.active),       icon: '📋', hint: lang === 'tr' ? 'Tüm ilanlar (aktif sayısı API’de yok)' : 'All job postings (the API has no active count)',           color: 'bg-purple-50 dark:bg-purple-900/20 border-purple-200 dark:border-purple-700 text-purple-800 dark:text-purple-300' },
+    { label: lang === 'tr' ? 'Toplam İlan'        : 'Total job postings', value: num(jb?.total),        icon: '📋', hint: jb?.active == null ? (lang === 'tr' ? 'Yayından kalkanlar dahil' : 'Including closed postings') : (lang === 'tr' ? `${num(jb.active)} tanesi sitede yayında` : `${num(jb.active)} of them live on the site`),           color: 'bg-purple-50 dark:bg-purple-900/20 border-purple-200 dark:border-purple-700 text-purple-800 dark:text-purple-300' },
     { label: lang === 'tr' ? 'Haftalık İlan'      : 'Weekly job postings', value: plus(jb?.newThisWeek), icon: '📌', hint: jb?.newThisWeek == null ? (lang === 'tr' ? 'API verisi yok' : 'No API data') : (lang === 'tr' ? 'Bu hafta açılan' : 'Opened this week'), color: 'bg-slate-50 dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-800 dark:text-slate-100' },
   ] : [];
 

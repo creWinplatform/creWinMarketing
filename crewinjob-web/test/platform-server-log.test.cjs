@@ -15,6 +15,20 @@ test('unexpected route errors are logged with their kind and code frames, expect
   assert.equal(JSON.parse(capture(()=>logUnexpected('api/z','plain text'))[0][1]).message,'plain text');
 });
 
+test('a failed AI step reaches the log with its reason, key-like values masked; the reader keeps the short message',require('./coach-fixture.cjs').coachRun(async f=>{
+  const {runCoachAi,parseCoachJson}=load('coach-ai.ts');
+  // What a route does with a failed step: the message to the reader, the rest to logUnexpected.
+  const step=async(generator,commit=value=>value)=>{try{await runCoachAi(f.db,f.scope,generator,'prompt',parseCoachJson,commit);}catch(error){return {reader:error.message,status:error.status,log:capture(()=>logUnexpected('api/platform/coach/content',error)).map(line=>JSON.parse(line[1]))};}};
+  const key='AIza'+'x'.repeat(35),provider=await step(async()=>{throw Object.assign(new Error(`[429] quota https://example.com/v1?key=${key} ${key}`),{name:'GoogleGenerativeAIFetchError'});});
+  assert.match(provider.reader,/^AI önerisi hazırlanamadı/);assert.equal(provider.status,502);assert.equal(provider.log.length,1);
+  assert.deepEqual([provider.log[0].where,provider.log[0].name],['api/platform/coach/content','GoogleGenerativeAIFetchError']);assert.match(provider.log[0].message,/429/);assert.doesNotMatch(provider.log[0].message,/xxxx/);
+  const unusable=await step(async()=>'Here is your plan!');
+  assert.match(unusable.reader,/^AI yanıtı okunamadı/);assert.deepEqual([unusable.log[0].name,unusable.log[0].message],['AiAnswerRefused',unusable.reader]);
+  // A conflict after a usable answer is the user's own answer, not a fault of the AI step.
+  const conflict=await step(async()=>'{"ok":true}',()=>{throw new MarketingStoreError('Plan başka bir sekmede değişti.',409);});
+  assert.deepEqual([conflict.reader,conflict.status,conflict.log.length],['Plan başka bir sekmede değişti.',409,0]);
+}));
+
 const {openPlatformDatabase}=load('database.ts'),{errorEventSink,recordErrorEvent,readErrorEvents,dismissErrorEvent,maskMessage,errorFingerprint}=load('error-events.ts'),{setErrorSink}=load('server-log.ts');
 const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
 

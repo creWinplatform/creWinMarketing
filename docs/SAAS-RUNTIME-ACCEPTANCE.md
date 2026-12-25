@@ -129,6 +129,12 @@ docker exec <app-container> node scripts/platform-restore-drill.mjs <backup-dire
 docker exec <app-container> node scripts/platform-monitor.mjs
 ```
 
+These work in the image with SQLite only. With `PLATFORM_DATABASE_PROVIDER=mssql` the
+application runs in the image, but backup, restore drill and monitor need files that are
+not packaged (SQL Server driver, `lib/` sources): run them from the repository on the
+host. Checked 25 December 2026 with `test/platform-container.test.cjs`; before that day
+the image lacked `platform-backup-sqlite.mjs`, so no backup could be made inside it.
+
 Packaging never starts the long-running worker. Its existing cron secret/trusted
 origin and approved supervision remain necessary. Do not start one during recovery
 before reconciling uncertain sends. Probe exit zero does not prove HTTPS, provider

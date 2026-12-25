@@ -53,7 +53,7 @@ export default function DashboardTab({ onNavigate, focus, guide }: { onNavigate?
       {historyError && <div role="alert" className="studio-error"><Msg text={historyError} /></div>}
       <div className="crewin-dashboard-stats">{[
         {Icon:Users,label:tr?'Gemi adamı':'Seafarers',value:number(trusted?data?.seafarers?.total:undefined),note:trusted && data?.seafarers?.newThisWeek!==undefined?`${number(data.seafarers.newThisWeek)} ${tr?'bu hafta kayıt':'registrations this week'}`:tr?'Canlı kullanıcı sayısı':'Live user count'},
-        {Icon:BriefcaseBusiness,label:tr?'İlan':'Jobs',value:number(trusted?data?.jobs?.total:undefined),note:trusted && data?.jobs?.companies!==undefined?`${number(data.jobs.companies)} ${tr?'şirket':'companies'}`:tr?'Canlı ilan sayısı':'Live job count'},
+        {Icon:BriefcaseBusiness,label:tr?'İlan':'Jobs',value:number(trusted?data?.jobs?.active ?? data?.jobs?.total:undefined),note:trusted && data?.jobs?.companies!==undefined?`${number(data.jobs.companies)} ${tr?'şirket':'companies'}`:tr?'Canlı ilan sayısı':'Live job count'},
         {Icon:CircleCheck,label:tr?'Aktif profil':'Activated profiles',value:number(activated),note:tr?'Profil doluluğu %80+':'Profile completion 80%+'},
         {Icon:ChartNoAxesCombined,label:tr?'Aktivasyon oranı':'Activation rate',value:rate===undefined?'—':`${number(rate)}%`,note:tr?'Aktif / toplam profil':'Activated / total profiles'},
         {Icon:FolderOpen,label:tr?'İçerik':'Content',value:number(contentCount),note:tr?'Sunucudaki içerik geçmişi':'Server content history'},

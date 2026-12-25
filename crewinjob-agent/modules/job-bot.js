@@ -185,35 +185,18 @@ ${rawText.slice(0, 1200)}`;
     max_tokens: 3000,
     json: true,
   });
-  const text  = resp?.content?.[0]?.text?.trim() || '';
-  const clean = text.replace(/```json|```/g, '').trim();
-
-  let parsed;
-  try {
-    parsed = JSON.parse(clean);
-  } catch {
-    const m = clean.match(/\{[\s\S]*\}/);
-    if (m) { try { parsed = JSON.parse(m[0]); } catch {} }
-    if (!parsed) throw new Error(`Gemini yanıtı JSON değil: ${clean.slice(0, 200)}`);
-  }
+  const text   = resp?.content?.[0]?.text?.trim() || '';
+  const answer = ai.readJson(text), isObject = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  // Model ilanları {"isJob":true,"jobs":[…]} yerine çıplak liste olarak ya da her birini kendi cevabı gibi de döndürebiliyor.
+  const entries = (Array.isArray(answer) ? answer : [answer]).filter(isObject);
+  if (!entries.length && !(Array.isArray(answer) && !answer.length)) throw new Error(`Gemini yanıtı JSON değil: ${text.slice(0, 200)}`);
 
   // İlan değil (spam / duyuru)
-  if (parsed.isJob === false) return { isJob: false };
+  const found = entries.filter(entry => entry.isJob !== false);
+  if (!found.length) return { isJob: false };
 
-  // jobs array formatı (yeni) — ya da geriye dönük uyum için tek obje formatı (eski)
-  let rawJobs;
-  if (Array.isArray(parsed.jobs)) {
-    rawJobs = parsed.jobs;
-  } else if (parsed.positionName) {
-    rawJobs = [parsed]; // eski format: doğrudan job objesi
-  } else {
-    rawJobs = [parsed]; // bilinmeyen format: dene
-  }
-
-  // Her job için ID resolve et
-  const jobs = await Promise.all(
-    rawJobs.filter(j => j && typeof j === 'object').map(j => resolveJobDataIds(j))
-  );
+  // Her job için ID resolve et; "jobs" listesi olmayan cevap ilanın kendisidir
+  const jobs = await Promise.all(found.flatMap(entry => Array.isArray(entry.jobs) ? entry.jobs.filter(isObject) : [entry]).map(job => resolveJobDataIds(job)));
   return { isJob: true, jobs };
 }
 
@@ -357,26 +340,44 @@ function normalizePosition(raw) {
   return POSITION_ALIASES[lo] || raw;
 }
 
+// Pozisyonu backend'in listesinde bulur. Backend aynı görevin iki adından birini listeden kaldırabiliyor: "Third Mate" (21)
+// gitti, "3rd Officer" (97) kaldı. Bu yüzden listedeki adlar da normalize edilir. Yalnız "Mate" sözcüğü tutuyorsa eşleşme
+// sayılmaz: yanlış rütbeyle ilan yayınlamak yerine pozisyonu kişi seçer.
+function matchPosition(name, positions) {
+  const wanted = normalizePosition(name), key = normStr(wanted);
+  if (!key) return undefined;
+  const near = positions.find(o => normStr(o.name) === key) || positions.find(o => normStr(o.trName) === key)
+    || positions.find(o => normStr(normalizePosition(o.name)) === key) || matchByName(wanted, positions);
+  return near && (normStr(near.name) !== 'mate' || key === 'mate') ? near : undefined;
+}
+
 // Lookup cache (tek pipeline çalışmasında tekrar tekrar API çağrısını önler)
-let _posCache = null, _countryCache = null, _lookupCachedAt = 0;
-const LOOKUP_TTL = 10 * 60 * 1000; // 10 dakika
+let _posCache = [], _countryCache = [], _lookupsUntil = 0;
+const LOOKUP_TTL = 10 * 60 * 1000, LOOKUP_RETRY = 30 * 1000; // 10 dakika; liste gelmediyse 30 saniye
 
 async function getLookups() {
-  if (_posCache && _countryCache && Date.now() - _lookupCachedAt < LOOKUP_TTL) {
-    return { positions: _posCache, countries: _countryCache };
+  if (Date.now() >= _lookupsUntil) {
+    const [positions, countries] = await Promise.all([fetchPositions(), fetchCountries()]);
+    // Boş liste backend'e ulaşılamadığını gösterir: saklanmaz, son iyi liste kullanılır ve kısa süre sonra yeniden denenir.
+    // (19 Ekim 2026'da boş liste 10 dakika saklandığı için 1075 ilan pozisyon numarası olmadan kuyruğa girdi.)
+    if (positions.length) _posCache = positions; else console.warn('[job-bot] fetchPositions boş döndü — API erişim sorunu olabilir');
+    if (countries.length) _countryCache = countries;
+    _lookupsUntil = Date.now() + (positions.length && countries.length ? LOOKUP_TTL : LOOKUP_RETRY);
   }
-  _posCache       = await fetchPositions();
-  _countryCache   = await fetchCountries();
-  _lookupCachedAt = Date.now();
-  if (!_posCache.length) console.warn('[job-bot] fetchPositions boş döndü — API erişim sorunu olabilir');
   return { positions: _posCache, countries: _countryCache };
+}
+
+// Bu numara backend'in bugünkü listesinde var mı? Liste alınamadıysa numaraya dokunulmaz.
+async function isListedPosition(id) {
+  const { positions } = await getLookups();
+  return !positions.length || positions.some(o => Number(o.id) === Number(id));
 }
 
 async function resolveJobDataIds(jobData) {
   if (!jobData || typeof jobData !== 'object') return jobData;
   const { positions, countries } = await getLookups();
 
-  const posOpt   = matchByName(normalizePosition(jobData.positionName), positions);
+  const posOpt   = matchPosition(jobData.positionName, positions);
   const countOpt = matchByName(normalizeCountry(jobData.country),       countries);
   const shipOpt  = matchByName(jobData.shipType,     SHIP_TYPES_MAP);
   const ctOpt    = matchByName(jobData.contractType, CONTRACT_TYPES_MAP);
@@ -445,15 +446,10 @@ Sonucu SADECE JSON olarak döndür (markdown/code block OLMADAN):
     max_tokens: 1200,
     json: true,
   });
-  const text  = resp?.content?.[0]?.text?.trim() || '';
-  const clean = text.replace(/```json|```/g, '').trim();
-  try {
-    return JSON.parse(clean);
-  } catch {
-    const m = clean.match(/\{[\s\S]*\}/);
-    if (m) { try { return JSON.parse(m[0]); } catch {} }
-    throw new Error(`Gemini yanıtı JSON değil: ${clean.slice(0, 200)}`);
-  }
+  const text   = resp?.content?.[0]?.text?.trim() || '';
+  const answer = ai.readJson(text), job = Array.isArray(answer) ? answer[0] : answer;
+  if (!job || typeof job !== 'object') throw new Error(`Gemini yanıtı JSON değil: ${text.slice(0, 200)}`);
+  return job;
 }
 
 // ── Yayın öncesi yerel doğrulama ──────────────────────────────────────────────
@@ -701,7 +697,7 @@ async function approveAndPost(id) {
 
 module.exports = {
   fetchPositions, fetchCountries, fetchCities, fetchCompanies, fetchLanguages, fetchCertificates,
-  parseJobWithAI, generateJobWithAI, createIlan, validateJobData, updateIlanExpiry, fetchIlanApplicationCount,
+  parseJobWithAI, generateJobWithAI, resolveJobDataIds, isListedPosition, createIlan, validateJobData, updateIlanExpiry, fetchIlanApplicationCount,
   extractCreatedId, isSameCreatedIlan,
   addToQueue, readQueue, updateQueueItem, removeFromQueue, approveAndPost,
 };

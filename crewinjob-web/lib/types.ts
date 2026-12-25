@@ -42,8 +42,10 @@ export interface SeafarerStats {
 
 // ── İlan / Firma istatistikleri ───────────────────────────────────────────────
 export interface JobStats {
+  /** Yayından kalkan ilanlar dahil. */
   total:                  number;
-  active:                 number;
+  /** Sitede listelenen ilanlar; null = okunamadı. */
+  active:                 number | null;
   /** null = API'de haftalık ilan endpoint'i yok. 0 ile karıştırma — UI "–" göstermeli. */
   newThisWeek:            number | null;
   totalApps?:             number;

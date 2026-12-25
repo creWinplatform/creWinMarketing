@@ -6,9 +6,10 @@ import { readBoundedJsonBytes } from '@/lib/platform/request-json';
 import { MarketingStoreError } from '@/lib/platform/errors';
 import type { CoachGenerator } from '@/lib/platform/coach';
 import type { AiVisibilitySource, GroundedGenerator } from '@/lib/platform/ai-visibility-types';
+import { visibilityPrompt } from '@/lib/platform/ai-visibility';
 import type { MarketingScope } from '@/lib/platform/marketing-store';
 import { logUnexpected } from '@/lib/platform/server-log';
-import { platformTextModel,textConfig } from '@/lib/platform/gemini-models';
+import { platformTextModel,textConfig,withoutStrayWord } from '@/lib/platform/gemini-models';
 // Shared by the growth coach routes: session scope, same-origin writes, bounded JSON and the optional Gemini generator.
 export async function coachBody(request:NextRequest){
   let input:unknown;try{input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedJsonBytes(request,98304)));}catch{throw new MarketingStoreError('Geçersiz istek.');}
@@ -21,7 +22,7 @@ export const coachGemini=(maxOutputTokens=6000):CoachGenerator|undefined=>{
   const generationConfig=textConfig(modelId,{maxOutputTokens,think:true,json:true,temperature:0.4}) as GenerationConfig;
   const model=new GoogleGenerativeAI(key).getGenerativeModel({model:modelId,generationConfig});
   return async prompt=>{const {response}=await model.generateContent(prompt,{timeout:30000}),meta=response.usageMetadata as {promptTokenCount?:number;candidatesTokenCount?:number;thoughtsTokenCount?:number;totalTokenCount?:number}|undefined;
-    return {text:response.text(),usage:meta?{provider:'gemini',model:modelId,prompt:meta.promptTokenCount??0,output:meta.candidatesTokenCount??0,thinking:meta.thoughtsTokenCount??0,total:meta.totalTokenCount??0}:null};};
+    return {text:withoutStrayWord(response.text(),prompt),usage:meta?{provider:'gemini',model:modelId,prompt:meta.promptTokenCount??0,output:meta.candidatesTokenCount??0,thinking:meta.thoughtsTokenCount??0,total:meta.totalTokenCount??0}:null};};
 };
 // Unexpected errors are logged under the route's own path (30 routes share this wrapper).
 export function coachRoute(run:(scope:MarketingScope,request:NextRequest)=>Promise<unknown>,where?:string){
@@ -40,7 +41,7 @@ export const visibilityGemini=():GroundedGenerator|undefined=>{
   const generationConfig=textConfig(modelId,{maxOutputTokens:1200,think:true,temperature:0.2}) as GenerationConfig;
   const model=new GoogleGenerativeAI(key).getGenerativeModel({model:modelId,generationConfig,tools:[{googleSearch:{}} as unknown as Tool]});
   return async(question,language)=>{
-    const {response}=await model.generateContent(`${language==='en'?'Answer in English.':'Türkçe cevap ver.'} ${question}`,{timeout:30000});
+    const {response}=await model.generateContent(visibilityPrompt(question,language),{timeout:30000});
     const candidate=response.candidates?.[0] as {groundingMetadata?:{groundingChunks?:{web?:{uri?:string;title?:string}}[];groundingChuncks?:{web?:{uri?:string;title?:string}}[];webSearchQueries?:string[]}}|undefined;
     const meta=candidate?.groundingMetadata||{},chunks=meta.groundingChunks||meta.groundingChuncks||[];
     const sources:AiVisibilitySource[]=chunks.map(chunk=>({domain:domainOf(chunk.web?.uri,chunk.web?.title),title:String(chunk.web?.title||'')})).filter(item=>item.domain);

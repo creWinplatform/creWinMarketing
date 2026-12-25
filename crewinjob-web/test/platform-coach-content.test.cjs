@@ -2,7 +2,7 @@ const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const {load}=require('./platform-loader.cjs');
 const {coachRun,plain}=require('./coach-fixture.cjs');
-const {CoachContentPlan,coachMonthKey,coachPlanDates,coachStarterContent}=load('coach-content.ts');
+const {CoachContentPlan,coachContentPrompt,coachMonthKey,coachPlanDates,coachStarterContent}=load('coach-content.ts');
 const {ProjectOperations}=load('operations.ts');
 const plan=f=>new CoachContentPlan(f.db,f.scope);
 const month=coachMonthKey(),next=coachMonthKey(new Date(),1);
@@ -60,6 +60,8 @@ test('AI suggestions reserve usage, validate strictly and refund on failure',coa
     await assert.rejects(plan(f).generate({month:next,mode:'ai'},async()=>output),error=>[422,502].includes(error.status),output.slice(0,60));
   await assert.rejects(plan(f).generate({month:next,mode:'ai'},async()=>{throw new Error('down');}),error=>error.status===502);
   assert.equal(f.aiUsage(),1);assert.equal(f.reserved(),0);assert.equal((await plan(f).read(next)).items.length,brief.channels.length,'failed calls leave the plan unchanged');
+  // Most real answers are the bare list instead of {"items":[…]}.
+  assert.equal((await plan(f).generate({month:next,mode:'ai'},async()=>JSON.stringify(JSON.parse(aiItems(brief)).items))).items.length,brief.channels.length);
 }));
 test('roles and scope: viewers read only; items never cross projects',coachRun(async f=>{
   await f.approve();const [item]=(await plan(f).generate({month:next,mode:'template'})).items;
@@ -72,6 +74,14 @@ test('roles and scope: viewers read only; items never cross projects',coachRun(a
   await assert.rejects(async ()=>await foreign.decide({id:item.id,expectedRevision:2,decision:'dismiss'}),error=>error.status===404);
   await assert.rejects(async ()=>await new CoachContentPlan(f.db,{...f.other,subject:f.scope.subject}).read(),error=>error.status===403);
   await assert.doesNotReject(async ()=>await new CoachContentPlan(f.db,{subject:'legacy-admin',organizationId:'crewin',projectId:'crewinjob'}).read(),'the Crewin workspace has this Ryzevo feature (lib/platform/ryzevo-features.ts)');
+}));
+test('an AI plan for the running month never starts on a day that is already over',coachRun(async f=>{
+  await f.setGoals();const {brief}=await f.approve(),zone='Europe/Istanbul',at=new Date('2026-12-25T09:00:00Z');
+  assert.match(coachContentPrompt(brief,null,'2026-12',[],8,at,zone),/weekdays from 2026-12-25 to 2026-12-31 .*never before 2026-12-25/);
+  assert.match(coachContentPrompt(brief,null,'2027-01',[],8,at,zone),/weekdays from 2027-01-01 to 2027-01-31/);
+  const running=coachMonthKey(new Date(),0,zone),{today}=await plan(f).read(),last=coachPlanDates(running,1,new Date(),zone)[0].slice(0,8)+String(new Date(Date.UTC(Number(running.slice(0,4)),Number(running.slice(5)),0)).getUTCDate());
+  const items=(await plan(f).generate({month:running,mode:'ai'},async()=>JSON.stringify({items:[last,`${running}-01`].map((date,i)=>({theme:'Questions',title:`Idea ${i}`,angle:'Answer a real customer question.',channel:brief.channels[0].id,goalId:null,date}))}))).items;
+  assert.equal(items.length,2);for(const item of items)assert.ok(item.plannedFor>=today,`${item.plannedFor} is before ${today}`);
 }));
 test('months and "today" follow the project time zone',coachRun(async f=>{
   await f.approve();const late=new Date('2026-10-31T22:30:00Z');

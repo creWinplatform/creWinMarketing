@@ -1,6 +1,6 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const { load } = require('./platform-loader.cjs');
-const { mssqlDb, transientConnectionError } = load('../db/client.ts');
+const { checkIdleConnectionsOnly, mssqlDb, transientConnectionError } = load('../db/client.ts');
 
 // A stand-in for an mssql pool: connect and query failures are scripted; no server is used.
 const fakeSql = { NVarChar: () => 'nvarchar', Int: 'int', BigInt: 'bigint', Float: 'float', VarBinary: () => 'varbinary', MAX: -1 };
@@ -30,6 +30,19 @@ test('a connection that could not be opened or handed out is tried once more; qu
   // A later statement after a failed connect connects again.
   pool = fakePool({ connects: [failure('ConnectionError', 'ESOCKET'), failure('ConnectionError', 'ESOCKET')] }); const db = mssqlDb(pool, fakeSql, 1);
   await assert.rejects(db.get('SELECT 1 AS ok')); assert.deepEqual({ ...await db.get('SELECT 1 AS ok') }, { ok: 1 });
+});
+
+test('a pooled connection is checked only after it sat idle, and always when it is known to be broken', async () => {
+  const checks = [], pool = { _poolValidate(connection) { checks.push(connection); return Boolean(connection) && !connection.closed && !connection.hasError; } }, one = { closed: false, hasError: false };
+  assert.equal(checkIdleConnectionsOnly(pool, 200), pool);
+  assert.equal(await pool._poolValidate(one), true); assert.equal(checks.length, 1, 'the first use is checked');
+  assert.equal(await pool._poolValidate(one), true); assert.equal(await pool._poolValidate(one), true); assert.equal(checks.length, 1, 'used moments ago: no extra round trip');
+  await new Promise(resolve => setTimeout(resolve, 260)); assert.equal(await pool._poolValidate(one), true); assert.equal(checks.length, 2, 'after a pause it is checked again');
+  one.closed = true; assert.equal(await pool._poolValidate(one), false); one.closed = false; one.hasError = true; assert.equal(await pool._poolValidate(one), false); assert.equal(checks.length, 4);
+  assert.equal(await pool._poolValidate(undefined), false);
+  const other = {}; assert.equal(checkIdleConnectionsOnly(other), other, 'a driver without the hook is left alone');
+  // The hook is internal to mssql: a package update that renames it would silently bring the extra round trips back.
+  const sql = require('mssql'); assert.equal(typeof new sql.ConnectionPool('Server=localhost;Database=x;User Id=x;Password=x')._poolValidate, 'function');
 });
 
 test('readiness: the database answers a trivial query in time, or the check says unavailable without throwing', async () => {

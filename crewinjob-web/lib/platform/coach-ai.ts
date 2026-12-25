@@ -4,28 +4,35 @@ import type Database from 'better-sqlite3';
 import type { MarketingScope } from './marketing-store';
 import { MarketingStoreError } from './errors';
 import { ProjectOperations } from './operations';
+import { modelObject } from '../model-json';
 import type { CoachGenerator } from './coach';
 
-// Parses a JSON-only model answer; prose or broken JSON is a provider error, never a partial result.
-export function parseCoachJson(output:string):Record<string,unknown>{
-  try{const value=JSON.parse(output.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));if(value&&typeof value==='object'&&!Array.isArray(value))return value;}catch{/* handled below */}
+// Parses a JSON-only model answer; prose or broken JSON is a provider error, never a partial result. `list` names the key
+// of an answer that is mainly one list, because models often send the bare list.
+export function parseCoachJson(output:string,list?:string):Record<string,unknown>{
+  const value=modelObject(output,list);if(value)return value;
   throw new MarketingStoreError('AI yanıtı okunamadı. Başlangıç şablonunu kullanın veya tekrar deneyin.',502);
+}
+// The reader sees a short message; `cause` carries the reason to the server log and the operator's error list
+// (logUnexpected): the provider (quota, key, model), or an answer that was paid for and could not be used. Values that
+// look like keys or tokens are masked first.
+export function aiFailure(error:unknown,message='AI önerisi hazırlanamadı. Başlangıç şablonunu kullanabilir veya tekrar deneyebilirsiniz.'):MarketingStoreError{
+  const refused=error instanceof MarketingStoreError,value=(error&&typeof error==='object'?error:{message:String(error)}) as {name?:unknown;message?:unknown;stack?:unknown},failure=refused?error:new MarketingStoreError(message,502);
+  const reason=String(value.message).replace(/([?&](?:key|api_key|token|access_token)=)[^&\s"']+/gi,'$1…').replace(/\bAIza[0-9A-Za-z_-]{20,}/g,'AIza…').replace(/\bBearer\s+\S+/gi,'Bearer …').slice(0,300);
+  failure.cause={name:refused?'AiAnswerRefused':typeof value.name==='string'?value.name:'Error',message:reason,stack:value.stack};return failure;
 }
 // One AI call under a usage reservation: completed together with the write, refunded on any failure.
 export async function runCoachAi<T,R>(db:Db,scope:MarketingScope,generator:CoachGenerator,prompt:string,parse:(output:string)=>T|Promise<T>,commit:(value:T)=>R|Promise<R>):Promise<R>{
-  const operations=new ProjectOperations(db,scope),reservation=await operations.reserveAi();let completed=false;
+  const operations=new ProjectOperations(db,scope),reservation=await operations.reserveAi();let completed=false,answered=false;
   try{
     const output=await generator(prompt),text=typeof output==='string'?output:output.text,usage=typeof output==='string'?null:output.usage||null;
-    const value=await parse(text);
+    const value=await parse(text);answered=true;
     const result=await db.transaction(async ()=>{const written=await commit(value);await operations.completeAi(reservation);if(usage)await recordAiUsage(db,scope,reservation,usage);return written;});
     completed=true;return result;
   }catch(error){
     if(!completed){try{await operations.refundAi(reservation);}catch{console.error('platform_usage_release_failed');}}
-    // The reader only sees a generic message; the server log keeps the cause (provider, quota, model, database).
-    // Values that look like keys or tokens are masked before logging.
-    if(!(error instanceof MarketingStoreError)){const message=String(error instanceof Error?error.message:error).replace(/([?&](?:key|api_key|token|access_token)=)[^&\s"']+/gi,'$1…').replace(/\bAIza[0-9A-Za-z_-]{20,}/g,'AIza…').replace(/\bBearer\s+\S+/gi,'Bearer …').slice(0,400);
-      console.error('platform_coach_ai_failed',JSON.stringify({name:error instanceof Error?error.name:typeof error,message}));}
-    throw error instanceof MarketingStoreError?error:new MarketingStoreError('AI önerisi hazırlanamadı. Başlangıç şablonunu kullanabilir veya tekrar deneyebilirsiniz.',502);
+    // After a usable answer, a store error is the user's own answer (a conflict, a limit), not an AI failure.
+    throw answered&&error instanceof MarketingStoreError?error:aiFailure(error);
   }
 }
 

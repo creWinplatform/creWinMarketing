@@ -5,7 +5,8 @@ import { fetchPublic, inspectHtml, readLimited } from '../site-audit';
 import type { MarketingScope } from './marketing-store';
 import { MarketingStoreError } from './errors';
 import { ProjectOperations } from './operations';
-import { parseCoachJson, recordAiUsage } from './coach-ai';
+import { aiFailure, parseCoachJson, recordAiUsage } from './coach-ai';
+import { logUnexpected } from './server-log';
 import { GrowthCoach, type CoachGenerator } from './coach';
 import { ProjectOperations as Operations } from './operations';
 import { COACH_BUDGETS, COACH_CURRENT, COACH_GOALS, COACH_INTAKE_LIMITS as LIMITS, COACH_MARKETS, COACH_PRICES, COACH_SALES, type CoachIntake, type CoachIntakeField, type CoachIntakeNote } from './coach-types';
@@ -230,9 +231,9 @@ export class CoachIntakeService {
         const current = rules.answers.current || ai.answers.current ? COACH_CURRENT.filter(item => rules.answers.current?.includes(item) || ai.answers.current?.includes(item)) : undefined;
         result = { answers: { ...rules.answers, ...ai.answers, ...(current ? { current } : {}) }, evidence: { ...rules.evidence, ...ai.evidence }, voice: { ...rules.voice, ...ai.voice } }; used = 'ai';
         await this.db.transaction(async () => { await operations.completeAi(reservation); if (typeof output !== 'string' && output.usage) await recordAiUsage(this.db, this.scope, reservation, output.usage); }); completed = true;
-      } catch {
+      } catch (error) {
         if (!completed) { try { await operations.refundAi(reservation); } catch { console.error('platform_usage_release_failed'); } }
-        notes.push('ai_failed');
+        logUnexpected('coach-intake', aiFailure(error)); notes.push('ai_failed');
       }
     }
     await this.db.prepare('INSERT INTO platform_audit(actor_id,organization_id,project_id,operation,created_at) VALUES(?,?,?,?,?)').run(this.scope.subject, this.scope.organizationId, this.scope.projectId, used === 'ai' ? 'coach.intake.ai' : 'coach.intake.template', new Date().toISOString());

@@ -84,6 +84,21 @@ const REVIEW_RETENTION_DAYS = 30;
 async function loadReviewQueue() {
   return read(stores.reviewQueue);
 }
+// Backend'in pozisyon listesi alınamazken kuyruğa giren ilanlarda ad doğru, yalnız numara eksiktir; kuyrukta beklerken
+// listeden kalkan bir numara da olabilir. İkisinde de numara, ilan gösterilirken ve onaylanırken addan yeniden bulunur;
+// bulunamazsa pozisyonu kişi seçer.
+const RESOLVED_FIELDS = [['countryId', '_countryName'], ['shipTypeId', '_shipTypeName'], ['contractTypeId', '_contractName'], ['currencyId', '_currencyName']];
+async function completeReviewItem(item) {
+  const saved = item?.jobData;
+  if (!saved?.positionName && !saved?.positionId) return item;
+  if (saved.positionId && await bot.isListedPosition(saved.positionId)) return item;
+  const jobData = await bot.resolveJobDataIds({ ...saved });
+  if (!jobData.positionId) return { ...item, needsPositionReview: true, jobData: { ...saved, positionId: null } };
+  // Yalnız pozisyon aranıyordu: o an listesi alınamayan ülke gibi alanlar kuyruktaki değeriyle kalır.
+  for (const [id, name] of RESOLVED_FIELDS) if (jobData[id] == null && saved[id] != null) { jobData[id] = saved[id]; jobData[name] = saved[name]; }
+  const { needsPositionReview, reason, ...rest } = item;
+  return { ...rest, jobData, score: scoreJobData(jobData), ...(needsPositionReview ? {} : { reason }) };
+}
 // Kaydederken budama: bekleyen (pending) olmayan ve 30 günden eski kayıtlar silinir
 // (dosya 2.7 MB'a ulaşmıştı). Bekleyenlere asla dokunulmaz.
 function pruneReviewQueue(items) {
@@ -199,7 +214,8 @@ async function addToReviewQueue(msg, jobData, score, flags = {}) {
     sourceChat:          msg.chatTitle,
     sourceChatId:        msg.chatId,
     sourceMessageId:     msg.messageId,
-    sourceText:          msg.text.slice(0, 600),
+    // Mesajın tamamı (Telegram sınırı 4096): işveren ve iletişim bilgisi çoğu ilanda sondadır, onaylayan onu burada görür
+    sourceText:          msg.text.slice(0, 4096),
     jobData,
     queuedAt:            new Date().toISOString(),
     status:              'pending',
@@ -212,8 +228,8 @@ async function approveReview(id, positionIdOverride) {
   const item  = queue.find(i => i.id === id && i.status === 'pending');
   if (!item) throw new Error('İtem bulunamadı veya zaten işlendi');
 
-  // Operatör review ekranında manuel pozisyon seçtiyse jobData'ya uygula
-  const jobData = { ...item.jobData };
+  // Operatör review ekranında manuel pozisyon seçtiyse jobData'ya uygula; seçmediyse eksik numara addan bulunur
+  const jobData = { ...(positionIdOverride ? item : await completeReviewItem(item)).jobData };
   if (positionIdOverride) {
     jobData.positionId = Number(positionIdOverride);
   }
@@ -554,7 +570,7 @@ module.exports = {
   logFailedMessage,
   addToReviewQueue,
   withMandatoryReview,
-  approveReview, rejectReview,
+  approveReview, rejectReview, completeReviewItem,
   loadGroupStats, saveGroupStats,
   scoreJobData,
   updateGroupStat,

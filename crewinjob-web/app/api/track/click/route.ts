@@ -9,13 +9,19 @@ export const runtime = 'nodejs';
 
 // Sadece bu domainlere ve yalnızca https ile yönlendirmeye izin verilir — açık yönlendirme (open redirect) riskini önler.
 const ALLOWED_HOSTS = ['crewinjob.com', 'www.crewinjob.com'];
-const DEFAULT_TARGET = 'https://crewinjob.com/profil';
+const DEFAULT_TARGET = 'https://crewinjob.com/account/login';
+
+// Daha önce gönderilen e-postaların düğmesi sitede olmayan bir sayfaya gidiyor (/account/profile, 404); karşılığına yönlendirilir.
+function livePage(target: URL): URL {
+  if (target.pathname === '/account/profile') target.pathname = target.searchParams.get('onboarding') === 'cv' ? '/seafarer/profile/import-document' : '/seafarer/profile/general-information';
+  return target;
+}
 
 function safeTarget(raw: string | null): URL {
   try {
     const target = new URL(raw || DEFAULT_TARGET);
     if (target.protocol === 'https:' && ALLOWED_HOSTS.includes(target.hostname) && !target.port && !target.username && !target.password) {
-      return target;
+      return livePage(target);
     }
   } catch { /* geçersiz URL → varsayılan */ }
   return new URL(DEFAULT_TARGET);

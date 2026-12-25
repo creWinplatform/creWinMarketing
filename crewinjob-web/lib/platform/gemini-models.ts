@@ -40,5 +40,13 @@ export function textConfig(model: string, options: { maxOutputTokens: number; th
     ...(options.json ? { responseMimeType: 'application/json' } : {}), ...(thinkingConfig ? { thinkingConfig } : {}) };
 }
 
+// Flash-Lite now and then drops one word of another script into a Turkish or English sentence (seen in 2 of about 150
+// real answers). It is removed here; a word that came with the request, or several of them, was meant and stays.
+const OTHER_SCRIPT = /(?:(?![\p{Script=Latin}\p{Script=Greek}\p{Script=Common}\p{Script=Inherited}])[\p{L}\p{M}])+/gu;
+export function withoutStrayWord(text: string, request: string): string {
+  const stray = text.match(OTHER_SCRIPT);
+  return stray?.length === 1 && !request.includes(stray[0]) ? text.replace(stray[0], '') : text;
+}
+
 // Image request settings. The Nano Banana models think before drawing and bill it; the lowest level is enough here.
 export const imageThinking = (model: string) => /nano-banana|flash-lite-image/.test(model) ? { thinkingConfig: { thinkingLevel: 'MINIMAL' } } : {};

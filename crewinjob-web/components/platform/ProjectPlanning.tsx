@@ -15,7 +15,7 @@ import type { Locale, WorkspaceContext } from '@/lib/platform/catalog';
 import type { WorkItem } from '@/lib/platform/operations';
 import type { UnifiedCampaign } from '@/lib/campaigns';
 import type { OperationsSummary } from './ProjectOverview';
-import { projectRequest, projectDateKey } from '@/lib/platform/client';
+import { projectRequest, projectDateKey, joinTaskNote, splitTaskNote } from '@/lib/platform/client';
 import { localeTag } from '@/lib/i18n/shared';
 import Msg from '@/components/Msg';
 const SocialPublicationCenter=lazyTab(() => import('./SocialPublicationCenter'));
@@ -71,6 +71,7 @@ export default function ProjectPlanning({
   useEffect(() => {
     void load();
   }, [load]);
+  const source = splitTaskNote(items.find((item) => item.id === editing)?.note || '').source;
   const save = async (event: FormEvent) => {
     event.preventDefault();
     const dateValue =
@@ -92,6 +93,7 @@ export default function ProjectPlanning({
         body: JSON.stringify({
           ...form,
           ...(editing ? { id: editing } : {}),
+          note: joinTaskNote(source, form.note),
           dueAt: date.toISOString(),
         }),
       });
@@ -112,7 +114,7 @@ export default function ProjectPlanning({
       campaignId: item.campaignId || '',
       dueAt: date.toISOString().slice(0, 16),
       status: item.status,
-      note: item.note,
+      note: splitTaskNote(item.note).text,
     });
     setEditing(item.id);
     setShow(true);
@@ -255,7 +257,7 @@ export default function ProjectPlanning({
             <label className="studio-form-full">
               {tr ? 'İş notu' : 'Task note'}
               <textarea
-                maxLength={2000}
+                maxLength={2000 - (source ? source.length + 1 : 0)}
                 rows={3}
                 value={form.note}
                 onChange={(event) =>
@@ -407,7 +409,7 @@ export default function ProjectPlanning({
                     timeZone: workspace.project.timezone,
                   })}
                 </p>
-                {item.note && <small>{item.note}</small>}
+                {splitTaskNote(item.note).text && <small>{splitTaskNote(item.note).text}</small>}
               </div>
               {canWrite && (
                 <div className="flex shrink-0 gap-1">

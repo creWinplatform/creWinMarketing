@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 
 const requiredFiles = [
   'server.js', '.next/BUILD_ID', 'public/brand/ryzevo-brand-board.png',
-  'scripts/platform-backup.mjs', 'scripts/platform-verify-backup.mjs',
+  'scripts/platform-backup.mjs', 'scripts/platform-backup-sqlite.mjs', 'scripts/platform-backup-mssql.mjs', 'scripts/platform-verify-backup.mjs',
   'scripts/platform-restore-drill.mjs', 'scripts/platform-monitor.mjs',
   'scripts/platform-worker.mjs', 'scripts/lib/platform-recovery.mjs',
   'scripts/lib/platform-monitor.mjs',

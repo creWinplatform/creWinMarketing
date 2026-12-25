@@ -58,7 +58,7 @@ const INTENT_TYPES = [
 const BLOG_SUGGESTIONS: string[][] = [
   [
     'How to Write a Seafarer CV That Gets Hired',
-    'STCW Certificate Requirements 2026',
+    'STCW Certificate Requirements Explained',
     'Life on a Bulk Carrier: A Day in the Life',
     'Maritime Salary Guide: Rank by Rank',
   ],
@@ -75,7 +75,7 @@ const BLOG_SUGGESTIONS: string[][] = [
     'From Cadet to Captain: A Complete Career Guide',
   ],
   [
-    'Best Countries to Work as a Seafarer in 2026',
+    'Best Countries to Work as a Seafarer',
     'How CrewinJob Matches Seafarers with Top Companies',
     'Crew Management Best Practices for Ship Operators',
     'ECDIS Training: Why It Matters for Your Career',
@@ -88,7 +88,7 @@ const BLOG_SUGGESTIONS: string[][] = [
   ],
   [
     'Top Maritime Certifications Beyond STCW',
-    'Seafarer Recruitment Trends for 2026',
+    'Seafarer Recruitment Trends to Watch',
     'How AI is Changing Maritime Recruitment',
     'Why Filipino Seafarers Dominate the Global Fleet',
   ],

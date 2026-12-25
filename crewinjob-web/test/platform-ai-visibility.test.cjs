@@ -3,7 +3,7 @@ const {test}=require('node:test');
 const {load}=require('./platform-loader.cjs');
 const {coachRun,plain}=require('./coach-fixture.cjs');
 // AI search visibility. The search-grounded assistant is a stub; no provider is contacted.
-const {AiVisibility,judgeAnswer,runAiVisibilityChecks}=load('ai-visibility.ts');
+const {AiVisibility,judgeAnswer,visibilityPrompt,runAiVisibilityChecks}=load('ai-visibility.ts');
 const {openPlatformDatabase}=load('database.ts');
 const DAY=86400000;
 const answer=(text,domains=[])=>async(question,language)=>({text,sources:domains.map(domain=>({domain,title:domain})),queries:[`q: ${question}`],provider:'gemini',model:'gemini-2.5-flash',usage:{provider:'gemini',model:'gemini-2.5-flash',prompt:10,output:20,thinking:0,total:30},language});
@@ -16,6 +16,8 @@ test('the answer is judged from its text and cited sources only, with Turkish le
   assert.equal(judgeAnswer({text:'Detaylar kahvedukkani.com.tr adresinde.',sources:[]},'Başka Ad','https://kahvedukkani.com.tr',[]).brandMentioned,true,'the site address counts as naming the brand');
   assert.equal(judgeAnswer({text:'x',sources:[{domain:'menu.kahvedukkani.com.tr',title:''}]},'Ad','https://kahvedukkani.com.tr',[]).siteCited,true,'a subdomain is the same site');
   assert.equal(judgeAnswer({text:'xkahvedukkani.com.tr.evil',sources:[{domain:'notkahvedukkani.com.tr',title:''}]},'Ad','https://kahvedukkani.com.tr',[]).siteCited,false);
+  // Real answers: a question about software was answered from memory twice, without a single search or source.
+  assert.match(visibilityPrompt('Hangi aracı önerirsin?','tr'),/^Önce Google’da .*ara.*Türkçe.* Hangi aracı önerirsin\?$/);assert.match(visibilityPrompt('Which tool?','en'),/^Search Google .*English\. Which tool\?$/);
   assert.equal(judgeAnswer({text:'AB AB',sources:[]},'AB','https://ab.example',[]).brandMentioned,false,'names under three letters are not matched');
 });
 
@@ -46,7 +48,7 @@ test('asking records the answer, uses one AI credit and never turns a failure in
   assert.equal(ai(f),1,'the failed ask is refunded');
   latest=(await service.read()).questions[0].latest;assert.equal(latest.status,'failed');assert.equal(latest.brandMentioned,null);
   assert.equal((await service.read()).summary.asked,0,'the latest answer failed, so it is not counted either way');
-  view=await service.ask({id},answer('Bölgede birçok kafe var.'));latest=view.questions[0].latest;assert.equal(latest.brandMentioned,false);assert.equal(latest.siteCited,false);
+  view=await service.ask({id},answer('Bölgede birçok kafe var.'));latest=view.questions[0].latest;assert.equal(latest.brandMentioned,false);assert.equal(latest.siteCited,null,'without sources nothing was measured about the site');
   assert.equal(view.questions[0].history.length,3);
   await assert.rejects(new AiVisibility(f.db,await f.member('viewer')).ask({id},answer('x')),error=>error.status===403);
   await assert.rejects(new AiVisibility(f.db,f.other).ask({id},answer('x')),error=>error.status===404,'another project cannot ask this question');

@@ -1,14 +1,14 @@
 # Ryzevo web: every push and pull request runs the same checks as a local batch release.
-#   checks       type check, unit suite (SQLite), translations, production build
+#   checks       type check, unit suite (SQLite), agent tests, translations, production build
 #   sql-server   smoke flows and the SQL audit on a throwaway SQL Server (the live database is never touched)
 name: web-ci
 
 on:
   push:
     branches: [main]
-    paths: ['crewinjob-web/**', '.github/workflows/web-ci.yml']
+    paths: ['crewinjob-web/**', 'crewinjob-agent/**', '.github/workflows/web-ci.yml']
   pull_request:
-    paths: ['crewinjob-web/**', '.github/workflows/web-ci.yml']
+    paths: ['crewinjob-web/**', 'crewinjob-agent/**', '.github/workflows/web-ci.yml']
   workflow_dispatch:
 
 concurrency:
@@ -32,12 +32,21 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: crewinjob-web/package-lock.json
+          cache-dependency-path: |
+            crewinjob-web/package-lock.json
+            crewinjob-agent/package-lock.json
       - run: npm ci
+      # The panel loads the agent's modules in its own process, and so do some of its tests.
+      - name: Agent packages
+        run: npm ci
+        working-directory: crewinjob-agent
       - name: Type check
         run: npx tsc --noEmit -p .
       - name: Unit suite
         run: npm run test:platform
+      - name: Agent tests
+        run: node --test
+        working-directory: crewinjob-agent
       - name: Translations
         run: npm run test:i18n
       - name: Production build

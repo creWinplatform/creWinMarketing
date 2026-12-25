@@ -1,6 +1,7 @@
 // ─── İçerik Üretici — Gemini API ile ─────────────────────────────────────────
 const client = require('./ai-client');
 const config = require('./config');
+const ctx    = require('./context');
 
 // ─── Platform prompt'ları ─────────────────────────────────────────────────────
 const PLATFORM_PROMPTS = {
@@ -133,7 +134,8 @@ async function generateContent(platform, contentType, data, model) {
     system: `Sen crewinjob.com için çalışan deneyimli bir dijital pazarlama uzmanısın.
 Denizcilik sektörünü iyi bilirsin. Ürettiğin içerikler özgün, platform'a özgü ve yüksek engagement'lı olur.
 Her zaman hem Türkçe hem İngilizce versiyon üret (açıkça belirtilmedikçe).
-Çıktını düzenli ve net bölümler halinde sun.`,
+Çıktını düzenli ve net bölümler halinde sun.
+${ctx.contentRules()}`,
     messages: [{ role: 'user', content: prompt }],
   });
 
@@ -189,7 +191,7 @@ function jobList(jobData) {
 
 function totalJobCount(jobData) {
   const j = jobData?.jobs;
-  if (j && !Array.isArray(j) && typeof j.total === 'number') return j.total; // AllData.jobs.total
+  if (j && !Array.isArray(j)) return j.active ?? null; // AllData.jobs: sitede listelenen ilanlar
   const s = jobData?.stats?.jobs;
   if (s !== undefined && s !== null && s !== '' && Number.isFinite(Number(s))) return Number(s); // AllData.stats.jobs
   if (Array.isArray(j) && j.length) return j.length;
@@ -218,8 +220,7 @@ function prepareDataForPlatform(platform, type, jobData) {
     brand:     config.site.name,
     slogan:    config.site.slogan,
     siteUrl:   config.site.url,
-    stats:     jobData.stats,
-    date:      new Date().toLocaleDateString('tr-TR'),
+    stats:     ctx.readable(jobData.stats),
   };
 
   switch (type) {
@@ -337,7 +338,6 @@ async function generateWithCustomPrompt(platform, customPrompt, jobData, model, 
     slogan:    config.site.slogan,
     siteUrl:   config.site.url,
     stats:     jobData.stats,
-    date:      new Date().toLocaleDateString('tr-TR'),
     jobs:      jobList(jobData).slice(0, 5),
     totalJobs: totalJobCount(jobData),
   };
@@ -361,8 +361,7 @@ async function generateWithCustomPrompt(platform, customPrompt, jobData, model, 
 Brand: ${config.site.name} — "${config.site.slogan}" — ${config.site.url}
 
 CONTEXT DATA:
-- Total jobs on platform: ${data.totalJobs ?? 'N/A'}
-- Date: ${data.date}
+${ctx.platformFacts({ jobs: jobData?.jobs, seafarers: { total: jobData?.seafarers?.total } }, language)}
 ${jobsBlock}
 
 ${langInstruction}
@@ -392,6 +391,7 @@ Write the post now:`;
 You write clean, engaging, ready-to-post social media content with appropriate hashtags.
 STRICT RULE: Output ONLY the post text. No analysis, no explanations, no "Here is your post", no markdown headers (##, **bold**), no "Görsel Brief", no "Neden Bu İçerik?" sections.
 Just the post content, ready to copy-paste.
+${ctx.contentRules()}
 ${lang === 'tr' ? 'LANGUAGE RULE: Write ONLY in Turkish. Absolutely no English version.' : 'LANGUAGE RULE: Write ONLY in English. Absolutely no Turkish version.'}
 ${platformExtraRule}`,
     messages: [{ role: 'user', content: prompt }],

@@ -1,26 +1,27 @@
 // ─── Blog Makale Üretici ─────────────────────────────────────────────────────
 const client = require('../ai-client');
+const ctx    = require('../context');
 const fs     = require('fs-extra');
 const path   = require('path');
 
 // ─── Blog konusu önerileri ────────────────────────────────────────────────────
 const MONTHLY_BLOG_TOPICS = [
-  { topic: 'How to Write a Seafarer CV in 2026', keyword: 'seafarer cv template', priority: 'high' },
+  { topic: 'How to Write a Seafarer CV', keyword: 'seafarer cv template', priority: 'high' },
   { topic: 'STCW Certificates: Complete Guide', keyword: 'stcw certificates explained', priority: 'high' },
   { topic: 'Highest Paying Ranks in Merchant Navy', keyword: 'merchant navy salary', priority: 'high' },
   { topic: 'Chief Officer to Captain: Career Path', keyword: 'chief officer career progression', priority: 'medium' },
   { topic: 'Bulk Carrier vs Tanker: Which to Choose', keyword: 'bulk carrier vs tanker seafarer', priority: 'medium' },
   { topic: 'Online Interview Tips for Seafarers', keyword: 'seafarer online interview', priority: 'medium' },
-  { topic: 'Flag State Certificates Comparison 2026', keyword: 'flag state certificate seafarer', priority: 'medium' },
+  { topic: 'Flag State Certificates Comparison', keyword: 'flag state certificate seafarer', priority: 'medium' },
   { topic: 'Seafarer Rights Under MLC 2006', keyword: 'seafarer rights mlc 2006', priority: 'low' },
   { topic: 'Offshore vs Merchant Navy: Pros & Cons', keyword: 'offshore vs merchant navy', priority: 'low' },
 ];
 
 // ─── Tam blog makalesi üret ───────────────────────────────────────────────────
-async function generateBlogArticle(topicData, jobStats, language) {
+async function generateBlogArticle(topicData, stats, language, model) {
   console.log(`\n  ✍️  "${topicData.topic}" makalesi üretiliyor...`);
 
-  const lang = language === 'en' ? 'en' : 'tr';
+  const lang = language === 'en' ? 'en' : 'tr', jobStats = ctx.readable(stats, lang);
   const articleLang = lang === 'en' ? 'English' : 'Turkish';
   const langLine = lang === 'tr'
     ? 'LANGUAGE: Write the ENTIRE article in Turkish. All sections, headings, meta, social summaries — Turkish only.'
@@ -34,8 +35,8 @@ ${langLine}
 KONU: ${topicData.topic}
 FOCUS KEYWORD: ${topicData.keyword}
 HEDEF KİTLE: Denizci, gemiadamı, maritime profesyoneller
-PLATFORM: crewinjob.com — AI-powered maritime recruitment platform
-STATS: ${jobStats.seafarers} seafarer kayıtlı, ${jobStats.jobs} aktif ilan
+PLATFORM: crewinjob.com — yapay zekâ destekli denizcilik iş platformu
+STATS (bugünkü toplamlar): ${jobStats.seafarers} kayıtlı gemi insanı, ${jobStats.jobs} aktif ilan
 
 DÖNÜŞÜM HEDEFİ: Bu makale organik trafik getirmeli, ama asıl amaç okuyucuyu kayda ve
 **profil tamamlamaya** yönlendirmektir. Sadece kayıt CTA'sı yetmez — makale içinde doğal bir yerde
@@ -51,38 +52,42 @@ MAKALE YAPISI (her bölümü yaz):
 
 ## MAKALE (min 1200 kelime, ${articleLang})
 
-H1: [Başlık]
+# [Başlık]
 
-**Introduction (150-200 kelime)**
-[İlgi çekici giriş, focus keyword ilk 100 kelimede geçmeli]
+[Giriş, 150-200 kelime: ilgi çekici, focus keyword ilk 100 kelimede geçmeli]
 
-**H2: [Alt başlık 1]**
-[300+ kelime]
+## [Alt başlık 1]
+[300+ kelime: en az 4 paragraf, uygunsa madde listesi]
 
-**H2: [Alt başlık 2]**
-[300+ kelime]
+## [Alt başlık 2]
+[300+ kelime: en az 4 paragraf, uygunsa madde listesi]
 
-**H2: [Alt başlık 3]**
-[200+ kelime]
+## [Alt başlık 3]
+[200+ kelime: en az 3 paragraf]
 
-**H2: ${lang === 'en' ? 'How crewinjob.com Helps' : 'crewinjob.com Nasıl Yardımcı Olur'}**
-[Platform özelliklerini doğal şekilde entegre et — BullsEye, AI matching, ${jobStats.seafarers} seafarer kayıtlı, ${jobStats.jobs} aktif ilan]
+## ${lang === 'en' ? 'How crewinjob.com Helps' : 'crewinjob.com Nasıl Yardımcı Olur'}
+[Platform özelliklerini doğal şekilde entegre et — BullsEye, yapay zekâ ile eşleştirme, ${jobStats.seafarers} kayıtlı gemi insanı, ${jobStats.jobs} aktif ilan]
 
-**${lang === 'en' ? 'Conclusion' : 'Sonuç'}**
+## ${lang === 'en' ? 'Conclusion' : 'Sonuç'}
 [Güçlü CTA]
 
 ## SOSYAL MEDYA ÖZETİ
 - LinkedIn post (3-4 cümle):
 - Twitter thread (3 tweet):
 - Instagram caption:
+
+Bu başlık düzenini aynen koru: makalede bir "# " başlık, her bölümde kendi "## " alt başlığı olsun. Köşeli parantez içindeki açıklamaları metne kopyalama; başlıklara "H2:" yazma, bölümlerin arasına "---" koyma.
+
+${ctx.contentRules()}
 `;
 
   const response = await client.messages.create({
-    max_tokens: 4000,
+    model, max_tokens: 6000,
     messages: [{ role: 'user', content: prompt }],
   });
 
-  return response.content[0].text;
+  // Bu başlığın metni sabit; Flash-Lite iki yazıda "Yardımcı Oruş" ve "Yardımcı Olar" yazdı.
+  return response.content[0].text.replace(/^(##\s*crewinjob\.com Nasıl Yardımcı)\s.*$/m, '$1 Olur');
 }
 
 // ─── Aylık blog paketi üret ───────────────────────────────────────────────────

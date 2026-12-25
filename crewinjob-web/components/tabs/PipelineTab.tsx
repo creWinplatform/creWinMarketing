@@ -41,6 +41,27 @@ function scoreColor(s: number) {
   return 'text-red-500';
 }
 
+/** Kaynak mesaj: üç satır görünür, tamamı düğmeyle açılır. İşveren ve iletişim bilgisi çoğu mesajın sonundadır. */
+function SourceText({ text, t }: { text: string; t: (tr: string, en: string) => string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 180 || text.split('\n').length > 3;
+  return (
+    <>
+      <p className={`text-xs text-gray-500 dark:text-gray-400 mt-1.5 whitespace-pre-wrap break-words ${open ? '' : 'line-clamp-3'}`}>{text}</p>
+      {open && text.length === 600 && (
+        <p className="text-xs text-yellow-600 dark:text-yellow-400 mt-1">
+          {t('Bu eski kayıt 600 karakterde kesilmiş; devamı kaynak gruptaki mesajdadır.', 'This older record was cut at 600 characters; the rest is in the message in the source group.')}
+        </p>
+      )}
+      {long && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(v => !v)} className="mt-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline">
+          {open ? t('Kısalt', 'Show less') : t('Mesajın tamamını göster', 'Show the full message')}
+        </button>
+      )}
+    </>
+  );
+}
+
 // ── Ana bileşen ───────────────────────────────────────────────────────────────
 export default function PipelineTab() {
   const { lang } = useLang();
@@ -50,7 +71,13 @@ export default function PipelineTab() {
   const [suggestions, setSuggestions]  = useState<TgGroup[]>([]);
   const [picked,      setPicked]       = useState<string[]>([]);
   const [postedJobs,   setPostedJobs]   = useState<PostedJob[]>([]);
+  // Kuyruğun yalnız ekrandaki sayfası; toplam ve "tümünü seç" kimlikleri reviewInfo'dadır
   const [reviewQueue,  setReviewQueue]  = useState<ReviewItem[]>([]);
+  const [reviewInfo,   setReviewInfo]   = useState<{ total: number; page: number; pages: number; size: number; ids: string[] }>({ total: 0, page: 0, pages: 1, size: 25, ids: [] });
+  const [reviewError,  setReviewError]  = useState('');
+  const [reviewPaging, setReviewPaging] = useState(false);
+  const reviewPage    = useRef(0);
+  const reviewListRef = useRef<HTMLDivElement>(null);
   const [groupStats,   setGroupStats]   = useState<GroupStat[]>([]);
   const [logs,         setLogs]         = useState<string[]>([]);
   const [running,      setRunning]      = useState<string | null>(null);
@@ -177,8 +204,21 @@ export default function PipelineTab() {
     try { const d = await (await fetch('/api/job-bot?action=posted_jobs')).json(); if (d.ok) setPostedJobs((d.jobs || []).slice().reverse()); } catch {}
   }, []);
   const loadReviewQueue = useCallback(async () => {
-    try { const d = await (await fetch('/api/job-bot?action=review_queue')).json(); if (d.ok) setReviewQueue(d.queue || []); } catch {}
+    const page = reviewPage.current;
+    try {
+      const d = await (await fetch(`/api/job-bot?action=review_queue&page=${page}`)).json();
+      if (page !== reviewPage.current) return; // bu arada başka sayfaya geçildi
+      if (!d.ok) throw new Error(d.error || 'HTTP');
+      reviewPage.current = d.page;
+      setReviewQueue(d.queue); setReviewInfo({ total: d.total, page: d.page, pages: d.pages, size: d.size, ids: d.ids }); setReviewError('');
+    } catch (e) { if (page === reviewPage.current) setReviewError((e as Error).message); }
   }, []);
+  const showReviewPage = async (page: number) => {
+    reviewPage.current = page; setReviewPaging(true);
+    await loadReviewQueue();
+    setReviewPaging(false);
+    reviewListRef.current?.scrollIntoView({ block: 'start' });
+  };
   const loadGroupStats = useCallback(async () => {
     try { const d = await (await fetch('/api/job-bot?action=group_stats')).json(); if (d.ok) setGroupStats(d.stats || []); } catch {}
   }, []);
@@ -271,6 +311,8 @@ export default function PipelineTab() {
   };
 
   const bulkReject = async (ids: string[]) => {
+    // Seçim ekrandaki sayfadan büyük olabilir ("Tümünü Seç" bütün kuyruğu seçer)
+    if (ids.length > reviewQueue.length && !confirm(t(`Seçili ${ids.length} ilan silinecek. Emin misin?`, `${ids.length} selected job postings will be deleted. Are you sure?`))) return;
     setRunning('bulk_reject');
     try {
       const r = await fetch('/api/job-bot', {
@@ -526,7 +568,7 @@ export default function PipelineTab() {
       {/* ── Panel seçici ────────────────────────────────────────────────── */}
       <div role="tablist" aria-label={t('Pipeline panelleri', 'Pipeline panels')} onKeyDown={onTabKeys} className="flex gap-2 border-b border-gray-200 dark:border-slate-700 overflow-x-auto overscroll-x-contain">
         {([
-          { key: 'review', label: t('🔍 İnceleme Kuyruğu', '🔍 Review queue'), badge: reviewQueue.length },
+          { key: 'review', label: t('🔍 İnceleme Kuyruğu', '🔍 Review queue'), badge: reviewInfo.total },
           { key: 'groups', label: t('🤝 Gruplar', '🤝 Groups'), badge: groups.length },
           { key: 'stats',  label: t('📊 Grup Kalite', '📊 Group quality'), badge: groupStats.length },
           { key: 'jobs',   label: t('✅ Yayınlananlar', '✅ Published'), badge: postedJobs.length },
@@ -547,15 +589,15 @@ export default function PipelineTab() {
 
       {/* ── Panel: İnceleme Kuyruğu ─────────────────────────────────────── */}
       {activePanel === 'review' && (
-        <div className="space-y-3">
+        <div ref={reviewListRef} className="space-y-3 scroll-mt-24">
           {/* Araç çubuğu */}
-          {reviewQueue.length > 0 && (
+          {reviewInfo.total > 0 && (
             <div className="flex items-center gap-2 flex-wrap">
               <button
-                onClick={() => setSelected(prev => prev.size === reviewQueue.length ? new Set() : new Set(reviewQueue.map(i => i.id)))}
+                onClick={() => setSelected(prev => prev.size >= reviewInfo.total ? new Set() : new Set(reviewInfo.ids))}
                 className="px-3 py-1.5 text-xs border border-gray-300 dark:border-slate-600 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700"
               >
-                {selected.size === reviewQueue.length ? t('☐ Seçimi Kaldır', '☐ Deselect all') : t('☑ Tümünü Seç', '☑ Select all')}
+                {selected.size >= reviewInfo.total ? t('☐ Seçimi Kaldır', '☐ Deselect all') : <>{t('☑ Tümünü Seç', '☑ Select all')} ({reviewInfo.total.toLocaleString(locale)})</>}
               </button>
               {selected.size > 0 && (
                 <button
@@ -563,7 +605,7 @@ export default function PipelineTab() {
                   disabled={!!running}
                   className="px-3 py-1.5 text-xs bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-700 rounded-lg hover:bg-red-200 dark:hover:bg-red-900/50 disabled:opacity-50"
                 >
-                  <span aria-hidden="true">🗑️ </span>{t('Seçilenleri Sil', 'Delete selected')} ({selected.size})
+                  <span aria-hidden="true">🗑️ </span>{t('Seçilenleri Sil', 'Delete selected')} ({selected.size.toLocaleString(locale)})
                 </button>
               )}
               <button
@@ -571,16 +613,22 @@ export default function PipelineTab() {
                 disabled={!!running}
                 className="px-3 py-1.5 text-xs bg-red-600 hover:bg-red-700 text-white rounded-lg disabled:opacity-50 ml-auto"
               >
-                <span aria-hidden="true">🗑️ </span>{t('Tümünü Temizle', 'Clear all')} ({reviewQueue.length})
+                <span aria-hidden="true">🗑️ </span>{t('Tümünü Temizle', 'Clear all')} ({reviewInfo.total.toLocaleString(locale)})
               </button>
             </div>
           )}
-          {reviewQueue.length === 0 ? (
+          {reviewError && (
+            <div role="alert" className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700 rounded-xl px-4 py-3 text-sm text-red-700 dark:text-red-300 flex flex-wrap items-center gap-3">
+              <span className="min-w-0 flex-1 break-words">{t('İnceleme kuyruğu yüklenemedi:', "The review queue couldn't be loaded:")} <Msg text={reviewError} /></span>
+              <button type="button" onClick={loadReviewQueue} className="text-xs font-semibold underline">{t('Yeniden dene', 'Try again')}</button>
+            </div>
+          )}
+          {reviewQueue.length === 0 ? !reviewError && (
             <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl py-12 text-center text-gray-400 dark:text-gray-500">
               <div className="text-3xl mb-2" aria-hidden="true">✅</div>
               <div className="text-sm">{t('İnceleme kuyruğu boş — tüm ilanlar kalite eşiğini geçti', 'Review queue is empty — all job postings passed the quality threshold')}</div>
             </div>
-          ) : [...reviewQueue].sort((a, b) => new Date(b.queuedAt).getTime() - new Date(a.queuedAt).getTime()).map(item => {
+          ) : reviewQueue.map(item => {
             const d   = item.jobData || {};
             const pos = String(d._positionName || d.positionName || '—');
             const needsPos = item.needsPositionReview === true;
@@ -627,9 +675,7 @@ export default function PipelineTab() {
                     <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">
                       {t('Onaylanırsa Crewinjob Manning (10339) adıyla yayınlanır. Asıl işveren ve iletişim bilgisi yalnız aşağıdaki özgün mesajdadır; kontrol edin.', 'If approved, it is published as Crewinjob Manning (10339). The original employer and contact details are only in the original message below; check them.')}
                     </p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5 line-clamp-3 whitespace-pre-wrap">
-                      {item.sourceText}
-                    </p>
+                    <SourceText text={item.sourceText || ''} t={t} />
                     {/* Parsed alanlar */}
                     <div className="flex flex-wrap gap-2 mt-2">
                       {d.shipType     ? <Tag>{String(d.shipType)}</Tag>     : null}
@@ -700,6 +746,17 @@ export default function PipelineTab() {
               </div>
             );
           })}
+          {reviewInfo.pages > 1 && (
+            <nav aria-label={t('İnceleme kuyruğu sayfaları', 'Review queue pages')} className="flex items-center justify-between gap-3 text-xs text-gray-600 dark:text-gray-300">
+              <button type="button" disabled={reviewPaging || reviewInfo.page === 0} onClick={() => showReviewPage(reviewInfo.page - 1)}
+                className="px-3 py-1.5 border border-gray-300 dark:border-slate-600 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-40">{t('‹ Önceki', '‹ Previous')}</button>
+              <span aria-live="polite" className="tabular-nums">
+                {(reviewInfo.page * reviewInfo.size + 1).toLocaleString(locale)}–{(reviewInfo.page * reviewInfo.size + reviewQueue.length).toLocaleString(locale)} / {reviewInfo.total.toLocaleString(locale)}
+              </span>
+              <button type="button" disabled={reviewPaging || reviewInfo.page >= reviewInfo.pages - 1} onClick={() => showReviewPage(reviewInfo.page + 1)}
+                className="px-3 py-1.5 border border-gray-300 dark:border-slate-600 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-40">{t('Sonraki ›', 'Next ›')}</button>
+            </nav>
+          )}
         </div>
       )}
 
@@ -810,8 +867,12 @@ export default function PipelineTab() {
                   showMsg(t('📥 Başvuru sayıları çekiliyor…', '📥 Fetching application counts…'));
                   try {
                     const d = await (await fetch('/api/job-bot?action=job_stats')).json();
-                    if (d.ok) { showMsg(t('✅ Başvuru sayıları güncellendi.', '✅ Application counts updated.')); loadPostedJobs(); }
-                    else showMsg('❌ ' + (d.error || t('Hata', 'Error')), false);
+                    if (d.ok) {
+                      showMsg(d.failed
+                        ? t(`Başvuru sayıları güncellendi; ${d.failed} ilan okunamadı.`, `Application counts updated; ${d.failed} job postings couldn't be read.`)
+                        : t('✅ Başvuru sayıları güncellendi.', '✅ Application counts updated.'));
+                      loadPostedJobs();
+                    } else showMsg(d.error || t('Hata', 'Error'), false);
                   } catch { showMsg(t('❌ Bağlantı hatası', '❌ Connection error'), false); }
                 }}
                 className="text-xs text-purple-500 hover:underline"

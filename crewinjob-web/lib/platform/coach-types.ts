@@ -19,6 +19,8 @@ export const COACH_CHANNELS=['linkedin','instagram','facebook','twitter','email'
 // Channels the content studio drafts for (and the monthly content plan rotates over).
 export const COACH_CONTENT_CHANNELS=['linkedin','instagram','facebook','twitter','email','seo'] as const;
 export const COACH_TOOLS=['library','campaigns','seo','calendar','project','connections','analytics','ads','whatsapp','prospects'] as const;
+/** What each tool is called on screen: [Turkish, English]. Also used in the AI prompts, so a plan names the same screens. */
+export const COACH_TOOL_NAMES:Record<typeof COACH_TOOLS[number],[string,string]>={library:['İçerik stüdyosu','Content studio'],campaigns:['Kampanya merkezi','Campaign hub'],seo:['SEO operasyon merkezi','SEO operations hub'],calendar:['Takvim','Calendar'],project:['Proje ayarları','Project settings'],connections:['Bağlantılar','Connections'],analytics:['Analitik','Analytics'],ads:['Reklamlar','Ads'],whatsapp:['WhatsApp','WhatsApp'],prospects:['Satış asistanı','Sales assistant']};
 export type CoachChannel=typeof COACH_CHANNELS[number];
 export type CoachTool=typeof COACH_TOOLS[number];
 export type CoachAnswers={

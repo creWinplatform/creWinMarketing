@@ -125,7 +125,8 @@ async function collectKPIData(jobData, searchConsoleData) {
     },
 
     jobStats: {
-      total:   stats.jobs ?? NO_DATA,
+      activeOnSite: jobs.active ?? NO_DATA,
+      totalIncludingClosed: jobs.total ?? NO_DATA,
       // Ilan/GetIlanWhoRegisteredInLastSevenDays yoksa null gelir → "veri yok"
       newJobs: typeof jobs.newThisWeek === 'number' ? jobs.newThisWeek : NO_DATA,
       businesses: stats.businesses ?? NO_DATA,
@@ -181,7 +182,7 @@ async function generateExcelReport(kpiData, outputDir) {
     ['📊 PLATFORM METRİKLERİ', '', '', '🔍 SEO METRİKLERİ', '', ''],
     ['Toplam Seafarer',   kpiData.seafarerStats.total,       '', 'Organik Tıklama',    kpiData.seo.clicks,      ''],
     ['Bu Hafta Yeni',     kpiData.seafarerStats.newThisWeek, '', 'Görüntülenme',        kpiData.seo.impressions, ''],
-    ['Toplam İlan',       kpiData.jobStats.total,            '', 'Tıklama Oranı (CTR)', kpiData.seo.ctr,         ''],
+    ['Toplam İlan',       kpiData.jobStats.totalIncludingClosed, '', 'Tıklama Oranı (CTR)', kpiData.seo.ctr,         ''],
     ['Yeni İlan',         kpiData.jobStats.newJobs,          '', 'Ort. Pozisyon',       kpiData.seo.avgPosition, ''],
     ['İş Ortağı Sayısı', kpiData.jobStats.businesses,       '', 'Veri Kaynağı',        kpiData.source,          ''],
   ];
@@ -276,6 +277,8 @@ async function generateKPIAnalysis(kpiData, language = 'tr', model) {
   const langRule = language === 'en'
     ? `Write the ENTIRE response in English (translate the section headings above too). For uncertain or missing data ("veri yok" in the data) write "This data is not tracked yet" — do not guess.`
     : `Tüm yanıt Türkçe olsun. Belirsiz veya eksik veri ("veri yok") için "Bu veri henüz izlenmiyor" de, tahmin yürütme.`;
+  // Kapanmış ilanları da sayan toplam gönderiye "1.000'in üzerinde aktif ilan" diye geçmişti.
+  const facts = ctx.platformFacts({ seafarers: { total: kpiData.seafarerStats.total }, jobs: { active: kpiData.jobStats.activeOnSite, companies: kpiData.jobStats.businesses } }, language);
   const prompt = `Sen CrewinJob'un büyüme analistsin. CrewinJob, denizcilik sektörüne özel iki taraflı bir işgücü marketplace'idir: bir tarafta gemi insanları (seafarers), diğer tarafta gemi şirketleri (shipowners, ship managers, crewing agencies) bulunur.
 
 ${ctx.analysisBlock({ full: true, playbook: true })}
@@ -313,7 +316,7 @@ Durum: 🔴 (hedefin %80 altı) · 🟡 (%80–100) · 🟢 (%100 üstü) · ⚪
 Her sorunlu metrik için playbook'tan uygun kaldıracı seçerek yaz:
 
 **[Metrik adı] — mevcut X, hedef Y**
-- **Neden düşük:** [teşhis, veriye dayalı]
+- **Neden düşük:** [teşhis, veriye dayalı; veride yoksa "olası neden" diye yaz]
 - **Seçilen kaldıraç:** [playbook'tan 1-2 tanesi, neden bu seçildi]
 - **İlk 7 gün:** [somut ilk adım]
 - **4 haftalık hedef:** [X'ten Y'ye — ölçülebilir]
@@ -329,9 +332,13 @@ En fazla 3 metriği ele al. Hepsini birden düzeltmeye çalışma.
 - "15.000 kayıtlı gemi insanı var" değil, "Ready-to-Hire seafarers + Active hiring companies + Monthly Qualified Matches" perspektifinden bu dönemin hikayesini anlat. Rakam varsa kullan, yoksa hangi soruların hâlâ cevaplanamadığını belirt.
 
 ### 7. LinkedIn Paylaşımı
-- Platform büyümesini veya önemli bir gelişmeyi öne çıkaran, profesyonel ve özgün 2 paragraflık LinkedIn gönderisi. Rakam kullan. Hashtag ekleme.
+- Herkese açık yayınlanacak, profesyonel ve özgün 2 paragraflık LinkedIn gönderisi. Hashtag ekleme.
+- Bu gönderide yalnız şu sayılar geçebilir (yuvarlama yok):
+${facts}
 
 ${langRule}
+
+${ctx.contentRules()}
 `;
 
   const response = await client.messages.create({
@@ -381,7 +388,7 @@ ${analysis}
 ### Platform
 - Toplam Seafarer: **${kpiData.seafarerStats.total}**
 - Bu Hafta Yeni: **${kpiData.seafarerStats.newThisWeek}**
-- Toplam İlan: **${kpiData.jobStats.total}**
+- Toplam İlan: **${kpiData.jobStats.totalIncludingClosed}** (sitede listelenen: ${kpiData.jobStats.activeOnSite})
 - Yeni İlan: **${kpiData.jobStats.newJobs}**
 - İş Ortakları: **${kpiData.jobStats.businesses}**
 

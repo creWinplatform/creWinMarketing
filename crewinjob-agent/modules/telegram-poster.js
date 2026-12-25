@@ -113,8 +113,8 @@ ${text.slice(0, 1000)}`;
       max_tokens: 1500,
       json: true,
     });
-    const raw = resp?.content?.[0]?.text?.trim() || '';
-    return JSON.parse(raw.replace(/```json|```/g, '').trim());
+    const answer = ai.readJson(resp?.content?.[0]?.text), value = Array.isArray(answer) ? answer[0] : answer;
+    return value && typeof value === 'object' ? value : { isJob: false };
   } catch {
     return { isJob: false };
   }

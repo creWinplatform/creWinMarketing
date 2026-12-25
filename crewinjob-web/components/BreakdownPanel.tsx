@@ -180,7 +180,7 @@ function CompaniesSection({ data, loading, count, onCountChange, lang }: {
               {lang === 'tr' ? 'Son Kayıt Olan Firmalar' : 'Recently registered companies'}
             </p>
             <p className="text-[11px] text-slate-600 dark:text-slate-400">
-              GetLastRegisteredCompanies · {data?.companies?.length ?? 0} {lang === 'tr' ? 'firma' : 'companies'}
+              {data?.companies?.length ?? 0} {lang === 'tr' ? 'firma' : 'companies'}
             </p>
           </div>
         </div>
@@ -208,7 +208,9 @@ function CompaniesSection({ data, loading, count, onCountChange, lang }: {
           <div className="flex flex-col items-center justify-center py-8 gap-2 text-slate-600 dark:text-slate-400">
             <span className="text-3xl opacity-20" aria-hidden="true">📭</span>
             <p className="text-xs text-center">
-              {lang === 'tr' ? 'GetLastRegisteredCompanies veri döndürmedi' : 'GetLastRegisteredCompanies returned no data'}
+              {data?.error
+                ? <>{lang === 'tr' ? 'Firma listesi alınamadı: ' : "Couldn't load the companies: "}<Msg text={data.error} /></>
+                : (lang === 'tr' ? 'Kayıtlı firma yok' : 'No registered companies')}
             </p>
           </div>
         ) : filtered.length === 0 ? (
