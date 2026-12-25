@@ -598,7 +598,7 @@ async function postOnboardingAction(action, userId) {
 }
 
 /**
- * "Size Uygun İlanlar" kampanyası — Ilan/GetAll endpoint'i.
+ * İş eşleşme e-postasının ilanları — Ilan/GetAll endpoint'i.
  *
  * Endpoint: GET /Ilan/GetAll?filtered=1&userId={id}
  *

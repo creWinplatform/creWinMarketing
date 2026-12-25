@@ -91,7 +91,7 @@ export async function POST(request: NextRequest) {
     const retention = agentModule('modules/retention.js');
     const send      = agentModule('modules/messaging-send.js');
 
-    // Her alıcı için kişisel ilan listesi çek (userId yoksa genel liste)
+    // Backend ilanları bugün kişiye göre seçmiyor: herkese en yeni ilanlar gelir, e-postanın metni de bunu söyler.
     const jobsMap   = await fetchJobsInBatches(api, recipients);
 
     // "Aşağıdaki ilanları inceleyin" diyen e-posta ilansız gitmez: liste boşsa veya servis yanıt vermediyse alıcı atlanır.
@@ -127,7 +127,7 @@ export async function POST(request: NextRequest) {
     });
 
     // Tüm e-postaları gönder — konu her item'da; ikinci argüman yalnızca yedek
-    const result = await send.broadcastPersonalizedEmail(items, 'Size Uygun İlanlar');
+    const result = await send.broadcastPersonalizedEmail(items, "crewinjob.com'daki en yeni iş ilanları");
     if (tagged) {
       try { await registerCrewinTag(tag, 'email', campaign === 'job-match' ? 'İş eşleştirme e-postası' : `İş eşleştirme e-postası (${campaign})`); } catch (err) { console.warn('[link-tags] kayıt yazılamadı:', err); }
     }

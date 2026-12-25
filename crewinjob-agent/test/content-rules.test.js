@@ -148,3 +148,14 @@ test('the agent only writes crewinjob.com pages that exist', async () => {
     assert.ok(allowed.has(mail.ctaPath), `${bucket}: ${mail.ctaPath}`);
   });
 });
+
+// Backend ilanları kişiye göre seçmiyor, herkese aynı en yeni ilanlar gidiyor; e-posta ise 11 dilde "profilinize uygun" diyordu.
+test('the job mail says in every language that it lists the newest jobs and claims no match with the profile', () => {
+  const languages = ['tr', 'en', 'tl', 'uk', 'ru', 'ka', 'az', 'id', 'hi', 'ro', 'pl'];
+  const mails = languages.map(lang => retention.renderJobMatchEmail([{ title: 'Chief Officer', applyUrl: 'https://www.crewinjob.com/jobs/detail/1' }], { lang }));
+  assert.equal(new Set(mails.map(mail => mail.subject)).size, languages.length, 'her dilin kendi metni var');
+  for (const [i, { subject, html }] of mails.entries()) {
+    assert.match(subject, /crewinjob\.com/, languages[i]);
+    assert.doesNotMatch(subject + html, /profil|проф[иі]л|პროფილ|प्रोफ/i, languages[i]);
+  }
+});

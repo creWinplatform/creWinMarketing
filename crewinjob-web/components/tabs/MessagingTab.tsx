@@ -67,7 +67,7 @@ interface JobListing {
   applyUrl:   string;
 }
 
-// "Size Uygun İlanlar" kampanyasında tüm profil doluluklarını hedefleyebiliriz
+// İş eşleşme e-postasında tüm profil doluluklarını hedefleyebiliriz
 const JOB_MATCH_BUCKETS = [
   { value: 'zero', labelTr: '🚫 Hiç Başlamamış (%0)',             labelEn: '🚫 Never started (0%)',         color: 'bg-red-500' },
   { value: 'low',  labelTr: '⚠️ Yarım Bırakmış (%1–49)',          labelEn: '⚠️ Started, incomplete (1–49%)',  color: 'bg-amber-500' },
@@ -1337,11 +1337,11 @@ export default function MessagingTab({ stats }: Props) {
             <div className="bg-teal-50 dark:bg-teal-900/20 border border-teal-200 dark:border-teal-700 rounded-lg p-3 text-xs text-teal-800 dark:text-teal-300 flex gap-2">
               <span className="text-base shrink-0" aria-hidden="true">💼</span>
               <div>
-                <p className="font-semibold mb-1">{lang === 'tr' ? 'Size Uygun İlanlar Maili' : 'Matching job postings email'}</p>
+                <p className="font-semibold mb-1">{lang === 'tr' ? 'En yeni ilanlar e-postası' : 'Newest job postings email'}</p>
                 <p className="leading-relaxed">
                   {lang === 'tr'
-                    ? 'Güncel iş ilanlarını seçili segmente mail olarak gönderir. Kişisel eşleşme için backend\'de userId desteği gerekir.'
-                    : 'Sends current job postings to the selected segment by email. Personalized matching requires userId support in the backend.'}
+                    ? 'Sitedeki en yeni iş ilanlarını seçili segmente e-posta olarak gönderir; herkese aynı ilanlar gider. İlanların kişiye göre seçilmesi için backend desteği gerekir.'
+                    : 'Sends the newest job postings on the site to the selected segment by email; everyone gets the same ones. Choosing them for each person needs backend support.'}
                 </p>
               </div>
             </div>
@@ -1533,7 +1533,7 @@ export default function MessagingTab({ stats }: Props) {
               className="w-full bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold py-3 rounded-lg text-sm transition-colors flex items-center justify-center gap-2">
               {jobMatchSendLoading && <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />}
               {jobMatchSendLoading
-                ? (lang === 'tr' ? 'Kişiselleştirip gönderiliyor…' : 'Personalizing & sending…')
+                ? (lang === 'tr' ? 'Gönderiliyor…' : 'Sending…')
                 : (lang === 'tr' ? '💼 İş Eşleşme Mailini Gönder' : '💼 Send job match email')}
             </button>
           </div>
