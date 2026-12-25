@@ -1,6 +1,7 @@
 import type { Db } from '../db/client';
 import type { ExtraContact } from './prospect-sources-types';
 import { decryptCredentials } from './credential-envelope';
+import { MarketingStoreError } from './errors';
 
 // Extra addresses of companies (a list the team brought, the team's Hunter account, a guess from a name), read by the
 // prospect cards and the outreach. Empty before schema 83.
@@ -21,6 +22,28 @@ export async function suppressedHosts(db: Db, scope: { organizationId: string; p
       : await db.prepare('SELECT host FROM platform_prospect_suppressions WHERE organization_id=?').all(scope.organizationId);
     return new Set((rows as { host: string }[]).map(row => row.host));
   } catch { return new Set<string>(); }
+}
+
+// ---- Companies handed over to PortFifty (lib/platform/prospect-handover.ts) ----
+// The host of a company's own site is what both products recognise it by. The newest event of a host decides, so a
+// company that was removed and found again is still known. Empty before schema 83.
+export const siteHost = (website: string) => { try { return new URL(website).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
+export type HandoverMark = { batch: string; at: string };
+export async function handedOver(db: Db, scope: { organizationId: string; projectId: string }) {
+  const marks = new Map<string, HandoverMark>();
+  let rows: { kind: string; detail_json: string; created_at: string }[];
+  try {
+    rows = await db.prepare("SELECT kind,detail_json,created_at FROM platform_prospect_events WHERE organization_id=? AND project_id=? AND kind IN ('handover','handover_undone') ORDER BY created_at").all(scope.organizationId, scope.projectId) as typeof rows;
+  } catch (error) { if (/no such table|invalid object name/i.test(String(error))) return marks; throw error; }
+  for (const row of rows) {
+    const { host, batch } = JSON.parse(row.detail_json) as { host: string; batch: string };
+    if (row.kind === 'handover') marks.set(host, { batch, at: row.created_at }); else marks.delete(host);
+  }
+  return marks;
+}
+// One company, one sender: whoever wants to write to it from here takes it back first.
+export async function refuseHandedOver(db: Db, scope: { organizationId: string; projectId: string }, website: string) {
+  if ((await handedOver(db, scope)).has(siteHost(website))) throw new MarketingStoreError('Bu firma PortFifty’ye aktarıldı; satışı orada yürüyor. Ryzevo’dan iletişim kurmak için önce kartından geri alın.', 409);
 }
 
 // ---- Warm introductions (lib/platform/prospect-network.ts): matching people's companies with the prospects ----

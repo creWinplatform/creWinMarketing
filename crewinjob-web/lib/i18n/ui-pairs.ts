@@ -348,6 +348,7 @@ export const UI_PAIRS: Record<string, string> = {
   "Plan ödeme bilgisi alınamadı. Yeniden deneyin.": "Could not load plan payments. Try again.",
   "Plan ve kullanım bilgisi alınamadı. Yenileyerek tekrar deneyin.": "Could not load plan and usage. Refresh to try again.",
   "Plan ve ödeme": "Plan and payment",
+  "PortFifty e-postanın dilini ülkeye göre seçer. Ülkeyi firmanın kartında “Düzenle” ile yazın.": "PortFifty picks the email’s language by country. Write the country with “Edit” on the company’s card.",
   "Proje açılamadı.": "Could not open the project.",
   "Proje değiştirilemedi.": "Could not switch project.",
   "Proje erişimi doğrulanamadı. Yeniden giriş yapın.": "Could not verify project access. Please sign in again.",

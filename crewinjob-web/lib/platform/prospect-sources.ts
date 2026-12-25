@@ -40,6 +40,7 @@ const HEADERS: Record<string, string[]> = {
   phone: ['telefon', 'tel', 'phone', 'gsm'],
   sector: ['sektör', 'sektor', 'sector', 'kategori', 'category', 'industry'],
   city: ['şehir', 'sehir', 'il', 'ilçe', 'ilce', 'city', 'town'],
+  country: ['ülke', 'ulke', 'country'],
 };
 export function parseCsv(text: string, maxRows: number) {
   const source = text.replace(/^﻿/, ''), firstLine = source.split(/\r?\n/, 1)[0] || '', separator = (firstLine.match(/;/g) || []).length > (firstLine.match(/,/g) || []).length ? ';' : ',';
@@ -145,7 +146,7 @@ export class ProspectSources {
         if (!origin || !row.company || !key || seen.has(key) || suppressed.has(key) || room <= 0) { skipped++; continue; }
         seen.add(key); room--; added++;
         const prospectId = `prospect_${randomUUID()}`;
-        await this.db.prepare('INSERT INTO platform_prospects(id,organization_id,project_id,company,website,sector,country,reason,contact_role,reason_source,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(prospectId, ...this.args(), row.company, origin, row.sector.slice(0, 80), '', '', '', null, this.scope.subject, now, now);
+        await this.db.prepare('INSERT INTO platform_prospects(id,organization_id,project_id,company,website,sector,country,reason,contact_role,reason_source,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(prospectId, ...this.args(), row.company, origin, row.sector.slice(0, 80), row.country.slice(0, 60), '', '', null, this.scope.subject, now, now);
         await this.db.prepare("INSERT INTO platform_prospect_insights(prospect_id,organization_id,project_id,source,source_ref,city,address,category,rating,reviews,signals_json,scanned_at,updated_at) VALUES(?,?,?,'manual',?,?,'',?,NULL,NULL,NULL,NULL,?)").run(prospectId, ...this.args(), `import:${id}`, row.city.slice(0, 80), row.sector.slice(0, 80), now);
         const email = row.email.toLowerCase();
         if (EMAIL.test(email)) await this.addExtra(prospectId, { kind: 'email', value: email, source: 'import', person: PERSONAL_MAIL.test(email) || !ROLE_ADDRESS.test(email.split('@')[0]), confidence: null, note: '' });

@@ -9,7 +9,7 @@ import { ProjectOperations } from './operations';
 import { COACH_BANNED, coachClip, coachObject, coachText, type CoachGenerator } from './coach';
 import { parseCoachJson, runCoachAi } from './coach-ai';
 import { prospectDetailsReady, removeProspectDetails } from './prospect-finder';
-import { suppressedHosts } from './prospect-contacts';
+import { refuseHandedOver, suppressedHosts } from './prospect-contacts';
 import { autoAssignProspect } from './prospect-outreach';
 import {isNoSite, PROSPECT_LIMITS, type ProspectState, type ProspectView, type ProspectsSnapshot } from './prospect-types';
 
@@ -119,7 +119,7 @@ export class ProjectProspects{
   }
   // Outreach is planned as a Calendar task for a person to do; nothing is sent from here.
   async plan(raw:Record<string,unknown>){
-    await this.authorize('content.write');
+    await this.authorize('content.write');await refuseHandedOver(this.db,{organizationId:this.scope.organizationId,projectId:this.scope.projectId},(await this.row(raw.id)).website);
     return await this.db.transaction(async ()=>{const row=await this.row(raw.id);if(row.state!=='approved')throw new MarketingStoreError('Yalnız onaylı adaylar için temas planlanabilir.',409);
       const operations=new ProjectOperations(this.db,this.scope),current=row.task_id?(await operations.tasks()).find(task=>task.id===row.task_id&&!['completed','cancelled'].includes(task.status)):undefined;
       if(current)return {created:false,task:current,snapshot:await this.read()};

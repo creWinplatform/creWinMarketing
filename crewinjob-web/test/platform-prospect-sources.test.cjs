@@ -8,8 +8,8 @@ const KEY='34'.repeat(32);
 const page=(extra='')=>`<html><head><title>X</title><meta name="viewport" content="width=device-width"><script src="https://connect.facebook.net/en_US/fbevents.js"></script></head><body>${extra}<footer>© 2019</footer></body></html>`;
 
 test('a CSV list is read with either separator, quotes and Turkish headers; name guesses fold Turkish letters',()=>{
-  const {rows,more}=parseCsv('﻿Firma;Web sitesi;E-posta;Telefon;Sektör;Şehir\n"Gülüş; Diş";gulus.example;info@gulus.example;0216 555 11 22;Diş;Kadıköy\nBoş;;;;;\n',200);
-  assert.equal(more,false);assert.equal(rows.length,2);assert.deepEqual(plain(rows[0]),{company:'Gülüş; Diş',website:'gulus.example',email:'info@gulus.example',phone:'0216 555 11 22',sector:'Diş',city:'Kadıköy'});
+  const {rows,more}=parseCsv('﻿Firma;Web sitesi;E-posta;Telefon;Sektör;Şehir;Ülke\n"Gülüş; Diş";gulus.example;info@gulus.example;0216 555 11 22;Diş;Kadıköy;Türkiye\nBoş;;;;;;\n',200);
+  assert.equal(more,false);assert.equal(rows.length,2);assert.deepEqual(plain(rows[0]),{company:'Gülüş; Diş',website:'gulus.example',email:'info@gulus.example',phone:'0216 555 11 22',sector:'Diş',city:'Kadıköy',country:'Türkiye'});
   assert.equal(parseCsv('company,website\nA,a.example\nB,b.example\nC,c.example',2).more,true);
   assert.throws(()=>parseCsv('ad,soyad\nx,y',10),e=>e.status===400,'company and website columns are required');
   assert.deepEqual(plain(guessAddresses('Şükrü','Çağlayan Öztürk','firma.example')),['sukru.ozturk@firma.example','sukru@firma.example','sozturk@firma.example','sukruozturk@firma.example','sukru_ozturk@firma.example']);
@@ -23,7 +23,7 @@ test('lists, Hunter and guesses need the owner’s acceptance; personal mailboxe
     if(url.includes('domain-search'))return {status:200,text:JSON.stringify({data:{emails:[{value:'ayse.kaya@gulus.example',type:'personal',confidence:91,first_name:'Ayşe',last_name:'Kaya',position:'Klinik müdürü'},{value:'info@gulus.example',type:'generic',confidence:80},{value:'spam@other.example',type:'generic'}]}})};
     throw new Error('unexpected');};
   const sources=new ProspectSources(f.db,f.scope,KEY,http),editor=await f.member('editor'),viewer=await f.member('viewer');
-  const csv='Firma,Web sitesi,E-posta,Telefon,Sektör,Şehir\nGülüş Diş,https://www.gulus.example/,info@gulus.example,+90 216 555 11 22,Diş,Kadıköy\nKişisel,kisisel.example,ali@gmail.com,,,\nTekrar,gulus.example,,,,\nSitesiz,,x@y.example,,,\nEngelli,engelli.example,,,,';
+  const csv='Firma,Web sitesi,E-posta,Telefon,Sektör,Şehir,Ülke\nGülüş Diş,https://www.gulus.example/,info@gulus.example,+90 216 555 11 22,Diş,Kadıköy,Türkiye\nKişisel,kisisel.example,ali@gmail.com,,,\nTekrar,gulus.example,,,,\nSitesiz,,x@y.example,,,\nEngelli,engelli.example,,,,';
   await assert.rejects(sources.importList({csv}),e=>e.status===409,'not before acceptance');
   await assert.rejects(new ProspectSources(f.db,editor,KEY,http).acceptTerms({kind:'list',accepted:true,version:SOURCE_TERMS_VERSION}),e=>e.status===403,'only the owner accepts');
   await assert.rejects(sources.acceptTerms({kind:'list',accepted:true,version:'old'}),e=>e.status===400);
@@ -33,7 +33,7 @@ test('lists, Hunter and guesses need the owner’s acceptance; personal mailboxe
   const result=plain(await sources.importList({csv}));assert.equal(result.added,2);assert.equal(result.skipped,3,'duplicate, no website and the never-contact list');
   const finder=plain(await new ProspectFinder(f.db,f.scope,async()=>{throw new Error('no');},async()=>{throw new Error('no');}).read()),list=plain(await new ProjectProspects(f.db,f.scope).read()).prospects;
   const gulus=list.find(item=>item.company==='Gülüş Diş'),personal=list.find(item=>item.company==='Kişisel');
-  assert.equal(gulus.website,'https://www.gulus.example');assert.deepEqual(finder.insights[gulus.id].contacts.map(item=>[item.value,item.source,item.person]),[['info@gulus.example','import',false],['+902165551122','import',false]]);
+  assert.equal(gulus.website,'https://www.gulus.example');assert.equal(gulus.country,'Türkiye');assert.equal(personal.country,'','a row without the country');assert.deepEqual(finder.insights[gulus.id].contacts.map(item=>[item.value,item.source,item.person]),[['info@gulus.example','import',false],['+902165551122','import',false]]);
   assert.equal(finder.insights[personal.id].contacts[0].person,true,'a gmail address is a person');
   // Hunter: the key is checked, stored encrypted and sent in a header, never in the address.
   await assert.rejects(new ProspectSources(f.db,editor,KEY,http).saveHunterKey({apiKey:'a'.repeat(40)}),e=>e.status===403);

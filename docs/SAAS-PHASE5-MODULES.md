@@ -103,6 +103,7 @@ Tables: `platform_seo_scans`, `platform_seo_scan_pages`, `platform_seo_findings`
 
 - **Approval:** needs a checked page, a written reason and the approval right. Editing the reason sends the prospect back to "candidate".
 - **Outreach:** an approved prospect becomes one Calendar task. Nothing is sent to anyone.
+- **Companies abroad:** approved ones can be handed over to PortFifty as two CSV files; Ryzevo then stops writing to them. See [RYZEVO-PORTFIFTY.md](RYZEVO-PORTFIFTY.md) (Turkish).
 
 **Schema 42:** `platform_prospects`.
 

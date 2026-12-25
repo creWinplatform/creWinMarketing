@@ -9,7 +9,7 @@ import { decryptCredentials, encryptCredentials } from './credential-envelope';
 import { SOURCE_TERMS_VERSION } from './prospect-sources-types';
 import { ProjectProspects } from './prospects';
 import { ProspectOutreach } from './prospect-outreach';
-import { DECISION, companyKey, fold, sameCompany } from './prospect-contacts';
+import { DECISION, companyKey, fold, handedOver, sameCompany, siteHost } from './prospect-contacts';
 import { NETWORK_LIMITS as LIMITS, type NetworkCompany, type NetworkContact, type NetworkMatch, type NetworkSnapshot, type NetworkState } from './prospect-network-types';
 
 type Json = Record<string, unknown>;
@@ -153,8 +153,9 @@ Return JSON only: {"text":"..."}`;
     const prospectId = typeof raw.prospectId === 'string' ? raw.prospectId : null, now = new Date().toISOString();
     await this.db.prepare('UPDATE platform_network_contacts SET state=?,asked_at=CASE WHEN ?=\'asked\' THEN ? ELSE asked_at END,prospect_id=COALESCE(?,prospect_id),updated_at=? WHERE id=?').run(state, state, now, prospectId, now, row.id);
     if (state === 'asked' && prospectId) {
-      const prospect = await this.db.prepare('SELECT state FROM platform_prospects WHERE id=? AND organization_id=? AND project_id=?').get(prospectId, ...this.args()) as { state: string } | undefined;
-      if (prospect?.state === 'approved') await new ProspectOutreach(this.db, this.scope, this.key).touch({ id: prospectId, channel: 'network' });
+      const prospect = await this.db.prepare('SELECT state,website FROM platform_prospects WHERE id=? AND organization_id=? AND project_id=?').get(prospectId, ...this.args()) as { state: string; website: string } | undefined;
+      // A company handed over to PortFifty is not moved in this pipeline; only the connection's own state is kept.
+      if (prospect?.state === 'approved' && !(await handedOver(this.db, { organizationId: this.scope.organizationId, projectId: this.scope.projectId })).has(siteHost(prospect.website))) await new ProspectOutreach(this.db, this.scope, this.key).touch({ id: prospectId, channel: 'network' });
     }
     await this.audit(`prospect.network.${state}`);
     return await this.read();

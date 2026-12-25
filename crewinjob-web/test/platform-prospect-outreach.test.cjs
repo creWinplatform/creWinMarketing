@@ -9,7 +9,7 @@ const proof={identity:true,dkim:true,account:true,events:true,sandbox:true,mailF
 const page=(name,email)=>`<html><head><title>${name}</title><meta name="viewport" content="width=device-width"></head><body><h1>${name}</h1><p>${email}</p><a href="tel:+90 216 555 11 22">Ara</a><footer>© 2018 ${name}</footer></body></html>`;
 const SITES={'https://gulus.example':page('Gülüş Diş','info@gulus.example'),'https://moda.example':page('Moda Klinik','iletisim@moda.example'),'https://kent.example':page('Kent Ofis','bilgi@kent.example')};
 const sites=async url=>{const key=url.replace(/\/$/,'');if(!SITES[key])throw new Error('unreachable');return {finalUrl:`${key}/`,html:SITES[key]};};
-const ENV=['PLATFORM_PUBLIC_ORIGIN','PLATFORM_EMAIL_PILOT_SEND_ENABLED','PLATFORM_PROSPECT_EMAIL_ENABLED','PLATFORM_GEMINI_API_KEY','PLATFORM_GEMINI_MODEL'];
+const ENV=['PLATFORM_PORTFIFTY_HANDOVER_ENABLED','PLATFORM_PUBLIC_ORIGIN','PLATFORM_EMAIL_PILOT_SEND_ENABLED','PLATFORM_PROSPECT_EMAIL_ENABLED','PLATFORM_GEMINI_API_KEY','PLATFORM_GEMINI_MODEL'];
 // A project with a verified SES sender (as the email pilot tests set it up) and approved, scanned prospects.
 async function withSales(work){
  const saved=Object.fromEntries(ENV.map(key=>[key,process.env[key]]));process.env.PLATFORM_PUBLIC_ORIGIN='https://ryzevo.example';process.env.PLATFORM_EMAIL_PILOT_SEND_ENABLED='1';delete process.env.PLATFORM_PROSPECT_EMAIL_ENABLED;delete process.env.PLATFORM_GEMINI_API_KEY;delete process.env.PLATFORM_GEMINI_MODEL;
@@ -270,4 +270,22 @@ test('a person’s work address: the privacy link is required, the first email s
   // Without AI, an interested reply still gets a ready answer with the booking link.
   const snap=plain(await sales.reply({id,kind:'interested'}));assert.match(snap.outreach[id].reply.draft,/https:\/\/cal\.example\/ryzevo/);
   const {replyTemplate}=load('prospect-outreach.ts');assert.equal(replyTemplate('auto_reply',true,''),'');assert.match(replyTemplate('wrong_person',true,''),/kişinin adını/);
+}));
+
+test('a company handed over to PortFifty gets no email from here: neither its waiting draft nor a follow-up',()=>withSales(async f=>{
+  process.env.PLATFORM_PROSPECT_EMAIL_ENABLED='1';process.env.PLATFORM_PORTFIFTY_HANDOVER_ENABLED='1';
+  const {ProspectHandover}=load('prospect-handover.ts'),handover=new ProspectHandover(f.db,f.scope,KEY),id=await f.prospect('Gülüş Diş','https://gulus.example'),sales=f.sales(),refused=e=>e.status===409&&/PortFifty/.test(e.message);
+  const approve=async()=>{const {revision}=plain(await sales.read()).outreach[id];return plain(await sales.approve({id,expectedRevision:revision,acknowledged:true},'https://ryzevo.example'));};
+  await sales.draft({id,mode:'template'});
+  let snap=plain(await handover.handOver({ids:[id]}));assert.equal(snap.batches[0].contacts,1);
+  assert.match((await handover.file({batch:snap.batches[0].id,kind:'contacts'})).csv,/Gülüş Diş Ekibi;;info@gulus\.example;'\+902165551122;;gulus\.example\r\n$/,'what the scan found on the site');
+  await assert.rejects(approve(),refused);assert.equal(f.mails.length,0);
+  // Taken back, the same draft goes out; from then on the sale is here and the company can no longer be handed over.
+  await handover.takeBack({id});snap=await approve();assert.equal(f.mails.length,1);assert.equal(snap.outreach[id].state,'active');
+  assert.equal(plain(await handover.read()).held.started,1);await assert.rejects(handover.handOver({ids:[id]}),e=>e.status===409);
+  // Handed over in the same moment as the approval: the follow-up is stopped right before it would go.
+  f.db.prepare('INSERT INTO platform_prospect_events(id,prospect_id,organization_id,project_id,kind,detail_json,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?)').run('race',id,f.a.organizationId,f.a.projectId,'handover',JSON.stringify({to:'portfifty',batch:'race',host:'gulus.example'}),f.scope.subject,new Date(Date.now()+1000).toISOString());
+  f.db.prepare('UPDATE platform_prospect_outreach SET next_due_at=? WHERE prospect_id=?').run(new Date(Date.now()-1000).toISOString(),id);
+  assert.equal(await deliverDueOutreach(f.db,KEY,{deliver:f.deliver,anyTime:true}),0);assert.equal(f.mails.length,1);
+  const item=plain(await sales.read()).outreach[id];assert.equal(item.state,'stopped');assert.equal(item.stopReason,'handover');
 }));

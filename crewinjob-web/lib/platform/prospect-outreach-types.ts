@@ -43,7 +43,7 @@ export const REPLY_CLASSES: Record<ReplyClass, { label: Pair; effect: Pair }> = 
 
 export type OutreachStep = { subject: string; body: string };
 export type OutreachState = 'draft' | 'active' | 'finished' | 'replied' | 'stopped' | 'bounced' | 'failed';
-export type OutreachStopReason = 'cancelled' | 'replied' | 'unsubscribed' | 'blocked' | 'bounced' | 'complained' | 'uncertain' | 'rejected' | 'stage' | 'removed';
+export type OutreachStopReason = 'cancelled' | 'replied' | 'unsubscribed' | 'blocked' | 'bounced' | 'complained' | 'uncertain' | 'rejected' | 'stage' | 'removed' | 'handover';
 export type OutreachWait = null | 'switch_off' | 'sender_not_ready' | 'sales_domain' | 'privacy' | 'credits' | 'iys' | 'paused' | 'daily_limit' | 'window' | 'no_origin';
 export const WAIT_LABELS: Record<Exclude<OutreachWait, null>, Pair> = {
   switch_off: ['Satış e-postası gönderimi bu sunucuda kapalı.', 'Sales email sending is off on this server.'],

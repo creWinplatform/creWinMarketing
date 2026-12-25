@@ -363,8 +363,7 @@
 .prospect-link-box{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;width:100%}.prospect-link-box input{min-height:40px;border:1px solid var(--studio-border);border-radius:8px;background:var(--studio-bg);color:var(--studio-ink);padding:0 10px;font:inherit;font-size:13px;min-width:0}
 .prospect-link-box p{grid-column:1/-1;margin:0}
 @media (max-width:640px){.finder-row{grid-template-columns:1fr}.prospect-link-box{grid-template-columns:1fr auto}.prospect-link-box a{grid-column:1/-1}}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .prospect-score-high{background:#14532d;color:#dcfce7;border-color:#166534}:root:not([data-theme="light"]) .prospect-score-mid{background:#713f12;color:#fef9c3;border-color:#a16207}:root:not([data-theme="light"]) .prospect-signals .is-yes{color:#86efac}:root:not([data-theme="light"]) .prospect-signals .is-no{color:#fdba74}}
-:root[data-theme="dark"] .prospect-score-high{background:#14532d;color:#dcfce7;border-color:#166534}:root[data-theme="dark"] .prospect-score-mid{background:#713f12;color:#fef9c3;border-color:#a16207}:root[data-theme="dark"] .prospect-signals .is-yes{color:#86efac}:root[data-theme="dark"] .prospect-signals .is-no{color:#fdba74}
+.dark .prospect-score-high{background:#14532d;color:#dcfce7;border-color:#166534}.dark .prospect-score-mid{background:#713f12;color:#fef9c3;border-color:#a16207}.dark .prospect-signals .is-yes{color:#86efac}.dark .prospect-signals .is-no{color:#fdba74}
 .finder-quota{margin:0;font-size:12px}.finder-quota.is-blocked{color:#9a3412}
 /* Sales assistant: reaching out, replies and the pipeline */
 .sales-setup>summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:pointer;list-style:none;min-height:44px}.sales-setup>summary::-webkit-details-marker{display:none}
@@ -397,8 +396,7 @@
 .sales-column ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}.sales-column li button{display:grid;gap:2px;width:100%;text-align:left;padding:8px;border:1px solid var(--studio-border);border-radius:8px;background:var(--studio-bg);color:var(--studio-ink);font:inherit;font-size:13px;cursor:pointer;min-height:44px}
 .sales-column-won{border-color:#86efac}.sales-column-lost{opacity:.85}
 @media (max-width:640px){.sales-board{grid-template-columns:1fr;overflow-x:visible}.sales-stage-row>*{flex:1 1 100%}.sales-stage-row button{width:100%;justify-content:center}}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .sales-badge.is-ok{background:#14532d;color:#dcfce7;border-color:#166534}:root:not([data-theme="light"]) .sales-badge.is-warn{background:#7c2d12;color:#ffedd5;border-color:#9a3412}}
-:root[data-theme="dark"] .sales-badge.is-ok{background:#14532d;color:#dcfce7;border-color:#166534}:root[data-theme="dark"] .sales-badge.is-warn{background:#7c2d12;color:#ffedd5;border-color:#9a3412}
+.dark .sales-badge.is-ok{background:#14532d;color:#dcfce7;border-color:#166534}.dark .sales-badge.is-warn{background:#7c2d12;color:#ffedd5;border-color:#9a3412}
 
 /* Sales assistant: advanced sources, triggers and learning */
 .sources-section{display:grid;gap:8px;padding-top:10px;border-top:1px solid var(--studio-border);min-width:0}.sources-section h3{display:flex;align-items:center;gap:8px;margin:0;font-size:14px}
@@ -499,3 +497,7 @@
 .segment-card .coach-action-buttons .studio-secondary,.segment-form .coach-action-buttons .studio-secondary,.sales-domain .coach-action-buttons .studio-secondary,.segments-panel .finder-head .studio-secondary{flex:0 1 auto;justify-content:center}
 .segments-hint{margin:0;font-size:12px}
 .finder-nosite{margin:4px 0;font-size:13px}
+/* Handing companies over to PortFifty (ProspectHandover) */
+.handover-countries{display:grid;gap:8px;margin:0;padding:0;border:0;min-width:0}.handover-countries legend,.handover h3{padding:0;margin:0 0 6px;font-size:14px;font-weight:700}.handover section{display:grid;gap:6px;min-width:0}
+.handover-countries .design-toggle{display:flex;align-items:flex-start;gap:8px;min-height:32px;font-size:13px;line-height:1.5;cursor:pointer}.handover-countries .design-toggle>span{min-width:0;overflow-wrap:anywhere}.handover-countries small{display:block;font-size:12px}
+.handover-files{display:grid;gap:8px;margin:0;padding:0;list-style:none}.handover-files li{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px}.handover-files li>span:first-child{min-width:92px}@media (max-width:640px){.handover-files li>span:first-child{flex-basis:100%}}

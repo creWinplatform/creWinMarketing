@@ -19,7 +19,7 @@ import { fetchTransport, type IysTransport } from './iys-client';
 import { ProspectFinder, prospectDetailsReady } from './prospect-finder';
 import { SIGNALS, type FinderSettings, type Signal, type SignalKey } from './prospect-finder-types';
 import { PERSONAL_MAIL } from './prospect-sources-types';
-import { networkByProspect, suppressedHosts } from './prospect-contacts';
+import { handedOver, networkByProspect, refuseHandedOver, siteHost, suppressedHosts } from './prospect-contacts';
 import { bookingUrlFor } from './prospect-workflow';
 import { OutreachDomain, markSalesDomainUsed, salesSender } from './outreach-domain';
 import { segmentOf } from './prospect-segments';
@@ -67,7 +67,7 @@ const clean = (value: unknown, max: number) => typeof value === 'string' ? value
 const line = (value: unknown, max: number) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '';
 // The company's own site host: the "never contact again" list is kept by host, so it survives removing the company
 // and finding it again in a later search.
-export const prospectHost = (website: string) => { try { return new URL(website).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
+export const prospectHost = siteHost;
 export async function suppressProspectHost(db: Db, scope: { organizationId: string; projectId: string }, website: string, reason: string) {
   const host = prospectHost(website); if (!host) return;
   await db.prepare('INSERT INTO platform_prospect_suppressions(organization_id,project_id,host,reason,created_at) VALUES(?,?,?,?,?) ON CONFLICT(organization_id,project_id,host) DO NOTHING').run(scope.organizationId, scope.projectId, host, reason.slice(0, 40), new Date().toISOString());
@@ -369,6 +369,7 @@ export class ProspectOutreach {
     await this.authorize('content.write');
     const prospect = await this.prospect(raw.id);
     if (prospect.state !== 'approved') throw new MarketingStoreError('Satış e-postası yalnız onaylı adaylar için hazırlanır.', 409);
+    await refuseHandedOver(this.db, this.scope2(), prospect.website);
     const existing = await this.row(prospect.id);
     if (existing?.state === 'active') throw new MarketingStoreError('Bu firmaya gönderim sürüyor. Yeni taslak için önce gönderimi durdurun.', 409);
     const project = await this.project(), language: 'tr' | 'en' = project.language === 'en' ? 'en' : 'tr', contact = await this.emailContact(prospect.id, raw.contactId);
@@ -450,6 +451,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     this.expect(row, raw);
     if (row.state !== 'draft') throw new MarketingStoreError('Bu sıra zaten onaylandı veya bitti.', 409);
     if (prospect.state !== 'approved') throw new MarketingStoreError('Satış e-postası yalnız onaylı adaylara gider.', 409);
+    await refuseHandedOver(this.db, this.scope2(), prospect.website);
     if (!row.contact_id || !row.email_key) throw new MarketingStoreError('Bu firma için yayımlanmış bir kurumsal e-posta adresi yok. LinkedIn veya WhatsApp mesajını kullanabilirsiniz.', 409);
     if (raw.acknowledged !== true) throw new MarketingStoreError('Gönderimi onaylamak için metinleri okuduğunuzu ve alıcının bir firma adresi olduğunu onaylayın.');
     const ready = await this.readiness();
@@ -476,6 +478,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     await this.db.transaction(async () => {
       const current = await this.row(prospect.id);
       if (!current || current.revision !== row.revision || current.state !== 'draft') throw new MarketingStoreError('Bu satış e-postası başka bir sekmede değişti. Yenileyip tekrar deneyin.', 409);
+      await refuseHandedOver(this.db, this.scope2(), prospect.website);
       await this.db.prepare("UPDATE platform_prospect_outreach SET state='active',digest=?,approved_by=?,approved_at=?,encrypted_link=?,sent_steps=0,next_due_at=?,wait_reason=NULL,stop_reason=NULL,revision=revision+1,updated_at=? WHERE id=?")
         .run(sha(JSON.stringify(steps)), this.scope.subject, new Date(now).toISOString(), encryptCredentials({ link }, this.key, ...this.args(), `outreach-link:${row.id}`), new Date(this.next(now, project.timezone)).toISOString(), new Date(now).toISOString(), row.id);
       await this.audit('prospect.outreach.approve');
@@ -506,6 +509,8 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
   // Why the next email may not go now; null when it may. Each check is repeated right before the SMTP submission.
   private async waitFor(row: Row, now: number): Promise<OutreachWait | OutreachStopReason> {
     if (await this.blocked(row)) return 'blocked';
+    const site = (await this.db.prepare('SELECT website FROM platform_prospects WHERE id=?').get(row.prospect_id) as { website: string } | undefined)?.website;
+    if (site && (await handedOver(this.db, this.scope2())).has(siteHost(site))) return 'handover';
     if (['won', 'lost'].includes(await this.pipelineStage(row.prospect_id))) return 'stage';
     const ready = await this.readiness();
     if (!ready.switchOn) return 'switch_off';
@@ -544,7 +549,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
         if (iys === 'iys_rejected') reason = 'blocked'; else if (iys) reason = 'iys';
       }
     }
-    if (reason && ['blocked', 'stage', 'removed'].includes(reason)) {
+    if (reason && ['blocked', 'handover', 'stage', 'removed'].includes(reason)) {
       await this.db.transaction(async () => { await this.stop(claimed, reason as OutreachStopReason, 'stopped'); });
       return 'stopped';
     }
@@ -787,6 +792,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     const prospect = await this.prospect(raw.id), channel = ['linkedin', 'whatsapp', 'phone', 'network'].includes(String(raw.channel)) ? raw.channel as ChannelTouch['channel'] : null;
     if (!channel) throw new MarketingStoreError('Geçersiz kanal.');
     if (prospect.state !== 'approved') throw new MarketingStoreError('Yalnız onaylı adaylarla temas kaydedilir.', 409);
+    await refuseHandedOver(this.db, this.scope2(), prospect.website);
     const segment = await segmentOf(this.db, prospect.id);
     await this.db.transaction(async () => { await this.event(prospect.id, 'touch', { channel, ...(segment ? { segment } : {}) }); await this.advance(prospect.id, 'contacted'); await this.audit(`prospect.touch:${channel}`); });
     return await this.read();

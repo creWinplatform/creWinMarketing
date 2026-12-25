@@ -5,7 +5,7 @@ import { fetchPublic, readLimited } from '../site-audit';
 import { PlatformRepository } from './repository';
 import { projectFeatures } from './entitlements';
 import { MarketingStoreError, type MarketingScope } from './marketing-store';
-import { extraContacts, suppressedHosts } from './prospect-contacts';
+import { extraContacts, handedOver, suppressedHosts } from './prospect-contacts';
 import { joinSegment, segmentExists } from './prospect-segments';
 import { isNoSite } from './prospect-types';
 import { realWebsite } from './site';
@@ -321,8 +321,8 @@ export class ProspectFinder {
       throw new MarketingStoreError(source === 'maps' ? 'Google Haritalar sonuçları şu anda alınamadı. Biraz sonra tekrar deneyin.' : 'OpenStreetMap şu anda yanıt vermiyor. Biraz sonra tekrar deneyin.', 502);
     }
     const withSite = listings.map(item => ({ ...item, origin: siteOrigin(item.website) })).filter((item): item is Listing & { origin: string } => Boolean(item.origin && item.name)), withoutWebsite = listings.length - withSite.length;
-    // Companies that asked never to be contacted again are not added back.
-    const suppressed = await suppressedHosts(this.db, this.args2());
+    // Companies that asked never to be contacted again are not added back, nor the ones handed over to PortFifty.
+    const suppressed = await suppressedHosts(this.db, this.args2()), elsewhere = await handedOver(this.db, this.args2());
     const added = await this.db.transaction(async () => {
       const existing = await this.db.prepare('SELECT website FROM platform_prospects WHERE organization_id=? AND project_id=?').all(...this.args()) as { website: string }[];
       const seen = new Set(existing.map(row => host(row.website))), listed = new Set(existing.map(row => row.website)); let room = Math.max(0, 200 - existing.length), count = 0, noSite = 0; const ids: string[] = [];
@@ -332,7 +332,7 @@ export class ProspectFinder {
       const siteLimit = FINDER_LIMITS.perSearch - Math.min(noSiteNew, Math.ceil(FINDER_LIMITS.perSearch / 2));
       for (const item of withSite) {
         if (count >= siteLimit || room <= 0) break;
-        const key = host(item.origin); if (!key || seen.has(key) || suppressed.has(key)) continue; seen.add(key);
+        const key = host(item.origin); if (!key || seen.has(key) || suppressed.has(key) || elsewhere.has(key)) continue; seen.add(key);
         const id = `prospect_${randomUUID()}`;
         await this.db.prepare('INSERT INTO platform_prospects(id,organization_id,project_id,company,website,sector,country,reason,contact_role,reason_source,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id, ...this.args(), item.name, item.origin, (item.category || sectorText).slice(0, 80), country, '', '', null, this.scope.subject, now, now);
         await this.db.prepare('INSERT INTO platform_prospect_insights(prospect_id,organization_id,project_id,source,source_ref,city,address,category,rating,reviews,signals_json,scanned_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL,?)').run(id, ...this.args(), source, item.ref || null, item.city, item.address, item.category, item.rating, item.reviews, now);
@@ -501,7 +501,8 @@ export async function prospectDetailsReady(db: Db): Promise<false | 'finder' | '
   try { await db.prepare('SELECT COUNT(*) AS n FROM platform_prospect_segment_members WHERE 1=0').get(); return 'segments'; } catch { return 'sales'; }
 }
 // Dependent rows of a prospect, removed before the prospect itself. The touch history (no names, no addresses) stays
-// for the team's figures; blocked addresses stay blocked.
+// for the team's figures, and a handover to PortFifty (the site's host) so the company is known if it is found again;
+// blocked addresses stay blocked.
 export async function removeProspectDetails(db: Db, prospectId: string, level: 'finder' | 'sales' | 'segments' = 'finder') {
   if (level === 'segments') await db.prepare('DELETE FROM platform_prospect_segment_members WHERE prospect_id=?').run(prospectId);
   if (level === 'sales' || level === 'segments') {
