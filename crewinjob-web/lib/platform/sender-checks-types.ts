@@ -1,7 +1,7 @@
 // Sales emails from the project's own Amazon SES account go only while the sender's checks are fresh: the domain's TXT
 // record, Amazon SES, the SMTP login and a signed Amazon notification. While an approved sales email is due, they are
-// renewed by themselves (sender-checks.ts). This says why the sender is not ready and what to do. Pure data shared by
-// the server and the browser.
+// renewed by themselves (sender-checks.ts), so a new one can be approved although they ran out. This says why the sender
+// is not ready and what to do. Pure data shared by the server and the browser.
 type Pair = [string, string];
 export type SenderCheck = 'domain' | 'ses' | 'smtp' | 'feedback';
 export type SenderProblem =
@@ -11,10 +11,11 @@ export type SenderProblem =
   // The last check failed: it is tried again an hour later, while an email waits.
   | 'domain_missing' | 'domain_unavailable' | 'ses_unavailable' | 'ses_identity' | 'ses_dkim' | 'ses_account' | 'ses_events' | 'ses_mail_from' | 'smtp_failed'
   | 'feedback_denied' | 'feedback_unavailable' | 'feedback_lost'
-  // Nothing is wrong: the last good check, or the last notification, is only too old, or the new one is on its way.
+  // Nothing is wrong: the last good check, or the last notification, is only too old, the new one is on its way,
+  // or the day's limit for automatic checks is reached.
   | 'stale' | 'feedback' | 'feedback_waiting' | 'limit';
-// These settle themselves for an approved email that is due.
-export const SENDER_RENEWS: ReadonlySet<SenderProblem> = new Set<SenderProblem>(['stale', 'feedback', 'feedback_waiting']);
+// These settle themselves for an approved email that is due (the limit the next day), so they do not stop an approval.
+export const SENDER_RENEWS: ReadonlySet<SenderProblem> = new Set<SenderProblem>(['stale', 'feedback', 'feedback_waiting', 'limit']);
 // The message whose signed notification shows that Amazon's feedback reaches Ryzevo. Ryzevo or a person publishes it.
 export const FEEDBACK_CHECK_MESSAGE = '{"eventType":"RyzevoFeedbackCheck"}';
 export const SENDER_CHECK_LIMITS = {
@@ -53,8 +54,8 @@ export const SENDER_PROBLEMS: Record<SenderProblem, Pair> = {
   feedback_denied: [`Amazon anahtarınızın SNS konunuza mesaj yayımlama izni yok. AWS IAM’de bu anahtarın kullanıcısına, yalnız bu konu için sns:Publish iznini ekleyin; bekleyen e-posta varsa her saat yeniden denenir. İsterseniz mesajı konunuzda elle de yayımlayabilirsiniz: ${FEEDBACK_CHECK_MESSAGE}`, `Your Amazon key may not publish to your SNS topic. In AWS IAM, give this key’s user the sns:Publish permission for this topic only; while an email waits, it is tried again every hour. You can also publish the message in your topic by hand: ${FEEDBACK_CHECK_MESSAGE}`],
   feedback_unavailable: [`Kontrol mesajı Amazon SNS’e gönderilemedi: AWS yanıt vermedi ya da anahtarı veya konuyu kabul etmedi. AWS’de anahtarı ve SNS konunuzu kontrol edin; bekleyen e-posta varsa bir saat sonra yeniden denenir. İsterseniz mesajı konunuzda elle de yayımlayabilirsiniz: ${FEEDBACK_CHECK_MESSAGE}`, `The check message could not be sent to Amazon SNS: AWS did not answer, or did not accept the key or the topic. Check the key and your SNS topic in AWS; while an email waits, it is tried again an hour later. You can also publish the message in your topic by hand: ${FEEDBACK_CHECK_MESSAGE}`],
   feedback_lost: [`Kontrol mesajı Amazon SNS’e gitti ama imzalı bildirimi Ryzevo’ya dönmedi. Amazon SNS’te konunuzun HTTPS aboneliği onaylı mı ve adresi ${PLACE[0]} bölümündeki SNS adresiyle aynı mı, kontrol edin; bekleyen e-posta varsa her saat yeniden denenir.`, `The check message reached Amazon SNS, but its signed notification did not come back to Ryzevo. In Amazon SNS, check that your topic’s HTTPS subscription is confirmed and that its address is the SNS endpoint shown in ${PLACE[1]}; while an email waits, it is tried again every hour.`],
-  feedback: [`Son 24 saatte Amazon’dan bildirim gelmedi; hafta sonundan sonra bu olağandır. Onayladığınız bir e-posta gideceği zaman Ryzevo kontrol mesajını SNS konunuzda kendisi yayımlar. Yeni bir e-posta onaylamak için mesajı siz yayımlayın: ${FEEDBACK_CHECK_MESSAGE}`, `No notification came from Amazon in the last 24 hours; after a weekend this is normal. When an email you approved is about to go, Ryzevo publishes the check message in your SNS topic itself. To approve a new email, publish the message yourself: ${FEEDBACK_CHECK_MESSAGE}`],
+  feedback: [`Son 24 saatte Amazon’dan bildirim gelmedi; hafta sonundan sonra bu olağandır. Onayladığınız bir e-posta gideceği zaman Ryzevo kontrol mesajını SNS konunuzda kendisi yayımlar; e-posta, Amazon’un imzalı bildirimi gelince gider. Bunun için Amazon anahtarınızın o konuda sns:Publish izni olmalı.`, `No notification came from Amazon in the last 24 hours; after a weekend this is normal. When an email you approved is about to go, Ryzevo publishes the check message in your SNS topic itself, and the email goes once Amazon’s signed notification arrives. Your Amazon key needs the sns:Publish permission on that topic for this.`],
   feedback_waiting: ['Kontrol mesajı Amazon SNS’e gitti, imzalı bildirimin dönmesi bekleniyor. Bekleyen e-posta, bildirim gelince gider.', 'The check message went to Amazon SNS and its signed notification is awaited. The waiting email goes once it arrives.'],
-  stale: [`Son kontroller iyiydi ama süreleri doldu. Onayladığınız e-postalar için gönderimden hemen önce kendiliğinden yenilenirler. Yeni bir e-posta onaylamak için siz yenileyin: ${BY_HAND[0]}.`, `The last checks were fine but have run out. For emails you already approved they renew themselves right before sending. To approve a new email, renew them yourself: ${BY_HAND[1]}.`],
-  limit: [`Kontroller bugünkü otomatik yenileme sınırına ulaştı; yarın devam eder. Beklemek istemezseniz siz yenileyin: ${BY_HAND[0]}.`, `The checks reached today’s limit for automatic renewal; it continues tomorrow. If you do not want to wait, renew them yourself: ${BY_HAND[1]}.`],
+  stale: [`Son kontroller iyiydi ama süreleri doldu. Onayladığınız bir e-posta gitmeden hemen önce Ryzevo bunları kendisi yeniler; sizin bir şey yapmanız gerekmez.`, `The last checks were fine but have run out. Ryzevo renews them itself right before an email you approved goes out; there is nothing for you to do.`],
+  limit: [`Kontroller bugünkü otomatik yenileme sınırına ulaştı. Yarın kendiliğinden devam eder; onayladığınız e-postalar ondan sonra gider. Beklemek istemezseniz siz yenileyin: ${BY_HAND[0]}.`, `The checks reached today’s limit for automatic renewal. It continues by itself tomorrow, and the emails you approved go after that. If you do not want to wait, renew them yourself: ${BY_HAND[1]}.`],
 };

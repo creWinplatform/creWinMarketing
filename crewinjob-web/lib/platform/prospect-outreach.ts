@@ -13,6 +13,7 @@ import { normalizeSmtpConfiguration } from './email-configuration';
 import { blockEmail, emailAddress, emailIdentity, maskEmail, publicEmailOrigin } from './email-safety';
 import { emailSenderReadiness } from './email-sender';
 import { renewSenderChecks, senderStatus, type SenderCheckers } from './sender-checks';
+import { SENDER_RENEWS } from './sender-checks-types';
 import { SesProvider } from './ses-provider';
 import { submitSmtpPilot, type PilotDelivery, type PilotMail } from './email-delivery';
 import { checkOutreachRecipient, projectOutreachIysState, queueIysConsent } from './iys';
@@ -481,7 +482,9 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     const ready = await this.readiness();
     if (!ready.switchOn) throw new MarketingStoreError('Satış e-postası gönderimi bu sunucuda henüz açılmadı (PLATFORM_PROSPECT_EMAIL_ENABLED).', 503);
     if (ready.managed && ready.managed.waiting) throw new MarketingStoreError(`Yönetimli gönderim hazır değil: ${MANAGED_WAIT[ready.managed.waiting][0]}`, 409);
-    if (!ready.senderReady) throw new MarketingStoreError('Gönderen şu an hazır değil. Nedeni ve yapmanız gereken, Satış e-postası ayarları’ndaki gönderen satırında yazar.', 409);
+    // Checks that only ran out stop nobody from approving: they are renewed before the email goes (deliver). One that
+    // failed, a first one or a changed setting still does.
+    if (!ready.senderReady && !(ready.sender?.problem && SENDER_RENEWS.has(ready.sender.problem))) throw new MarketingStoreError('Gönderen şu an hazır değil. Nedeni ve yapmanız gereken, Satış e-postası ayarları’ndaki gönderen satırında yazar.', 409);
     if (!ready.publicOrigin) throw new MarketingStoreError('Ret bağlantısı için sunucunun genel adresi (PLATFORM_PUBLIC_ORIGIN) gerekli.', 503);
     if (ready.salesDomain && !ready.salesDomain.ready) throw new MarketingStoreError('Satış alan adının kontrolleri tamam değil: Satış ayarları → Satış alan adı → “Kontrol et”. Alan adını kaldırırsanız e-postalar ana alan adınızdan gider.', 409);
     if (ready.paused) throw new MarketingStoreError('Gönderim durduruldu (geri dönen veya şikâyet edilen e-posta ya da gönderen değişikliği). Bağlantı yöneticisi kontrol edip devam ettirmeli.', 409);
@@ -508,8 +511,9 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
         .run(sha(JSON.stringify(steps)), this.scope.subject, new Date(now).toISOString(), encryptCredentials({ link }, this.key, ...this.args(), `outreach-link:${row.id}`), new Date(this.next(now, sendTimeZones(prospect.country || '', project.timezone))).toISOString(), new Date(now).toISOString(), row.id);
       await this.audit('prospect.outreach.approve');
     });
-    // A failure here leaves the email due; the worker tries again once the short lease has passed.
-    await this.deliver(row.id).catch(error => { console.warn('[ryzevo] sales email not sent yet:', error instanceof Error ? error.message : error); return 'failed'; });
+    // A failure here leaves the email due; the worker tries again once the short lease has passed. Checks that ran out are
+    // left to the worker as well: the lookups can take long, and Amazon's notification comes only after this request.
+    await new ProspectOutreach(this.db, this.scope, this.key, { ...this.deps, renewals: { left: 0 } }).deliver(row.id).catch(error => { console.warn('[ryzevo] sales email not sent yet:', error instanceof Error ? error.message : error); return 'failed'; });
     return await this.read();
   }
   async cancel(raw: Json) {

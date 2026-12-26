@@ -106,6 +106,14 @@ While such an approved email is due, the worker repeats the checks that ran out
 (`lib/platform/sender-checks.ts`). What the checks ask and how long they last did
 not change; pilots and campaigns still need the buttons.
 
+**Approving a new email.** A person can approve a sales email although the checks
+ran out (`SENDER_RENEWS`: `stale`, `feedback`, `feedback_waiting`, `limit`).
+The approval itself looks nothing up: the email waits as `sender_check`, and the
+worker renews and sends it like any other approved email. With `limit` it goes
+after the renewal continues the next day. A first check, changed settings, a check
+that failed, an expired DNS value, a lost right or a missing `sns:Publish` still
+refuse the approval, and the panel says what to do.
+
 | Check | Lasts | Renewed for a due sales email |
 | --- | --- | --- |
 | Domain TXT record | 24 hours | yes |

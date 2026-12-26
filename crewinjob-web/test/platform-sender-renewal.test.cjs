@@ -8,7 +8,7 @@ const START='2026-12-30T07:00:00Z',MINUTE=60000,HOUR=60*MINUTE,DAY=24*HOUR;
 mock.timers.enable({apis:['Date'],now:at(START)});
 const {load}=require('./platform-loader.cjs'),{withSales,withSalesAndIys,plain,KEY}=require('./sales-fixture.cjs');
 const {deliverDueOutreach}=load('prospect-outreach.ts'),{renewSenderChecks}=load('sender-checks.ts'),{SENDER_PROBLEMS,SENDER_CHECK_LIMITS,FEEDBACK_CHECK_MESSAGE}=load('sender-checks-types.ts'),{snsRequest,publishFeedbackCheck}=load('sns-publish.ts'),{OUTREACH_LIMITS}=load('prospect-outreach-types.ts');
-const {SesProvider}=load('ses-provider.ts'),{ManagedSending,ManagedOperator}=load('managed-sending.ts'),{jobGuide}=load('job-guide.ts');
+const {SesProvider}=load('ses-provider.ts'),{ManagedSending,ManagedOperator}=load('managed-sending.ts'),{jobGuide}=load('job-guide.ts'),{PlatformRepository}=load('repository.ts');
 const PROOF={identity:true,dkim:true,account:true,events:true,sandbox:true,mailFrom:'provider_managed'};
 const checkersOf=()=>{const c={calls:[],answers:{domain:{verified:true,error:''},ses:PROOF,smtp:{status:'verified',message:'fixture'},feedback:'sent'},before:async()=>{}};
   for(const name of ['domain','ses','smtp','feedback'])c[name]=async()=>{c.calls.push(name);await c.before(name);const answer=c.answers[name];if(answer instanceof Error)throw answer;return answer;};return c;};
@@ -17,6 +17,11 @@ const run=(work,wrap=withSales)=>async()=>{clock(START);await wrap(async f=>{pro
   f.row=(sql,...values)=>f.db.prepare(sql).get(...values);f.set=(sql,...values)=>f.db.prepare(sql).run(...values);
   f.work=(deps={})=>deliverDueOutreach(f.db,KEY,{deliver:f.deliver,checkers:f.checkers,anyTime:true,...deps});
   f.start=async(id,deps={})=>{const sales=f.sales(f.scope,deps),draft=plain(await sales.draft({id,mode:'template'})).outreach[id];return plain(await sales.approve({id,expectedRevision:draft.revision,acknowledged:true},'https://ryzevo.example')).outreach[id];};
+  // A new email somebody wants to approve. Approving looks nothing up, whatever the answer.
+  f.draft=async(name,website,country)=>{const id=await f.prospect(name,website,country);await f.sales().draft({id,mode:'template'});return id;};
+  f.approveNew=async(id,scope=f.scope,deps={})=>{const calls=f.checkers.calls.length,mails=f.mails.length,sales=f.sales(scope,{checkers:f.checkers,...deps});
+    try{const item=plain(await sales.approve({id,expectedRevision:(await f.view(id)).revision,acknowledged:true},'https://ryzevo.example')).outreach[id];return {item,sent:f.mails.length-mails};}finally{assert.equal(f.checkers.calls.length,calls,'no lookup in the approval request');}};
+  f.refused=async(id,why)=>{const mails=f.mails.length;await assert.rejects(f.approveNew(id),e=>e.status===409&&/Gönderen şu an hazır değil/.test(e.message),why);assert.equal((await f.view(id)).state,'draft',why);assert.equal(f.mails.length,mails,why);};
   f.view=async id=>plain(await f.sales().read()).outreach[id];f.problem=async()=>plain(await f.sales().readiness()).sender?.problem;
   f.due=id=>f.set("UPDATE platform_prospect_outreach SET state='active',lease_until=NULL,next_due_at=? WHERE prospect_id=?",iso(Date.now()-MINUTE),id);
   // How long ago each check ran; a check that is not named stays as it is.
@@ -74,16 +79,54 @@ test('sent and delivered on Friday, due on Monday: Ryzevo publishes the check me
   clock('2027-01-11T06:05:05Z');await f.notified();clock('2027-01-11T06:06:30Z');assert.equal(await f.work(real),2,'both follow-ups');
 }));
 
+test('sent on Friday, a new email approved on Monday: nobody presses a check or publishes in AWS, and it goes once the signed notification is back',run(async f=>{
+  const real={anyTime:false},friday=at('2027-01-01T07:00:00Z');clock(friday);f.age({domain:0,ses:0,smtp:0,feedback:0});const first=await f.prospect('Gülüş Diş','https://gulus.example');await f.start(first,real);assert.equal(f.mails.length,1);
+  // Somebody else approves, and may not manage connections (no role is like that today; the right is taken away here).
+  const approver=await f.repo.addMember(f.a.userId,f.a.organizationId,f.a.projectId,{username:'sales-approver',password:'fixture-password-123',role:'admin'}),scope={...f.scope,subject:approver.userId},can=PlatformRepository.prototype.can;
+  PlatformRepository.prototype.can=async function(subject,organization,project,permission){return !(subject===approver.userId&&permission==='connections.manage')&&await can.call(this,subject,organization,project,permission);};
+  try{
+    clock('2027-01-04T07:00:00Z');const id=await f.draft('Moda Klinik','https://moda.example');assert.equal(await f.problem(),'feedback');await assert.rejects(new SesProvider(f.db,scope,KEY).verify(1,async()=>PROOF),e=>e.status===403);
+    const {item,sent:gone}=await f.approveNew(id,scope,real);assert.equal(gone,0);assert.equal(item.state,'active');assert.equal(item.sentSteps,0);assert.equal(item.wait,'sender_check','the panel says that the checks are renewed first');assert.equal(item.nextDueAt,'2027-01-04T07:01:00.000Z');
+    f.set("UPDATE platform_prospect_outreach SET next_due_at='2027-01-20T06:00:00.000Z' WHERE prospect_id=?",first);
+    // The worker renews what ran out and publishes the message; the email still waits.
+    clock('2027-01-04T07:01:00Z');assert.equal(await f.work(real),0);assert.deepEqual(f.checkers.calls,['domain','ses','smtp','feedback']);assert.equal(f.mails.length,1);assert.equal(await f.problem(),'feedback_waiting');
+    clock('2027-01-04T07:02:00Z');assert.equal(await f.work(real),0);assert.equal(f.mails.length,1,'not before the notification');
+    await f.notified();clock('2027-01-04T07:03:00Z');assert.equal(await f.work(real),1);assert.equal(f.mails[1].to,'iletisim@moda.example');assert.equal(f.checkers.calls.length,4,'each check once');
+    assert.deepEqual(plain(f.db.prepare("SELECT DISTINCT actor_id FROM platform_audit WHERE operation IN ('sender.domain_renewed','ses.renew','connection.renew','ses.feedback_check')").all()),[{actor_id:f.a.userId}],'as the person who set the sender up');
+    assert.equal(f.row('SELECT approved_by FROM platform_prospect_outreach WHERE prospect_id=?',id).approved_by,approver.userId);
+  }finally{PlatformRepository.prototype.can=can;}
+}));
+
+test('a new email can be approved whenever the checks only ran out; it goes when all of them are fresh',run(async f=>{
+  const guide=async()=>plain(await jobGuide(f.db,f.scope)).jobs.find(job=>job.id==='sales_outreach').steps.find(step=>step.id==='sender').state,next=(()=>{const sites=[['Moda Klinik','https://moda.example'],['Zahn Berlin','https://zahn.example','Almanya'],['Gülüş Diş','https://gulus.example']];return ()=>f.draft(...sites.shift());})();
+  // Fresh checks: sent within the approval, as before.
+  let id=await next();assert.equal((await f.approveNew(id)).sent,1);
+  // Only the SES and SMTP checks of the last hour ran out.
+  f.age({ses:2*HOUR,smtp:2*HOUR});id=await next();assert.equal(await f.problem(),'stale');let {item,sent:gone}=await f.approveNew(id);assert.equal(gone,0);assert.equal(item.wait,'sender_check');
+  clock(Date.now()+MINUTE);assert.equal(await f.work(),1);assert.deepEqual(f.checkers.calls,['ses','smtp']);
+  // Today's automatic renewals are used up: approved as well, and it goes the next day without anybody pressing a check.
+  f.checkers=checkersOf();f.age({ses:2*HOUR,smtp:2*HOUR});f.used('ses_verify',20-SENDER_CHECK_LIMITS.keepForPeople);id=await next();assert.equal(await f.problem(),'limit');assert.equal(await guide(),'done');
+  ({item,sent:gone}=await f.approveNew(id));assert.equal(gone,0);assert.equal(item.state,'active');
+  clock(Date.now()+HOUR);assert.equal(await f.work(),0);assert.equal((await f.view(id)).wait,'sender_not_ready');assert.deepEqual(f.checkers.calls,[]);
+  clock('2026-12-31T07:00:00Z');f.age({feedback:HOUR});assert.equal(await f.work(),1);assert.deepEqual(f.checkers.calls,['domain','ses','smtp']);assert.equal(f.mails.length,3);
+}));
+
+test('a new email can be approved while a notification is awaited',run(async f=>{
+  const id=await sent(f),other=await f.draft('Moda Klinik','https://moda.example');f.age({feedback:25*HOUR});f.due(id);assert.equal(await f.work(),0);assert.equal(await f.problem(),'feedback_waiting');
+  const {item}=await f.approveNew(other);assert.equal(item.wait,'sender_check');await f.notified();clock(Date.now()+MINUTE);assert.equal(await f.work(),2);assert.deepEqual(f.checkers.calls,['feedback']);
+}));
+
 test('a key without sns:Publish stops nothing that works today: the panel names the permission, and publishing by hand still helps',run(async f=>{
   f.checkers.answers.feedback='denied';const id=await sent(f);
   // While notifications come in, the permission is never needed.
   f.old();f.due(id);assert.equal(await f.work(),1);assert.deepEqual(f.checkers.calls,['domain','ses','smtp']);
   f.checkers.calls.length=0;f.age({feedback:25*HOUR});f.due(id);assert.equal(await f.work(),0);assert.deepEqual(f.checkers.calls,['feedback']);assert.equal(await f.problem(),'feedback_denied');
   let item=await f.view(id);assert.equal(item.wait,'sender_not_ready');assert.equal(item.nextDueAt,iso(Date.now()+HOUR));
+  const other=await f.draft('Moda Klinik','https://moda.example');await f.refused(other,'denied');
   for(const text of SENDER_PROBLEMS.feedback_denied){assert.ok(text.includes('sns:Publish'));assert.ok(text.includes(FEEDBACK_CHECK_MESSAGE));}
   // Not again within the hour, whatever else is due; then once an hour.
   clock(Date.now()+30*MINUTE);f.due(id);assert.equal(await f.work(),0);assert.deepEqual(f.checkers.calls,['feedback']);
-  clock(Date.now()+30*MINUTE);f.due(id);assert.equal(await f.work(),0);assert.equal(f.checkers.calls.filter(name=>name==='feedback').length,2);
+  clock(Date.now()+30*MINUTE);await f.refused(other,'denied an hour ago');f.due(id);assert.equal(await f.work(),0);assert.equal(f.checkers.calls.filter(name=>name==='feedback').length,2);
   // A person publishes it by hand.
   clock(Date.now()+10*MINUTE);await f.notified();assert.equal(await f.problem(),null);f.due(id);assert.equal(await f.work(),1);assert.equal(f.checkers.calls.filter(name=>name==='feedback').length,2);
   // The permission is added in AWS, nothing is saved in Ryzevo: the next try works.
@@ -149,7 +192,7 @@ test('a first email abroad waits for the opening there and renews only what ran 
 }));
 
 test('a check that fails still stops the email, the panel says which one, and it is tried again only after an hour',run(async f=>{
-  const id=await sent(f);
+  const id=await sent(f),other=await f.draft('Moda Klinik','https://moda.example');
   const cases=[
     ['domain',{verified:false,error:'not_found'},'domain_missing',['domain']],['domain',{verified:false,error:'unavailable'},'domain_unavailable',['domain']],['domain',{verified:false,error:'too_large'},'domain_unavailable',['domain']],
     ['ses',{...PROOF,identity:false},'ses_identity',['domain','ses']],['ses',{...PROOF,dkim:false},'ses_dkim',['domain','ses']],['ses',{...PROOF,account:false},'ses_account',['domain','ses']],
@@ -162,9 +205,9 @@ test('a check that fails still stops the email, the panel says which one, and it
     let item=await f.view(id);assert.equal(item.wait,'sender_not_ready');assert.equal(item.nextDueAt,iso(Date.now()+HOUR));
     if(name!=='smtp')assert.ok(f.safety()>safety,`${problem}: a new result makes campaign checks run again`);
     // Due again within the hour (another email of the project, say): no new lookup.
-    f.due(id);assert.equal(await f.work(),0);assert.deepEqual(f.checkers.calls,calls);
-    // An hour later it is tried again, and still fails without changing anything else.
-    clock(Date.now()+HOUR);f.checkers.calls.length=0;const failed=f.safety();f.due(id);assert.equal(await f.work(),0);assert.ok(f.checkers.calls.includes(name),problem);assert.equal(f.safety(),failed);
+    f.due(id);assert.equal(await f.work(),0);assert.deepEqual(f.checkers.calls,calls);await f.refused(other,problem);
+    // An hour later it is tried again, and still fails without changing anything else. Nobody can approve on it meanwhile.
+    clock(Date.now()+HOUR);await f.refused(other,`${problem} an hour later`);f.checkers.calls.length=0;const failed=f.safety();f.due(id);assert.equal(await f.work(),0);assert.ok(f.checkers.calls.includes(name),problem);assert.equal(f.safety(),failed);
     // Repaired: the next hourly try sends nothing by itself here (the row is put back), but the sender is ready again.
     clock(Date.now()+HOUR);f.checkers.answers[name]=good;assert.equal(await renewSenderChecks(f.db,f.scope,KEY,f.checkers),'ready',problem);assert.equal(await f.problem(),null);
     clock(Date.now()+DAY);f.age({feedback:HOUR});
@@ -173,7 +216,7 @@ test('a check that fails still stops the email, the panel says which one, and it
 }));
 
 test('what only a person can settle is never looked up again, and the panel names it',run(async f=>{
-  const id=await sent(f),other=f.b.userId;
+  const id=await sent(f),draft=await f.draft('Moda Klinik','https://moda.example'),other=f.b.userId;
   const cases=[
     ['feedback_first',()=>f.set('UPDATE platform_email_ses SET feedback_observed_at=NULL')],
     ['domain_expired',()=>f.set('UPDATE platform_email_sender SET verified_at=NULL,challenge_expires_at=?',iso(Date.now()-MINUTE))],
@@ -193,7 +236,7 @@ test('what only a person can settle is never looked up again, and the panel name
   for(const [problem,change] of cases){
     f.old();f.due(id);change();
     assert.equal(await f.problem(),problem);assert.equal(await f.work(),0,problem);assert.deepEqual(f.checkers.calls,[],problem);
-    const item=await f.view(id);assert.equal(item.wait,'sender_not_ready');assert.equal(item.nextDueAt,iso(Date.now()+HOUR));
+    const item=await f.view(id);assert.equal(item.wait,'sender_not_ready');assert.equal(item.nextDueAt,iso(Date.now()+HOUR));await f.refused(draft,problem);
     f.set('UPDATE platform_connections SET active=1');tables.forEach((table,i)=>{f.set(`DELETE FROM ${table}`);f.set(`INSERT INTO ${table}(${Object.keys(kept[i]).join(',')}) VALUES(${Object.keys(kept[i]).map(()=>'?').join(',')})`,...Object.values(kept[i]));});
   }
   f.old();process.env.PLATFORM_EMAIL_PILOT_SEND_ENABLED='0';assert.equal(await f.problem(),'switch_off');f.due(id);assert.equal(await f.work(),0);
@@ -275,9 +318,12 @@ test('managed sending keeps its own checks: the own sender is neither looked at 
     const operator=new ManagedOperator(f.db,'legacy-admin',provider),project={organizationId:f.a.organizationId,projectId:f.a.projectId};
     await operator.savePilot({...project,companyName:'Alpha Yazılım A.Ş.',dailyCap:20,verified:true});await operator.addDomain({domain:'alpha-mail.example',fromLocal:'ayse',fromName:'Ayşe · Alpha',registrant:'customer',renewsOn:'2027-11-27'});
     const domainId=plain(await operator.read()).domains[0].id;await operator.assignDomain({...project,domainId});await operator.grant({...project,amount:3,note:'pilot'});
-    f.old();const readiness=async()=>plain(await f.sales(f.scope,{managed:provider}).readiness());
+    f.old();const readiness=async()=>plain(await f.sales(f.scope,{managed:provider}).readiness()),other=await f.draft('Moda Klinik','https://moda.example');
+    await assert.rejects(f.approveNew(other,f.scope,{managed:provider}),e=>e.status===409&&/^Yönetimli gönderim hazır değil/.test(e.message));
     // Its domain is not checked yet: said at once, even outside business hours, as before.
     clock('2026-12-30T19:00:00Z');f.due(id);assert.equal((await readiness()).sender,null);assert.equal(await f.work({managed:provider,anyTime:false}),0);assert.equal((await f.view(id)).wait,'sender_not_ready');
     await operator.checkDomain({domainId});const customer=new ManagedSending(f.db,f.scope,KEY,provider);await customer.approve({domainId,accepted:true,version:plain(await customer.read()).terms.version});await f.sales(f.scope,{managed:provider}).resume({acknowledged:true});clock('2026-12-31T08:00:00Z');f.due(id);assert.equal(await f.work({managed:provider}),1);assert.equal(out.length,1);assert.equal(f.mails.length,1);assert.deepEqual(f.checkers.calls,[]);
+    // Approved and sent at once, although the own sender's checks are old.
+    assert.equal((await f.approveNew(other,f.scope,{managed:provider})).item.sentSteps,1);assert.equal(out.length,2);assert.equal(f.mails.length,1);assert.deepEqual(f.checkers.calls,[]);
   }finally{for(const [key,value] of Object.entries(saved))if(value===undefined)delete process.env[key];else process.env[key]=value;}
 }));

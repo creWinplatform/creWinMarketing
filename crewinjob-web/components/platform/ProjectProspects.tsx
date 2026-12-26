@@ -53,8 +53,8 @@ export default function ProjectProspects({lang}:{lang:Locale}){
       if(['discover','scan','remove-contact'].includes(String(body.action)))loadHandover();
       return value as T;}
     catch(reason){setError(reason instanceof Error?reason.message:(tr?'İstek tamamlanamadı.':'Request failed.'));return null;}finally{setBusy('');}};
-  const salesPost=async<T,>(key:string,body:Record<string,unknown>,message?:string):Promise<T|null>=>{if(busy)return null;setBusy(key);setError('');setNotice('');
-    try{const value=await projectRequest<SalesSnapshot>('/api/platform/prospects/outreach',{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(65000)});setSales(value);loadHandover();if(message)setNotice(message);
+  const salesPost=async<T,>(key:string,body:Record<string,unknown>,message?:string|((value:SalesSnapshot)=>string)):Promise<T|null>=>{if(busy)return null;setBusy(key);setError('');setNotice('');
+    try{const value=await projectRequest<SalesSnapshot>('/api/platform/prospects/outreach',{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(65000)});setSales(value);loadHandover();if(message)setNotice(typeof message==='function'?message(value):message);
       if(body.action==='approve')projectRequest<FinderSnapshot>('/api/platform/prospects/finder').then(setFinder).catch(()=>undefined);return value as T;}
     catch(reason){setError(reason instanceof Error?reason.message:(tr?'İstek tamamlanamadı.':'Request failed.'));projectRequest<SalesSnapshot>('/api/platform/prospects/outreach').then(setSales).catch(()=>undefined);return null;}finally{setBusy('');}};
   const sourcesPost=async<T,>(key:string,body:Record<string,unknown>,message?:string):Promise<T|null>=>{if(busy)return null;setBusy(key);setError('');setNotice('');
