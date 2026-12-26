@@ -36,7 +36,8 @@ test('a follow-up days later goes out although nobody pressed a check; the renew
   const approver=await f.repo.addMember(f.a.userId,f.a.organizationId,f.a.projectId,{username:'sales-approver',password:'fixture-password-123',role:'admin'});
   const id=await f.prospect('Gülüş Diş','https://gulus.example'),draft=plain(await f.sales().draft({id,mode:'template'})).outreach[id],scope={...f.scope,subject:approver.userId};
   const item=plain(await f.sales(scope,{anyTime:false}).approve({id,expectedRevision:draft.revision,acknowledged:true},'https://ryzevo.example')).outreach[id];assert.equal(f.mails.length,1);assert.equal(item.nextDueAt,'2027-01-04T06:00:00.000Z');
-  // Monday morning. A delivery notification of another email arrived meanwhile; nobody opened the panel.
+  // Monday morning; nobody opened the panel. A signed notification came an hour ago (a campaign's, say): without one the
+  // email waits, see the weekend test below.
   clock('2027-01-04T06:05:00Z');f.age({feedback:HOUR});const revision=f.row('SELECT revision FROM platform_email_sender').revision,safety=f.safety();
   assert.equal(await f.problem(),'stale');
   const guide=async()=>plain(await jobGuide(f.db,f.scope)).jobs.find(job=>job.id==='sales_outreach').steps.find(step=>step.id==='sender').state;assert.equal(await guide(),'done','the guide does not ask to verify a sender that renews itself');
@@ -46,6 +47,23 @@ test('a follow-up days later goes out although nobody pressed a check; the renew
   assert.equal(f.row('SELECT revision FROM platform_email_sender').revision,revision);assert.equal(f.safety(),safety,'the same result changes nothing else');
   assert.deepEqual(plain(f.db.prepare("SELECT operation,actor_id FROM platform_audit WHERE operation IN ('sender.domain_renewed','ses.renew','connection.renew') ORDER BY id").all()),['sender.domain_renewed','ses.renew','connection.renew'].map(operation=>({operation,actor_id:f.a.userId})));
   assert.equal(f.row('SELECT COUNT(*) n FROM platform_jobs').n,0,'no job appears in the connections list');
+}));
+
+// Not solved here, and a decision for the owner: only a signed notification refreshes the feedback proof (24 hours), sales
+// emails go on weekdays only, and an email that does not go brings no notification.
+test('sent and delivered on Friday, due on Monday: the notification is too old, so the email waits until a new one comes',run(async f=>{
+  const friday=at('2027-01-01T07:00:00Z'),real={anyTime:false};clock(friday);f.age({domain:0,ses:0,smtp:0,feedback:HOUR});
+  const first=await f.prospect('Gülüş Diş','https://gulus.example');await f.start(first,real);assert.equal(f.mails.length,1);
+  clock(friday+MINUTE);const send=f.row('SELECT s.id,s.outreach_id,s.provider_message_id FROM platform_prospect_outreach_sends s');
+  await f.feedback(send.outreach_id,send.id,'Delivery','info@gulus.example',send.provider_message_id);assert.equal(f.row('SELECT feedback_observed_at at FROM platform_email_ses').at,iso(friday+MINUTE),'the delivery is the proof');
+  // Approved after hours on Friday, so it waits for Monday 9:00.
+  clock('2027-01-01T15:30:00Z');f.age({domain:HOUR,ses:0,smtp:0});const id=await f.prospect('Moda Klinik','https://moda.example');assert.equal((await f.start(id,real)).nextDueAt,'2027-01-04T06:00:00.000Z');
+  // Every worker call of Monday and Tuesday: nothing goes, nothing is looked up, and waiting does not help.
+  for(let time=at('2027-01-04T06:05:00Z');time<at('2027-01-05T15:00:00Z');time+=HOUR){clock(time);assert.equal(await f.work(real),0);}
+  assert.equal(f.mails.length,1);assert.deepEqual(f.checkers.calls,[]);assert.equal(await f.problem(),'feedback');assert.equal((await f.view(id)).wait,'sender_not_ready');
+  // One signed notification is enough: the other checks renew themselves, and today's deliveries keep it fresh.
+  clock('2027-01-06T05:00:00Z');await f.feedback(send.outreach_id,send.id,'RyzevoFeedbackCheck','info@gulus.example','check');assert.equal(await f.problem(),'stale');
+  clock('2027-01-06T06:30:00Z');assert.equal(await f.work(real),2);assert.deepEqual(f.checkers.calls,['domain','ses','smtp']);assert.deepEqual(f.mails.slice(1).map(mail=>mail.to).sort(),['iletisim@moda.example','info@gulus.example'],'the first email and the follow-up that waited');
 }));
 
 test('a first email abroad waits for the opening there and renews only what ran out',run(async f=>{

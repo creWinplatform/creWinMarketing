@@ -110,6 +110,16 @@ not change; pilots and campaigns still need the buttons.
 | The DNS value | 7 days | no: a person renews it and changes the TXT record |
 | Signed SNS notification | 24 hours | not by a lookup; every signed notification of an email refreshes it, otherwise a person publishes `RyzevoFeedbackCheck` again |
 
+**Open: every weekend stops the sales emails.** They go on weekdays only, and only a
+signed notification refreshes the feedback proof. From Friday evening to Monday
+morning more than 24 hours pass, so on Monday nothing goes; and because nothing
+goes, no delivery notification comes either. The same happens after a holiday or
+any day without an email. One signed notification (a person publishes
+`RyzevoFeedbackCheck`, or a campaign is delivered through the same SES account)
+releases the waiting emails at their next hourly try. The rule itself waits for
+the owner's decision; the test "sent and delivered on Friday, due on Monday"
+describes today's behaviour.
+
 - **When.** Only for an approved email that is due and that nothing else holds
   back: business hours, the daily limit, a pause, the sales domain, the recipient
   and İYS are settled first. No email due means no lookup.
