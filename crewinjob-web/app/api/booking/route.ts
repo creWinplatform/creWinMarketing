@@ -8,6 +8,7 @@ import { MarketingStoreError } from '@/lib/platform/errors';
 import { isVoiceEnabled } from '@/lib/platform/voice-features';
 import { bookingCallConsents, bookingVoiceAction, recordBookingCallConsents } from '@/lib/platform/voice-booking';
 import { logUnexpected } from '@/lib/platform/server-log';
+import { translateMessage } from '@/lib/i18n/messages';
 export const dynamic = 'force-dynamic';
 // The team's public booking page: free times and booking. The page key comes from the URL fragment; a closed or
 // unknown page gets the same answer. Bookings are capped per page and day (the page is shared with many visitors, so
@@ -15,8 +16,11 @@ export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow' };
 export async function POST(request: NextRequest) {
   if (!request.headers.get('origin') || !hasSameRequestOrigin(request)) return NextResponse.json({ error: 'İstek kaynağı geçersiz.' }, { status: 403, headers });
+  // The visitor reads the answer in the language the page is shown in.
+  let lang: 'tr' | 'en' = 'tr';
   try {
     const input = await readAuthenticationJson(request) as Record<string, unknown> | null, db = platformDatabase(), key = typeof input?.key === 'string' ? input.key : '';
+    if (input?.lang === 'en') lang = 'en';
     if (!input || !key) throw new MarketingStoreError('Bu randevu sayfası kapalı.', 404);
     // Voice features (off by default): the assistant's consent and the optional call consents of the form. With them off
     // none of this runs and the page answers exactly as before.
@@ -34,6 +38,6 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     logUnexpected('api/booking', error);
     const known = error instanceof MarketingStoreError;
-    return NextResponse.json({ error: known ? error.message : 'Bu randevu sayfası kapalı.' }, { status: known ? error.status : 404, headers });
+    return NextResponse.json({ error: translateMessage(known ? error.message : 'Bu randevu sayfası kapalı.', lang) }, { status: known ? error.status : 404, headers });
   }
 }

@@ -195,7 +195,7 @@ if(process.argv.includes('--prospects')){
   const {url}=await finder.createReport({id:first},'http://localhost:31450');
   console.log(`Prospects QA: three companies, one scanned. Mini analysis: ${url}`);
   if(process.argv.includes('--sales')){
-    // Sales QA (with --prospects): two approved companies; one with a template draft, one whose first email "went out"
+    // Sales QA (with --prospects): approved companies; one with a template draft, one whose first email "went out"
     // (rows written directly: no SMTP, no SES), a LinkedIn touch and a won deal. Nothing is sent anywhere.
     const {ProspectOutreach}=load('prospect-outreach.ts'),prospects=new ProjectProspects(db,scope),list=(await prospects.read()).prospects,byName=name=>list.find(item=>item.company===name);
     const bagdat=byName('Bağdat Ortodonti').id;await finder.scan({id:bagdat});
@@ -208,6 +208,10 @@ if(process.argv.includes('--prospects')){
     db.prepare("INSERT INTO platform_prospect_outreach_sends(id,outreach_id,organization_id,project_id,step,state,provider_message_id,created_at,submitted_at,updated_at) VALUES(?,?,?,?,0,'delivered','qa',?,?,?)").run('osend_qa',out,scope.organizationId,scope.projectId,sent,sent,sent);
     db.prepare("INSERT INTO platform_prospect_pipeline(prospect_id,organization_id,project_id,stage,value_minor,currency,lost_reason,assigned_to,updated_by,updated_at) VALUES(?,?,?,'contacted',NULL,'','',NULL,?,?)").run(bagdat,scope.organizationId,scope.projectId,scope.subject,sent);
     await sales.touch({id:bagdat,channel:'linkedin'});
+    // One approved company abroad (written to in English) and one whose country is missing (the project's language).
+    for(const [company,website,country] of [['Zahnarztpraxis Mitte','https://zahn-qa.example','Almanya'],['Nova Dental','https://nova-qa.example','']]){
+      const id=(await prospects.add({company,website,sector:'Diş hekimi',country,reason:'Olası uyum: online randevu yolu görünmüyor.'})).prospects.find(item=>item.company===company).id;await finder.scan({id});
+      await prospects.decide({id,decision:'approve',expectedRevision:(await prospects.read()).prospects.find(item=>item.id===id).revision});}
     // Customer groups (schema 84): two groups, the companies under the first one, and its first touch.
     const {ProspectSegments}=load('prospect-segments.ts'),groups=new ProspectSegments(db,scope);
     let made=await groups.save({name:'Online randevusu olmayan ortodonti klinikleri',reason:'Randevuları telefonla alıyorlar; online randevu ve hatırlatma doğrudan iş kazandırır.',keyword:'ortodonti kliniği',fit:78,signals:['online_booking','whatsapp']});
@@ -224,7 +228,7 @@ if(process.argv.includes('--prospects')){
     const managedDomain=(await operator.read()).domains.find(item=>item.domain==='ornekproje-mail.com').id;
     await operator.assignDomain({...project,domainId:managedDomain});await operator.checkDomain({domainId:managedDomain});await operator.grant({...project,amount:500,note:'QA'});
     await receiveInboundReply(db,encryptionKey,{to:[replyAddress(encryptionKey,out,'ornekproje-mail.com')],from:'info@bagdat-qa.example',subject:'Ynt: Bağdat Ortodonti için kısa bir not',text:'Merhaba, analizi inceledik. Gelecek hafta kısa bir görüşme yapabiliriz; fiyatlandırmanızı da paylaşır mısınız?',headers:{},messageId:'<qa-reply@bagdat-qa.example>'});
-    console.log('Sales QA: two approved companies, a draft, a sequence in progress and two customer groups; nothing is sent.');}}
+    console.log('Sales QA: four approved companies (one abroad, one without a country), a draft, a sequence in progress and two customer groups; nothing is sent.');}}
 if(process.argv.includes('--experts')){
   // Expert requests QA (with --portfolio --agency): the fixture project is a listed partner with one new request from
   // Deniz Mobilya; a second disposable agency ("Mavi Stüdyo") is listed too and has delivered a file to the fixture.

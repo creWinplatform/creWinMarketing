@@ -33,6 +33,9 @@ export const IYS_REASON_LABELS: Record<IysGateReason, [string, string]> = {
   iys_stale: ['İYS durumu 24 saatten eski', 'IYS status is older than 24 hours'],
 };
 export const IYS_LIMITS = { uploadBusinessDays: 3, freshHours: 24, pullMinutes: 30, attempts: 3, queryBatch: 50, outbox: 20000, perTick: 10, merchants: 2000, merchantsPerRequest: 100 } as const;
+// Sales emails (outreachIysState in iys.ts). abroad: every company is abroad, so İYS does not apply. declared_none: the
+// project declared that it sends nothing to recipients in Türkiye, but the company is there (or its country is unknown).
+export type OutreachIysState = 'not_required' | 'abroad' | 'ready' | 'needs_exemption' | 'not_connected' | 'scope_missing' | 'declared_none';
 export type IysMerchantView = { channel: IysChannel; key: string; masked: string; evidence: string; checkedAt: string | null; createdAt: string };
 export type IysOutboxItem = { id: string; channel: IysAnyChannel; status: IysStatus; masked: string; dueAt: string; state: 'queued' | 'sent' | 'failed'; error: string | null };
 export type IysView = {

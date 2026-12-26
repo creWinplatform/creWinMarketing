@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, CircleAlert, ExternalLink } from 'lucide-react';
 import type { ProspectAnalysis } from '@/lib/platform/prospect-finder-types';
+import { usePageTitle } from './usePageTitle';
 
 // A company's short site analysis, opened with the token from the URL fragment. It is shown in the sender's brand
 // colours and language; a team preview (preview=1 in the fragment) is not counted as a view.
@@ -15,12 +16,13 @@ export default function ProspectAnalysisPage({ lang }: { lang: 'tr' | 'en' }) {
     return () => controller.abort();
   }, []);
   const tr = (data?.language || lang) === 'tr', t = (a: string, b: string) => tr ? a : b;
+  usePageTitle(t('Kısa site analizi', 'Short site analysis'));
   const day = (value: string) => new Date(value).toLocaleDateString(tr ? 'tr-TR' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   const host = (value: string) => value.replace(/^https?:\/\//, '').replace(/\/$/, '');
-  if (failed) return <main className="analysis-page"><p role="alert" className="analysis-card">{t('Bu analiz bağlantısı geçersiz, süresi dolmuş veya kapatılmış.', 'This analysis link is invalid, has expired or was turned off.')}</p></main>;
-  if (!data) return <main className="analysis-page"><p role="status" className="analysis-card">{t('Analiz yükleniyor…', 'Loading the analysis…')}</p></main>;
+  if (failed) return <main lang={tr ? 'tr' : 'en'} className="analysis-page"><p role="alert" className="analysis-card">{t('Bu analiz bağlantısı geçersiz, süresi dolmuş veya kapatılmış.', 'This analysis link is invalid, has expired or was turned off.')}</p></main>;
+  if (!data) return <main lang={tr ? 'tr' : 'en'} className="analysis-page"><p role="status" className="analysis-card">{t('Analiz yükleniyor…', 'Loading the analysis…')}</p></main>;
   const missing = data.findings.filter(item => !item.present), present = data.findings.filter(item => item.present);
-  return <main className="analysis-page" style={{ ['--analysis-primary' as string]: data.sender.primary, ['--analysis-accent' as string]: data.sender.accent }}>
+  return <main lang={tr ? 'tr' : 'en'} className="analysis-page" style={{ ['--analysis-primary' as string]: data.sender.primary, ['--analysis-accent' as string]: data.sender.accent }}>
     <header className="analysis-head">
       {data.sender.logo ? <img src={data.sender.logo} alt={data.sender.name} className="analysis-logo" /> : <strong className="analysis-sender">{data.sender.name}</strong>}
       {data.sender.tagline && <span>{data.sender.tagline}</span>}

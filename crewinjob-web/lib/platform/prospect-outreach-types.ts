@@ -1,3 +1,4 @@
+import type { OutreachIysState } from './iys-types';
 import type { OutreachDomainView } from './outreach-domain-types';
 // Sales assistant, part 3: reaching approved companies and following them through a simple sales pipeline. An email
 // sequence (a first email and at most two follow-ups) is written from the company's own site findings, approved by a
@@ -34,7 +35,7 @@ export type ReplyClass = 'interested' | 'not_now' | 'not_interested' | 'feature_
 export const REPLY_CLASSES: Record<ReplyClass, { label: Pair; effect: Pair }> = {
   interested: { label: ['İlgileniyor', 'Interested'], effect: ['Takipler durdu; görüşme için Takvim’e iş eklendi.', 'Follow-ups stopped; a meeting task was added to the Calendar.'] },
   not_now: { label: ['Şimdi değil', 'Not now'], effect: ['Takipler durdu; 3 ay sonra hatırlatılacak.', 'Follow-ups stopped; you will be reminded in 3 months.'] },
-  not_interested: { label: ['İstemiyor', 'Not interested'], effect: ['Adres engellendi ve bir daha yazılmaz; İYS’ye ret bildirilir.', 'The address is blocked and never written to again; the opt-out goes to İYS.'] },
+  not_interested: { label: ['İstemiyor', 'Not interested'], effect: ['Adres engellendi ve bir daha yazılmaz; Türkiye’deki firmalar için ret İYS’ye de bildirilir.', 'The address is blocked and never written to again; for companies in Turkey the opt-out also goes to İYS.'] },
   // Y Combinator: “it’s just missing this one feature” is almost a pass.
   feature_gap: { label: ['Tek bir özellik eksik', 'Just one feature missing'], effect: ['Neredeyse ret sayılır: takipler durdu, eksik özellik hunide not edildi. Gerçekten yapılacaksa haber verin, yoksa kapatın.', 'Almost a pass: follow-ups stopped and the missing feature is noted in the pipeline. Tell them if you will really build it; otherwise close it.'] },
   wrong_person: { label: ['Yanlış kişi', 'Wrong person'], effect: ['Bu adrese takip gitmez; firmaya başka bir adresten ulaşabilirsiniz.', 'No follow-up goes to this address; reach the company through another one.'] },
@@ -77,7 +78,7 @@ export type OutreachSettings = { fromName: string; signature: string; calendarUr
 export type OutreachReadiness = {
   switchOn: boolean; senderReady: boolean; domain: string | null; publicOrigin: boolean;
   dmarc: { state: 'ok' | 'missing' | 'unknown'; checkedAt: string | null };
-  iys: 'not_required' | 'ready' | 'needs_exemption' | 'not_connected' | 'scope_missing';
+  iys: OutreachIysState;
   paused: { reason: 'bounces' | 'complaints' | 'sender_changed'; at: string } | null;
   dailyLimit: number; sentToday: number;
   // What the limit rests on: days that really sent, and the last weeks' results with their sample size.
@@ -98,6 +99,9 @@ export type SalesWeek = { weekStart: string; goal: number; touches: number; repl
 export const FIRST_HUNDRED = 100;
 export type SalesSnapshot = {
   outreach: Record<string, OutreachView>; pipeline: Record<string, PipelineEntry>; touches: Record<string, ChannelTouch[]>;
+  // Approved companies: the country on the card as a code (null: missing or not recognised), whether the rules of Türkiye
+  // (İYS) hold for it, and the language a new draft starts in.
+  recipients: Record<string, { country: string | null; home: boolean; language: 'tr' | 'en' }>;
   settings: OutreachSettings; readiness: OutreachReadiness; stages: Record<PipelineStage, number>; learning: SalesLearning; week: SalesWeek;
   members: { id: string; username: string }[];
   // The separate sales sending domain (null before schema 84).

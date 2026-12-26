@@ -1,4 +1,6 @@
 import { fold } from './prospect-contacts';
+import { HOME_COUNTRY } from './prospect-handover-types';
+export { HOME_COUNTRY };
 // The ISO 3166-1 code of a country written in free text ("Almanya", "Germany", "Deutschland", "Berlin, Germany", "DE").
 // Null when it is not recognised: nothing is guessed. The list is ISO 3166-1 plus XK (Kosovo).
 const CODES = new Set(`
@@ -43,3 +45,5 @@ export function countryCode(value: string): string | null {
   for (const part of text.split('/')) { const found = named(part); if (found) return found; }
   return null;
 }
+// For the rules that hold in Türkiye (İYS): a company whose country is missing or not recognised counts as being there.
+export const inTurkiye = (country: string) => { const code = countryCode(country); return code === null || code === HOME_COUNTRY; };

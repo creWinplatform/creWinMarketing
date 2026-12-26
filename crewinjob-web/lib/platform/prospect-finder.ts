@@ -6,6 +6,7 @@ import { PlatformRepository } from './repository';
 import { projectFeatures } from './entitlements';
 import { MarketingStoreError, type MarketingScope } from './marketing-store';
 import { extraContacts, handedOver, suppressedHosts } from './prospect-contacts';
+import { companyLanguage, pickedLanguage } from './prospect-language';
 import { joinSegment, segmentExists } from './prospect-segments';
 import { isNoSite } from './prospect-types';
 import { realWebsite } from './site';
@@ -23,7 +24,7 @@ export type FinderHttp = (url: string, init: { method: 'GET' | 'POST'; headers?:
 export type SiteReader = (url: string) => Promise<{ finalUrl: string; html: string }>;
 type Listing = { name: string; website: string; city: string; address: string; category: string; rating: number | null; reviews: number | null; phone: string; email: string; ref: string };
 type InsightRow = { prospect_id: string; source: ProspectInsight['source']; source_ref: string | null; city: string; address: string; category: string; rating: number | null; reviews: number | null; signals_json: string | null; scanned_at: string | null };
-type ProspectRow = { id: string; company: string; website: string; reason: string; reason_source: string | null; check_status: string; state: string };
+type ProspectRow = { id: string; company: string; website: string; country: string; reason: string; reason_source: string | null; check_status: string; state: string };
 
 const AGENT = 'Ryzevo/1.0 (+https://ryzevo.com)';
 const OVERPASS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
@@ -130,7 +131,7 @@ export class ProspectFinder {
   private async used(resource: string) { return (await this.db.prepare('SELECT count FROM platform_usage WHERE organization_id=? AND project_id=? AND period=? AND resource=?').get(...this.args(), new Date().toISOString().slice(0, 10), resource) as { count: number } | undefined)?.count || 0; }
   private async count(resource: string) { await this.db.prepare('INSERT INTO platform_usage VALUES(?,?,?,?,1) ON CONFLICT(organization_id,project_id,period,resource) DO UPDATE SET count=count+1').run(...this.args(), new Date().toISOString().slice(0, 10), resource); }
   private async prospect(id: unknown) {
-    const row = typeof id === 'string' ? await this.db.prepare('SELECT id,company,website,reason,reason_source,check_status,state FROM platform_prospects WHERE id=? AND organization_id=? AND project_id=?').get(id, ...this.args()) as ProspectRow | undefined : undefined;
+    const row = typeof id === 'string' ? await this.db.prepare('SELECT id,company,website,country,reason,reason_source,check_status,state FROM platform_prospects WHERE id=? AND organization_id=? AND project_id=?').get(id, ...this.args()) as ProspectRow | undefined : undefined;
     if (!row) throw new MarketingStoreError('Aday bulunamadı.', 404); return row;
   }
   private async settings(): Promise<FinderSettings> {
@@ -453,7 +454,7 @@ export class ProspectFinder {
     await this.authorize('content.write');
     const prospect = await this.prospect(raw.id), insight = await this.db.prepare('SELECT signals_json,scanned_at FROM platform_prospect_insights WHERE prospect_id=?').get(prospect.id) as { signals_json: string | null; scanned_at: string | null } | undefined;
     if (!insight?.signals_json || !insight.scanned_at) throw new MarketingStoreError('Önce firmanın sitesini tarayın.', 409);
-    const project = (await this.repo.workspace(this.scope.subject, ...this.args()))!.project, language: 'tr' | 'en' = project.language === 'en' ? 'en' : 'tr', idx = language === 'tr' ? 0 : 1;
+    const project = (await this.repo.workspace(this.scope.subject, ...this.args()))!.project, language = pickedLanguage(raw.language) || await companyLanguage(this.db, { id: prospect.id, country: prospect.country || '' }, project.language), idx = language === 'tr' ? 0 : 1;
     const kit = await this.db.prepare('SELECT kit_json,logo_data,logo_mime FROM platform_brand_kits WHERE organization_id=? AND project_id=?').get(...this.args()) as { kit_json: string; logo_data: string | null; logo_mime: string | null } | undefined;
     const brand = kit ? JSON.parse(kit.kit_json) as { colors?: { primary?: string; accent?: string }; tagline?: string } : {}, settings = await this.settings();
     // A missing item is shown only when it matters for any site (the core set) or the team chose it for its offer;

@@ -81,7 +81,7 @@ test('off: security headers are exactly today’s (no Permissions-Policy, same C
 test('off: the booking page and its requests carry no voice fields unless the server page passes voice',()=>{
   const page=fs.readFileSync(path.join(__dirname,'..','app','randevu','page.tsx'),'utf8'),booking=fs.readFileSync(path.join(__dirname,'..','components','platform','BookingPage.tsx'),'utf8');
   assert.match(page,/isVoiceEnabled\(\) \? \{ voice: \{ region: voiceRegion\(\) \} \} : \{\}/);
-  assert.match(booking,/\.\.\.form, \.\.\.\(voice \? \{ \.\.\.calls, lang: tr \? 'tr' : 'en' \} : \{\}\)/,'the booking request is unchanged without voice');
+  assert.match(booking,/\.\.\.form, lang: shown, \.\.\.\(voice \? calls : \{\}\)/,'without voice the booking request carries the form and the page language only');
   assert.match(booking,/\{voice && <VoiceAssistantConsent /);
   const route=fs.readFileSync(path.join(__dirname,'..','app','api','booking','route.ts'),'utf8');
   assert.match(route,/const calls = voice \? bookingCallConsents\(input\) : null/);

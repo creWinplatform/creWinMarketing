@@ -121,7 +121,7 @@ export async function processInboundReplies(db: Db, key: string, generator?: Coa
   for (const row of rows) {
     const scope = { organizationId: row.organization_id, projectId: row.project_id };
     const message = decryptCredentials<{ from: string; subject: string; text: string }>(row.encrypted_message, key, scope.organizationId, scope.projectId, `inbound:${row.id}`);
-    const outreach = await db.prepare('SELECT o.approved_by,o.created_by,o.language,p.company FROM platform_prospect_outreach o JOIN platform_prospects p ON p.id=o.prospect_id WHERE o.id=?').get(row.outreach_id) as { approved_by: string | null; created_by: string; language: 'tr' | 'en'; company: string } | undefined;
+    const outreach = await db.prepare('SELECT o.approved_by,o.created_by,s.language,p.company FROM platform_prospect_outreach o JOIN platform_prospects p ON p.id=o.prospect_id LEFT JOIN platform_project_settings s ON s.project_id=o.project_id AND s.organization_id=o.organization_id WHERE o.id=?').get(row.outreach_id) as { approved_by: string | null; created_by: string; language: string | null; company: string } | undefined;
     if (!outreach) { await db.prepare("UPDATE platform_outreach_inbound SET state='failed',processed_at=? WHERE id=?").run(new Date().toISOString(), row.id); continue; }
     let kind = row.kind;
     if (row.state === 'new' && !kind && generator && message.text) kind = await new ProspectOutreach(db, { subject: outreach.approved_by || outreach.created_by, ...scope }, key).inboundReply(row.outreach_id, null, message.text, generator).catch(() => null);
@@ -130,6 +130,7 @@ export async function processInboundReplies(db: Db, key: string, generator?: Coa
     const to = (await db.prepare('SELECT email FROM platform_account_emails WHERE user_id=?').get(approver?.approved_by || outreach.approved_by || outreach.created_by) as { email: string } | undefined)?.email;
     let state = 'processed';
     if (configuration && to) {
+      // For the team: in the project's language.
       const tr = outreach.language !== 'en';
       const text = [tr ? `${outreach.company} satış e-postanıza yanıt verdi.` : `${outreach.company} replied to your sales email.`, '', `${tr ? 'Kimden' : 'From'}: ${message.from}`, `${tr ? 'Konu' : 'Subject'}: ${message.subject}`, '', message.text, '',
         tr ? `Cevabınızı doğrudan ${message.from} adresine kendi e-postanızdan yazın. Takip e-postaları durduruldu.` : `Answer ${message.from} directly from your own mailbox. The follow-ups were stopped.`, `${configuration.origin}/?tab=campaigns&campaignView=prospects`].join('\n');

@@ -1817,6 +1817,8 @@ export const MESSAGES_EN: Record<string, string> = {
   "Bu sıra zaten durdu.": "This sequence has already stopped.",
   "Bu sıra zaten onaylandı veya bitti.": "This sequence is already approved or finished.",
   "Devam etmeden önce geri dönen adresleri temizlediğinizi onaylayın.": "Before resuming, confirm that you cleaned up the bounced addresses.",
+  "Dil olarak Türkçe veya İngilizce seçin.": "Choose Turkish or English as the language.",
+  "Bu firma Türkiye’de veya ülkesi yazılmamış; proje ise Türkiye’deki alıcılara ticari ileti göndermediğini beyan etmiş. Yurt dışındaysa firmanın ülkesini “Düzenle” ile yazın; Türkiye’deyse beyanı güncelleyin: Proje ayarları → Gönderim izinleri (İYS).": "This company is in Turkey or has no country, but the project declared that it sends no commercial messages to recipients in Turkey. If the company is abroad, write its country with “Edit”; if it is in Turkey, update the declaration: Project settings → Sending consents (IYS).",
   "Firma adreslerine yazmak için İYS ayarlarında tacir istisnasını açın: Proje ayarları → Gönderim izinleri (İYS).": "To write to company addresses, turn on the merchant exemption in the IYS settings: Project settings → Sending consents (IYS).",
   "Geçersiz satış aşaması.": "Invalid sales stage.",
   "Gönderen adında adres veya telefon olmamalı.": "The sender name must not contain an address or a phone number.",

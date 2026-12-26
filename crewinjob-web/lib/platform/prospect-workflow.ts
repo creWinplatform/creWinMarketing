@@ -11,6 +11,7 @@ import { emailAddress, publicEmailOrigin } from './email-safety';
 import { SIGNALS, type Signal } from './prospect-finder-types';
 import { PERSONAL_MAIL } from './prospect-sources-types';
 import { realWebsite } from './site';
+import { companyLanguage, pickedLanguage, projectLanguage, type SalesLanguage } from './prospect-language';
 import {
   BOOKING_LIMITS, DEFAULT_BOOKING, PROPOSAL_LIMITS,
   type BookingSettings, type BookingSnapshot, type BookingView, type ProposalContent, type ProposalView, type PublicBooking, type PublicProposal,
@@ -53,6 +54,8 @@ abstract class Scoped {
 type BookingRow = { organization_id: string; project_id: string; booking_key: string; enabled: number; title: string; duration_min: number; weekdays: string; start_hour: number; end_hour: number; notice_hours: number; horizon_days: number; owner_id: string };
 const settingsOf = (row: BookingRow | undefined): BookingSettings => row ? { enabled: Boolean(row.enabled), title: row.title, durationMin: Number(row.duration_min), weekdays: JSON.parse(row.weekdays), startHour: Number(row.start_hour), endHour: Number(row.end_hour), noticeHours: Number(row.notice_hours), horizonDays: Number(row.horizon_days) } : { ...DEFAULT_BOOKING };
 export const bookingLink = (key: string) => { const origin = publicEmailOrigin(); return origin ? `${origin}/randevu#k=${key}` : null; };
+// The same page opened in the language this company is written in (the plain link opens in the project's language).
+export const bookingLinkIn = (link: string | null, language: SalesLanguage) => link ? `${link}&lang=${language}` : null;
 // Free start times: the chosen weekdays and hours in the project's time zone, after the notice period, without taken ones.
 export function bookingSlots(settings: BookingSettings, timeZone: string, taken: Set<string>, now = Date.now()) {
   const out: string[] = [], days = new Set<string>();
@@ -144,27 +147,29 @@ export async function bookMeeting(db: Db, key: string, raw: Json, credentialKey:
 
 // ---- Proposals ----
 type ProposalRow = { id: string; prospect_id: string; content_json: string; source: ProposalView['source']; token_hash: string; views: number; last_viewed_at: string | null; expires_at: string | null; revoked_at: string | null; shared_at: string | null; revision: number; created_at: string; updated_at: string };
-function readContent(raw: unknown, price: string): ProposalContent {
+function readContent(raw: unknown, price: string, language: SalesLanguage): ProposalContent {
   const value = coachObject(raw), list = (items: unknown) => (Array.isArray(items) ? items : []).map(item => line(item, PROPOSAL_LIMITS.item)).filter(Boolean).slice(0, PROPOSAL_LIMITS.items);
-  const content = { title: line(value.title, PROPOSAL_LIMITS.title), summary: block(value.summary, PROPOSAL_LIMITS.text), needs: list(value.needs), solution: block(value.solution, PROPOSAL_LIMITS.text), scope: list(value.scope), successMetrics: list(value.successMetrics), timeline: block(value.timeline, 400), price: line(price, PROPOSAL_LIMITS.price), nextStep: block(value.nextStep, 400) };
+  const content = { language, title: line(value.title, PROPOSAL_LIMITS.title), summary: block(value.summary, PROPOSAL_LIMITS.text), needs: list(value.needs), solution: block(value.solution, PROPOSAL_LIMITS.text), scope: list(value.scope), successMetrics: list(value.successMetrics), timeline: block(value.timeline, 400), price: line(price, PROPOSAL_LIMITS.price), nextStep: block(value.nextStep, 400) };
   if (!content.title || !content.summary || !content.solution) throw new MarketingStoreError('Teklifte başlık, özet ve çözüm bölümleri gerekli.');
   const all = [content.title, content.summary, content.solution, content.timeline, content.nextStep, ...content.needs, ...content.scope, ...content.successMetrics].join('\n');
   if (URLS.test(all) || PERSONAL.test(all) || COACH_BANNED.test(all)) throw new MarketingStoreError('Teklif metninde bağlantı, adres, telefon, yüzde veya garanti olmamalı; fiyatı yalnız Fiyat alanına yazın.');
   return content;
 }
+// A proposal keeps its language with its texts; one written before that is in the project's language.
+const contentOf = (json: string, project: unknown): ProposalContent => { const content = JSON.parse(json) as Omit<ProposalContent, 'language'> & { language?: string }; return { ...content, language: projectLanguage(content.language || project) }; };
 // The template's "write it here" lines (both languages): a proposal that still holds one is not shared.
-const PROPOSAL_PLACEHOLDERS = ['Görüşmede konuşulan ihtiyaçları buraya yazın.', 'Write the needs discussed in the meeting here.', 'Önerdiğimiz çözümü buraya yazın.', 'Describe the proposed solution here.', 'Kapsamdaki işleri madde madde yazın.', 'List the work in scope.', 'Birlikte anlaştığınız ölçütü yazın'];
+const PROPOSAL_PLACEHOLDERS = ['Görüşmede konuşulan ihtiyaçları buraya yazın.', 'Write the needs discussed in the meeting here.', 'Önerdiğimiz çözümü buraya yazın.', 'Describe the proposed solution here.', 'Kapsamdaki işleri madde madde yazın.', 'List the work in scope.', 'Birlikte anlaştığınız ölçütü yazın', 'Write the measure you agreed on together'];
 export class ProspectProposals extends Scoped {
   private async prospect(id: unknown) {
-    const row = typeof id === 'string' ? await this.db.prepare('SELECT id,company,website,sector,state FROM platform_prospects WHERE id=? AND organization_id=? AND project_id=?').get(id, ...this.args()) as { id: string; company: string; website: string; sector: string; state: string } | undefined : undefined;
+    const row = typeof id === 'string' ? await this.db.prepare('SELECT id,company,website,country,sector,state FROM platform_prospects WHERE id=? AND organization_id=? AND project_id=?').get(id, ...this.args()) as { id: string; company: string; website: string; country: string; sector: string; state: string } | undefined : undefined;
     if (!row) throw new MarketingStoreError('Aday bulunamadı.', 404); return row;
   }
   private async row(prospectId: string) { return await this.db.prepare('SELECT * FROM platform_prospect_proposals WHERE prospect_id=? AND organization_id=? AND project_id=?').get(prospectId, ...this.args()) as ProposalRow | undefined; }
-  private view(row: ProposalRow | undefined): ProposalView | null {
+  private async view(row: ProposalRow | undefined): Promise<ProposalView | null> {
     if (!row) return null; const now = new Date().toISOString();
-    return { content: JSON.parse(row.content_json), source: row.source, shared: row.shared_at && row.expires_at ? { active: !row.revoked_at && row.expires_at > now, views: Number(row.views), lastViewedAt: row.last_viewed_at, expiresAt: row.expires_at } : null, revision: Number(row.revision), updatedAt: row.updated_at };
+    return { content: contentOf(row.content_json, (await this.project()).language), source: row.source, shared: row.shared_at && row.expires_at ? { active: !row.revoked_at && row.expires_at > now, views: Number(row.views), lastViewedAt: row.last_viewed_at, expiresAt: row.expires_at } : null, revision: Number(row.revision), updatedAt: row.updated_at };
   }
-  async read(raw: Json) { await this.authorize(); const prospect = await this.prospect(raw.id); return { proposal: this.view(await this.row(prospect.id)) }; }
+  async read(raw: Json) { await this.authorize(); const prospect = await this.prospect(raw.id); return { proposal: await this.view(await this.row(prospect.id)) }; }
   private async store(prospectId: string, content: ProposalContent, source: ProposalView['source']) {
     await this.db.transaction(async () => {
       const current = await this.row(prospectId), now = new Date().toISOString();
@@ -173,15 +178,15 @@ export class ProspectProposals extends Scoped {
         .run(`proposal_${randomUUID()}`, prospectId, ...this.args(), JSON.stringify(content), source, sha(randomBytes(32).toString('hex')), this.scope.subject, now, now);
       await this.audit(`prospect.proposal.${source}`);
     });
-    return { proposal: this.view(await this.row(prospectId)) };
+    return { proposal: await this.view(await this.row(prospectId)) };
   }
   async draft(raw: Json, generator?: CoachGenerator) {
     await this.authorize('content.write');
     const prospect = await this.prospect(raw.id); if (prospect.state !== 'approved') throw new MarketingStoreError('Teklif yalnız onaylı adaylar için hazırlanır.', 409);
     await this.usage('proposal_draft', PROPOSAL_LIMITS.perDay, 'Bugünkü teklif taslağı hakkı doldu. Yarın tekrar deneyin.');
-    const project = await this.project(), tr = project.language !== 'en', price = line(raw.price, PROPOSAL_LIMITS.price);
+    const project = await this.project(), language = pickedLanguage(raw.language) || await companyLanguage(this.db, { id: prospect.id, country: prospect.country || '' }, project.language), tr = language === 'tr', price = line(raw.price, PROPOSAL_LIMITS.price);
     const brief = await this.db.prepare('SELECT brief_json FROM platform_growth_coach WHERE organization_id=? AND project_id=? AND brief_json IS NOT NULL').get(...this.args()) as { brief_json: string } | undefined;
-    const context = brief ? JSON.parse(brief.brief_json) as { positioning?: string; offer?: string; icp?: { summary?: string } } : {};
+    const context = brief ? JSON.parse(brief.brief_json) as { language?: string; positioning?: string; offer?: string; icp?: { summary?: string } } : {};
     const insight = await this.db.prepare('SELECT signals_json FROM platform_prospect_insights WHERE prospect_id=?').get(prospect.id) as { signals_json: string | null } | undefined;
     // Needs: what the team marked as an opportunity for its offer first, then the basics every site needs (an online
     // shop or a blog is not a need of every business).
@@ -189,21 +194,23 @@ export class ProspectProposals extends Scoped {
     const core = ['website', 'https', 'mobile', 'meta_description', 'google_tag'], signals = insight?.signals_json ? JSON.parse(insight.signals_json) as Signal[] : [];
     const wished = signals.filter(item => item.present !== null && (wishes[item.key] === 'missing' ? item.present === false : wishes[item.key] === 'present' && item.present === true));
     const findings = [...wished, ...signals.filter(item => item.present === false && core.includes(item.key) && !wished.includes(item))].map(item => SIGNALS[item.key][item.present ? 'yes' : 'no'][tr ? 0 : 1]).slice(0, 5);
-    const template = (): ProposalContent => ({ title: tr ? `${prospect.company} için teklif` : `Proposal for ${prospect.company}`,
+    // The team's positioning line goes in only in its own language.
+    const positioning = projectLanguage(context.language || project.language) === language ? line(context.positioning, 600) : '';
+    const template = (): ProposalContent => ({ language, title: tr ? `${prospect.company} için teklif` : `Proposal for ${prospect.company}`,
       summary: tr ? `${project.name} olarak ${prospect.company} ile görüşmemizde konuştuğumuz konular için bu teklifi hazırladık.` : `At ${project.name} we prepared this proposal for the topics we discussed with ${prospect.company}.`,
       needs: findings.length ? findings : [tr ? 'Görüşmede konuşulan ihtiyaçları buraya yazın.' : 'Write the needs discussed in the meeting here.'],
-      solution: line(context.positioning, 600) || (tr ? 'Önerdiğimiz çözümü buraya yazın.' : 'Describe the proposed solution here.'),
+      solution: positioning || (tr ? 'Önerdiğimiz çözümü buraya yazın.' : 'Describe the proposed solution here.'),
       scope: [tr ? 'Kapsamdaki işleri madde madde yazın.' : 'List the work in scope.'], successMetrics: [tr ? 'Birlikte anlaştığınız ölçütü yazın (ör. ayda 20 online randevu).' : 'Write the measure you agreed on together (e.g. 20 online bookings a month).'], timeline: tr ? 'Başlangıçtan itibaren …' : 'From the start …', price, nextStep: tr ? 'Onayınızla birlikte başlangıç görüşmesini planlayalım.' : 'With your approval, let’s plan the kick-off.' });
     if (!generator || raw.mode === 'template') return await this.store(prospect.id, template(), 'template');
-    const prompt = `Write a short, honest B2B proposal draft in ${tr ? 'Turkish' : 'English'} from a small business to a company. Use ONLY the facts below; do not invent results, numbers, percentages, prices, dates, names, guarantees or links. Keep it plain and specific. "needs", "scope" and "successMetrics" are short bullet lines (at most 6 each); successMetrics are measurable outcomes the customer would check, only from the notes and findings, never invented numbers.
+    const prompt = `Write a short, honest B2B proposal draft in ${tr ? 'Turkish' : 'English'} from a small business to a company. Use ONLY the facts below (they may be written in another language: use their meaning and write every text you return in ${tr ? 'Turkish' : 'English'}); do not invent results, numbers, percentages, prices, dates, names, guarantees or links. Keep it plain and specific. "needs", "scope" and "successMetrics" are short bullet lines (at most 6 each); successMetrics are measurable outcomes the customer would check, only from the notes and findings, never invented numbers.
 Our side: ${JSON.stringify({ name: project.name, positioning: line(context.positioning, 400), offer: line(context.offer, 300), idealCustomer: line(context.icp?.summary, 300) })}
 Their side: ${JSON.stringify({ company: prospect.company, sector: prospect.sector, observedOnTheirSite: findings, notesFromTheTeam: line(raw.notes, 600) })}
 Return JSON only: {"title":"...","summary":"...","needs":["..."],"solution":"...","scope":["..."],"successMetrics":["..."],"timeline":"...","nextStep":"..."}`;
-    return await runCoachAi(this.db, this.scope, generator, prompt, output => { try { return readContent(parseCoachJson(output), price); } catch { throw new MarketingStoreError('AI teklif taslağı kurallara uymadı. Şablonla başlayıp kendiniz düzenleyebilirsiniz.', 422); } },
+    return await runCoachAi(this.db, this.scope, generator, prompt, output => { try { return readContent(parseCoachJson(output), price, language); } catch { throw new MarketingStoreError('AI teklif taslağı kurallara uymadı. Şablonla başlayıp kendiniz düzenleyebilirsiniz.', 422); } },
       async content => { const current = await this.row(prospect.id), now = new Date().toISOString();
         if (current) await this.db.prepare("UPDATE platform_prospect_proposals SET content_json=?,source='ai',revision=revision+1,updated_at=? WHERE id=?").run(JSON.stringify(content), now, current.id);
         else await this.db.prepare("INSERT INTO platform_prospect_proposals(id,prospect_id,organization_id,project_id,content_json,source,token_hash,views,last_viewed_at,expires_at,revoked_at,shared_at,revision,created_by,created_at,updated_at) VALUES(?,?,?,?,?,'ai',?,0,NULL,NULL,NULL,NULL,1,?,?,?)").run(`proposal_${randomUUID()}`, prospect.id, ...this.args(), JSON.stringify(content), sha(randomBytes(32).toString('hex')), this.scope.subject, now, now);
-        await this.audit('prospect.proposal.ai'); return { proposal: this.view(await this.row(prospect.id)) }; });
+        await this.audit('prospect.proposal.ai'); return { proposal: await this.view(await this.row(prospect.id)) }; });
   }
   async save(raw: Json) {
     await this.authorize('content.write');
@@ -211,7 +218,8 @@ Return JSON only: {"title":"...","summary":"...","needs":["..."],"solution":"...
     if (!current) throw new MarketingStoreError('Önce bir teklif taslağı hazırlayın.', 404);
     if (raw.expectedRevision !== current.revision) throw new MarketingStoreError('Teklif başka bir sekmede değişti. Yenileyip tekrar deneyin.', 409);
     const value = coachObject(raw.content);
-    return await this.store(prospect.id, readContent(value, typeof value.price === 'string' ? value.price : ''), 'human');
+    const language = pickedLanguage(value.language) || contentOf(current.content_json, (await this.project()).language).language;
+    return await this.store(prospect.id, readContent(value, typeof value.price === 'string' ? value.price : '', language), 'human');
   }
   // Shares the proposal: a new link (only its hash is kept; the old one stops), 60 days, and the company moves to
   // "proposal" in the pipeline if it was earlier.
@@ -231,14 +239,14 @@ Return JSON only: {"title":"...","summary":"...","needs":["..."],"solution":"...
       }
       await this.audit('prospect.proposal.share');
     });
-    return { url: `${origin}/teklif#token=${token}`, proposal: this.view(await this.row(prospect.id)) };
+    return { url: `${origin}/teklif#token=${token}`, proposal: await this.view(await this.row(prospect.id)) };
   }
   async revoke(raw: Json) {
     await this.authorize('content.write');
     const prospect = await this.prospect(raw.id);
     await this.db.prepare('UPDATE platform_prospect_proposals SET revoked_at=? WHERE prospect_id=? AND organization_id=? AND project_id=? AND revoked_at IS NULL').run(new Date().toISOString(), prospect.id, ...this.args());
     await this.audit('prospect.proposal.revoke');
-    return { proposal: this.view(await this.row(prospect.id)) };
+    return { proposal: await this.view(await this.row(prospect.id)) };
   }
 }
 // Public: the proposal behind a link; unknown, expired and revoked links look the same. A team preview is not counted.
@@ -249,7 +257,8 @@ export async function openProposal(db: Db, token: string, preview = false): Prom
   if (!row || !row.shared_at || row.revoked_at || !row.expires_at || row.expires_at <= now) return null;
   if (!preview) await db.prepare('UPDATE platform_prospect_proposals SET views=views+1,last_viewed_at=? WHERE id=?').run(now, row.id);
   const booking = await db.prepare('SELECT booking_key FROM platform_booking_settings WHERE organization_id=? AND project_id=? AND enabled=1').get(row.organization_id, row.project_id) as { booking_key: string } | undefined;
-  return { language: row.language === 'en' ? 'en' : 'tr', company: row.company, content: JSON.parse(row.content_json), createdAt: row.shared_at, sender: { name: row.name, website: realWebsite(row.website), ...await brand(db, row.organization_id, row.project_id) }, booking: booking ? bookingLink(booking.booking_key) : null };
+  const content = contentOf(row.content_json, row.language);
+  return { language: content.language, company: row.company, content, createdAt: row.shared_at, sender: { name: row.name, website: realWebsite(row.website), ...await brand(db, row.organization_id, row.project_id) }, booking: booking ? bookingLinkIn(bookingLink(booking.booking_key), content.language) : null };
 }
 export async function bookingUrlFor(db: Db, scope: { organizationId: string; projectId: string }) {
   try { const row = await db.prepare('SELECT booking_key FROM platform_booking_settings WHERE organization_id=? AND project_id=? AND enabled=1').get(scope.organizationId, scope.projectId) as { booking_key: string } | undefined; return row ? bookingLink(row.booking_key) : null; } catch { return null; }

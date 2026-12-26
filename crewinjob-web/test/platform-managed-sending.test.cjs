@@ -126,8 +126,10 @@ test('replies: matched by reply address or reference, follow-ups stop, sorted by
   f.db.prepare("UPDATE platform_outreach_inbound SET received_at=? WHERE state='new'").run(new Date(Date.now()+60000).toISOString());
   const fresh=()=>f.db.prepare("SELECT COUNT(*) n FROM platform_outreach_inbound WHERE state='new'").get().n;
   assert.equal(fresh(),1);await processInboundReplies(f.db,KEY,sort,async()=>{},null,1);assert.equal(fresh(),0,'the new reply went first');
+  // The mail to the team is in the project's language, also about a company that is written to in English.
+  f.db.prepare("UPDATE platform_prospect_outreach SET language='en'").run();
   const done=await processInboundReplies(f.db,KEY,sort,async mail=>{delivered.push(mail);},configuration);
-  assert.equal(done,3);assert.equal(delivered.length,3);assert.ok(delivered.every(mail=>mail.to==='owner@alpha.example'));assert.ok(delivered.some(mail=>/info@gulus\.example/.test(mail.text)));
+  assert.equal(done,3);assert.equal(delivered.length,3);assert.ok(delivered.every(mail=>mail.to==='owner@alpha.example'));assert.ok(delivered.some(mail=>/info@gulus\.example/.test(mail.text)));assert.ok(delivered.every(mail=>/^Yanıt geldi: /.test(mail.subject)&&/satış e-postanıza yanıt verdi/.test(mail.text)));
   snap=plain(await f.sales().read());assert.equal(snap.outreach[gulus].reply.kind,'interested');
   assert.deepEqual(plain(await salesAttention(f.db,f.scope)).inbound,[]);
   assert.equal(plain(await f.customer().read()).results.interested,1);

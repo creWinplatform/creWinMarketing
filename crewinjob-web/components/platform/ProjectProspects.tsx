@@ -76,7 +76,9 @@ export default function ProjectProspects({lang}:{lang:Locale}){
     if(draft?.state==='draft'&&draft.contactId&&draft.contactId!==contactId)void projectRequest<SalesSnapshot>('/api/platform/prospects/outreach',{method:'POST',body:JSON.stringify({action:'recipient',id,contactId})}).then(setSales).catch(reason=>setError(reason instanceof Error?reason.message:''));};
   const open=(id:string)=>{setSection('list');setFilter('approved');setTimeout(()=>document.getElementById(`prospect-${id}`)?.scrollIntoView({behavior:'smooth',block:'start'}),60);};
   const post=async(key:string,body:object,message?:string)=>{if(busy)return false;setBusy(key);setError('');setNotice('');
-    try{const value=await projectRequest<Record<string,unknown>>('/api/platform/prospects',{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});setData(('snapshot' in value?value.snapshot:value) as ProspectsSnapshot);loadHandover();if(message)setNotice(message);return true;}
+    try{const value=await projectRequest<Record<string,unknown>>('/api/platform/prospects',{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});setData(('snapshot' in value?value.snapshot:value) as ProspectsSnapshot);loadHandover();if(message)setNotice(message);
+      // An approval or another country changes the language and the İYS state of the company's sales emails.
+      if(['update','decide'].includes(String((body as {action?:string}).action)))projectRequest<SalesSnapshot>('/api/platform/prospects/outreach').then(setSales).catch(()=>undefined);return true;}
     catch(reason){setError(reason instanceof Error?reason.message:(tr?'İstek tamamlanamadı.':'Request failed.'));load();return false;}finally{setBusy('');}};
   if(!data)return error?<p className="studio-error" role="alert"><Msg text={error}/></p>:<div className="studio-skeleton" role="status">{tr?'Adaylar yükleniyor…':'Loading prospects…'}</div>;
   const date=(value:string)=>new Date(value).toLocaleDateString(locale,{day:'numeric',month:'short',year:'numeric'});

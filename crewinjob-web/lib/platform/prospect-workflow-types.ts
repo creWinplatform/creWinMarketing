@@ -20,7 +20,8 @@ export const BOOKING_NOTICE_CONSUMER: Pair = [
 ];
 
 // successMetrics: agreed with the customer before a trial or start (Y Combinator: agree the success metrics first).
-export type ProposalContent = { title: string; summary: string; needs: string[]; solution: string; scope: string[]; successMetrics: string[]; timeline: string; price: string; nextStep: string };
+// language: the customer's; the page with its headings opens in it.
+export type ProposalContent = { language: 'tr' | 'en'; title: string; summary: string; needs: string[]; solution: string; scope: string[]; successMetrics: string[]; timeline: string; price: string; nextStep: string };
 export const PROPOSAL_LIMITS = { title: 120, text: 1200, item: 240, items: 8, price: 200, days: 60, perDay: 30 } as const;
 export type ProposalView = { content: ProposalContent; source: 'ai' | 'template' | 'human'; shared: { active: boolean; views: number; lastViewedAt: string | null; expiresAt: string } | null; revision: number; updatedAt: string };
 export type PublicProposal = { language: 'tr' | 'en'; company: string; content: ProposalContent; createdAt: string; sender: { name: string; website: string; primary: string; accent: string; logo: string | null }; booking: string | null };

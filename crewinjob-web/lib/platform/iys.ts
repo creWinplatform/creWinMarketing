@@ -8,7 +8,8 @@ import { MarketingStoreError, type MarketingScope } from './marketing-store';
 import { decryptCredentials, encryptCredentials } from './credential-envelope';
 import { emailAddress, emailIdentity, maskEmail } from './email-safety';
 import { IysClient, IysError, fetchTransport, type IysCredentials, type IysTransport } from './iys-client';
-import { IYS_CHANNELS, IYS_LIMITS as LIMITS, IYS_SOURCES, iysDate, iysDueAt, iysEnabled, type IysAnyChannel, type IysChannel, type IysGateReason, type IysRecipientType, type IysScope, type IysSource, type IysStatus, type IysView } from './iys-types';
+import { inTurkiye } from './country-code';
+import { IYS_CHANNELS, IYS_LIMITS as LIMITS, IYS_SOURCES, iysDate, iysDueAt, iysEnabled, type IysAnyChannel, type IysChannel, type IysGateReason, type IysRecipientType, type IysScope, type IysSource, type IysStatus, type IysView, type OutreachIysState } from './iys-types';
 
 type Scope = { organizationId: string; projectId: string };
 type Settings = { organization_id: string; project_id: string; scope: 'tr' | 'none' | null; declared_by: string | null; declared_at: string | null; connection_id: string | null; pull_state: 'idle' | 'ok' | 'failed'; pull_error: string | null; pulled_at: string | null; pull_cursor: string | null; next_pull_at: string | null; lease_until: string | null; merchant_exemption: number; merchant_by: string | null; merchant_at: string | null };
@@ -288,20 +289,31 @@ export async function iysAttention(db: Db, scope: Scope, now = Date.now()) {
 }
 
 // Sales emails (lib/platform/prospect-outreach.ts) go to role addresses a company publishes on its own site, so they are
-// merchants (tacir): no prior consent, but no message after a rejection in İYS. What a project's İYS setup allows:
-export async function outreachIysState(db: Db, scope: Scope): Promise<'not_required' | 'ready' | 'needs_exemption' | 'not_connected' | 'scope_missing'> {
+// merchants (tacir): no prior consent, but no message after a rejection in İYS. İYS is Türkiye's register, so the
+// companies' countries decide whether it applies (as written on their cards; a missing or unrecognised one counts as
+// Türkiye). What a project's İYS setup allows for these companies; without any, as for a company in Türkiye:
+export async function outreachIysState(db: Db, scope: Scope, countries: string[]): Promise<OutreachIysState> {
   if (!iysEnabled()) return 'not_required';
+  if (countries.length && !countries.some(inTurkiye)) return 'abroad';
   const row = await settings(db, scope);
   if (!row?.scope) return 'scope_missing';
-  if (row.scope === 'none') return 'not_required';
+  if (row.scope === 'none') return countries.length ? 'declared_none' : 'not_required';
   if (!await connection(db, scope)) return 'not_connected';
   return row.merchant_exemption ? 'ready' : 'needs_exemption';
 }
-// Before one sales email: marks the address as a merchant with the evidence (where the company publishes it) and, when
-// its status is older than a day, asks İYS once. Returns why the email may not go, or null.
-export async function checkOutreachRecipient(db: Db, scope: Scope, key: string, email: string, evidence: string, actor: string, transport: IysTransport = fetchTransport): Promise<IysGateReason | 'needs_exemption' | null> {
-  const state = await outreachIysState(db, scope);
-  if (state === 'not_required') return null;
+// The same for all approved companies of the project: the settings card and the job guide.
+export async function projectOutreachIysState(db: Db, scope: Scope) {
+  if (!iysEnabled()) return 'not_required' as const;
+  const rows = await db.prepare("SELECT country FROM platform_prospects WHERE organization_id=? AND project_id=? AND state='approved'").all(...args(scope)) as { country: string | null }[];
+  return await outreachIysState(db, scope, rows.map(row => row.country || ''));
+}
+// Before one sales email to a company in this country: marks the address as a merchant with the evidence (where the
+// company publishes it) and, when its status is older than a day, asks İYS once. Returns why the email may not go, or
+// null. A company abroad is neither marked nor asked about.
+export async function checkOutreachRecipient(db: Db, scope: Scope, key: string, email: string, country: string, evidence: string, actor: string, transport: IysTransport = fetchTransport): Promise<IysGateReason | 'needs_exemption' | 'declared_none' | null> {
+  const state = await outreachIysState(db, scope, [country]);
+  if (state === 'not_required' || state === 'abroad') return null;
+  if (state === 'declared_none') return 'declared_none';
   if (state === 'scope_missing') return 'iys_scope_missing';
   if (state === 'not_connected') return 'iys_not_connected';
   if (state === 'needs_exemption') return 'needs_exemption';

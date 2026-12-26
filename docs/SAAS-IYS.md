@@ -103,6 +103,25 @@ Commercial messages to merchants and tradespeople (tacir/esnaf) need no prior co
 
 **Legal confirmation:** which recipients count as merchants, and that a rejection check is enough for them, must be confirmed with a legal adviser before turning the exemption on.
 
+## Sales emails: the company's country decides (26 December 2026)
+
+İYS is Turkey's register, so the sales assistant asks it only about companies in Türkiye. Campaigns, email pilots and WhatsApp are unchanged.
+
+| Country on the company's card | İYS |
+|---|---|
+| Türkiye | declaration, connection and merchant exemption needed; the rejection check runs before every email |
+| missing or not recognised | the same as Türkiye |
+| any other country | not needed: the address is not marked as a merchant and İYS is not asked |
+
+- The country is read again before every email, so correcting a card changes the next one. `lib/platform/country-code.ts` turns the hand-written country into a code (`inTurkiye`).
+- A project that declared "we send nothing to recipients in Turkey" can write to companies abroad. An email to a company in Türkiye, or without a known country, is refused with a message that says to write the country or update the declaration (`declared_none`).
+- The settings card and the job guide look at all approved companies (`projectOutreachIysState`): when all of them are abroad, there is nothing to set up.
+- The same for every country: approval by a teammate, the one-click opt-out link, blocked addresses and the never-contact list. Only opt-outs of companies in Türkiye are queued for İYS.
+
+The country also decides the default language of what the company reads: Turkish in Türkiye, English abroad, the project's language when the country is not known (`lib/platform/prospect-language.ts`). The team can pick another language for each draft and proposal. Tasks, notes and summaries for the team stay in the project's language.
+
+Tests: `test/platform-prospect-language.test.cjs`.
+
 ## Open points
 - **API details:** the paths and fields follow İYS's service-provider API as used by public client libraries:
   - `POST /oauth2/token`;
@@ -116,7 +135,7 @@ Commercial messages to merchants and tradespeople (tacir/esnaf) need no prior co
   - religious holidays for 2028 onwards (add them to `TR_RELIGIOUS_HOLIDAYS` when Diyanet publishes the dates);
   - Reporting Crewin's sign-up email consents (ONAY) and backend opt-outs (RET): the panel's queue will report them once the backend exposes consent changes (`docs/CREWIN-BACKEND-IYS.md`).
   - Crewin campaigns sent by the backend's own Dispatch are not measured. In enforce mode the panel sends individual audiences itself, through the gate, until the backend applies the same rule.
-  - Turkish recipients only: Crewin applies its gates to +90 numbers and to TR or unknown nationalities; Ryzevo projects still apply them to every recipient.
+  - Turkish recipients only: Crewin applies its gates to +90 numbers and to TR or unknown nationalities; Ryzevo projects still apply them to every recipient of a campaign, a pilot or a WhatsApp message (sales emails follow the company's country, above).
 
 ## Tests
 `test/platform-iys.test.cjs` uses a fake İYS transport, with no network. It covers:
