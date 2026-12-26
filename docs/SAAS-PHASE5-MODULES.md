@@ -51,13 +51,22 @@ Tables: `platform_seo_scans`, `platform_seo_scan_pages`, `platform_seo_findings`
 
 ### Search Console opportunities
 
-- **Source:** the coach's stored query snapshot. Only members who manage connections see query rows.
-- **Fixed rules:**
-  - average position 8–20 with at least 20 impressions → "close to page one";
-  - top 5, at least 50 impressions and CTR under 2% → "ranks high, few clicks".
+- **Source:** the coach's stored query snapshot (28 days, ending three days ago). Only members who manage connections see query rows.
+- **What one refresh reads** (one Google grant, no AI credit; each part can fail without losing the others):
+  - the searches, up to 1,000 rows. Google lists the most clicked first, so the snapshot keeps the 50 most clicked and then the most shown ones, 250 in all;
+  - the same searches split by page, up to 2,000 rows, kept for searches with at least 20 impressions;
+  - Google's AI answers (see `SAAS-SEO-GEO.md`, section 4).
+- **Fixed rules**, the first that fits; the page rules come first because they say what to do:
+  - **"Your pages compete":** at least two of the project's pages in the same language appear for one search, each with 10 impressions and a quarter of the total or more, and none is in the top 3;
+  - **"Your home page shows up":** at least 20 impressions, the home page is the one shown most, no other page has a real share, and the average position is worse than 5;
+  - **"Close to page one":** average position 8–20 with at least 20 impressions;
+  - **"Ranks high, few clicks":** top 5, at least 50 impressions and CTR under 2%.
+- **Brand searches** (project name or site name) get no page rule: the home page is the right result there.
+- **One page, several addresses:** `#section` links, http/https, www, a trailing slash and ad tags are counted as one page. Impressions are added up; the position is weighted by impressions.
+- **Older snapshots** have no pages; the screen says that a refresh brings them.
 - **Numbers:** only the numbers Search Console reported; no forecasts.
 
-**Files:** `lib/platform/seo-operations.ts` and `seo-operations-types.ts`; `app/api/platform/seo`; `components/platform/SeoOperations.tsx` and `SeoOpportunities.tsx`; the tab views are in `ProjectAudit.tsx`.
+**Files:** `lib/platform/seo-operations.ts` and `seo-operations-types.ts`; `seo-search-pages.ts` (snapshot format and page rules); `search-console-queries.ts` (readers); `app/api/platform/seo`; `components/platform/SeoOperations.tsx` and `SeoOpportunities.tsx`; the tab views are in `ProjectAudit.tsx`.
 
 ## 2. Lifecycle automation (Campaigns → Automations)
 

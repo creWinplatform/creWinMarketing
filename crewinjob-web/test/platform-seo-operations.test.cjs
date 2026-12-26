@@ -11,6 +11,7 @@ const ROBOTS=finding('robots.txt doğrulanamadı','Tarama','low');
 const site=()=>{const state={pages:{},urls:['https://example.com/','https://example.com/pricing','https://other.example/x','https://example.com/blog#top']};
   return {state,deps:{discover:async(origin,limit)=>({baseUrl:origin,urls:state.urls.slice(0,limit),source:'sitemap',discoveredCount:state.urls.length}),
     audit:async url=>{const value=state.pages[url];if(value instanceof Error)throw value;return {ok:true,httpStatus:200,findings:value||[]};}}};};
+const search=load('seo-search-pages.ts');
 const seo=(f,deps,scope=f.scope)=>new SeoOperations(f.db,scope,deps);
 const run=async(f,deps,scope)=>{let snapshot=await seo(f,deps,scope).start();for(let i=0;i<10&&snapshot.scan.state==='running';i++)snapshot=await seo(f,deps,scope).step();return snapshot;};
 const audits=f=>f.db.prepare("SELECT COALESCE(SUM(count),0) n FROM platform_usage WHERE organization_id=? AND project_id=? AND resource='audits'").get(f.scope.organizationId,f.scope.projectId).n;
@@ -84,7 +85,51 @@ test('Search Console opportunities follow fixed rules and are visible only to co
   const snapshot=await seo(f,deps).opportunities();
   assert.equal(snapshot.state,'ready');assert.equal(snapshot.queries,4);assert.deepEqual(plain(snapshot.items.map(item=>[item.query,item.kind])),[['low ctr','low_ctr'],['near','near_first_page']]);
   assert.equal(snapshot.items[1].ctr,1/120,'CTR is computed from the stored clicks and impressions only');
-  const editor=await f.member('editor');assert.deepEqual(plain(await seo(f,deps,editor).opportunities()),{state:'restricted',from:null,to:null,checkedAt:null,queries:0,items:[],canRefresh:false,watch:{state:'restricted',currentFrom:null,currentTo:null,clicks:null,impressions:null,previousClicks:null,previousImpressions:null,checkedAt:null,drop:false}});
+  const editor=await f.member('editor');assert.deepEqual(plain(await seo(f,deps,editor).opportunities()),{state:'restricted',from:null,to:null,checkedAt:null,queries:0,items:[],pages:'not_fetched',canRefresh:false,watch:{state:'restricted',currentFrom:null,currentTo:null,clicks:null,impressions:null,previousClicks:null,previousImpressions:null,checkedAt:null,drop:false}});
+}));
+const query=(name,impressions,position,pages=[],clicks=0)=>({query:name,clicks,impressions,position,pages:pages.map(([url,seen,place])=>({url,clicks:0,impressions:seen,position:place}))});
+test('page findings: a missing page, competing pages and the cases that are fine as they are',()=>{
+  const kind=(item,brand=false)=>search.pageFinding(item,brand)?.kind??null,home='https://shop.test/',menu='https://shop.test/menu',blog='https://shop.test/blog/menu';
+  assert.equal(kind(query('quiet cafe',90,12,[[home,88,12]])),'home_page');
+  assert.equal(kind(query('quiet cafe',90,12,[['https://shop.test/en/',88,12]])),'home_page','a language home page is a home page too');
+  assert.equal(kind(query('quiet cafe',90,4,[[home,88,4]])),null,'the home page already ranks high');
+  assert.equal(kind(query('quiet cafe',19,12,[[home,19,12]])),null,'too few impressions to say anything');
+  assert.equal(kind(query('quiet cafe',90,12,[[home,88,12]]),true),null,'the home page is right for a brand search');
+  assert.equal(kind(query('quiet cafe',90,12,[[menu,80,12]])),null,'a page of its own is shown');
+  const compete=search.pageFinding(query('menu prices',100,9,[[menu,60,9],[blog,40,14],['https://shop.test/about',9,30]]),false);
+  assert.equal(compete.kind,'pages_compete');assert.deepEqual(plain(compete.pages.map(page=>page.url)),[menu,blog],'only the pages that take a real share are named');
+  assert.equal(kind(query('menu prices',100,9,[[home,60,11],[menu,40,9]])),'pages_compete','with a page of its own, the advice is not to write another one');
+  assert.equal(kind(query('menu prices',100,2.4,[[menu,60,2.4],[blog,40,14]])),null,'one of them is already in the top three');
+  assert.equal(kind(query('menu prices',100,9,[[menu,60,9],['https://shop.test/en/menu',40,14]])),null,'the same page in another language is not a rival');
+  assert.equal(kind(query('menu prices',100,9)),null,'no page data, no page advice');
+});
+test('one page under several addresses is counted once; brand searches are recognised',()=>{
+  const merged=plain(search.mergePages([{page:'https://www.shop.test/menu/#prices',clicks:1,impressions:30,position:4},{page:'http://shop.test/menu?utm_source=x&srsltid=abc',clicks:2,impressions:10,position:8},{page:'https://shop.test/menu?size=2',clicks:0,impressions:5,position:9},{page:'javascript:alert(1)',clicks:9,impressions:900,position:1},{page:'not a page',clicks:9,impressions:900,position:1}]));
+  assert.deepEqual(merged,[{url:'https://www.shop.test/menu/',clicks:3,impressions:40,position:5},{url:'https://shop.test/menu?size=2',clicks:0,impressions:5,position:9}]);
+  const shop={name:'Kahve Dükkânı',website:'https://www.kahvedukkani.com.tr/'},crew={name:'Crewin',website:'https://crewinjob.com'};
+  for(const [text,project] of [['kahve dükkanı',shop],['KAHVEDUKKANI menü',shop],['crewinjob giriş',crew],['crewin',crew]])assert.equal(search.isBrandSearch(text,project),true,text);
+  for(const [text,project] of [['kahve',shop],['sessiz kafe',shop],['gemi adamı iş ilanları',crew],['?!',crew]])assert.equal(search.isBrandSearch(text,project),false,text);
+  assert.equal(search.isBrandSearch('example',{name:'Kafe Sessiz',website:'https://example.com/'}),false,'the placeholder address is not a brand');
+});
+test('the snapshot keeps the most clicked searches first and makes room for the ones that are only seen',()=>{
+  const rows=Array.from({length:600},(_,index)=>({query:`q${index}`,clicks:600-index,impressions:index<50?10:index,position:9})),kept=search.keepQueries(rows);
+  assert.equal(kept.length,250);assert.deepEqual(plain(kept.slice(0,50).map(row=>row.query)),rows.slice(0,50).map(row=>row.query));
+  assert.equal(kept[50].query,'q599','then the most shown ones, although Google lists them last');assert.equal(rows[599].query,'q599','the provider rows are not reordered');
+  assert.deepEqual(plain(search.readStoredSearch('[{"query":"old","clicks":1,"impressions":2,"position":3}]')),{queries:[{query:'old',clicks:1,impressions:2,position:3}],pages:'not_fetched',ai:null},'a snapshot from before pages were read still opens');
+});
+test('the pages of a search and the AI figures reach the screens; only connection managers see them',coachRun(async f=>{
+  const {deps}=site(),{organizationId,projectId}=f.scope,now=new Date().toISOString(),store=value=>f.db.prepare("INSERT INTO platform_coach_seo_queries(organization_id,project_id,connection_id,status,date_from,date_to,rows_json,checked_at) VALUES(?,?,'qa-gsc',?,'2026-11-26','2026-12-23',?,?) ON CONFLICT(organization_id,project_id) DO UPDATE SET status=excluded.status,rows_json=excluded.rows_json").run(organizationId,projectId,value.status||'ready',JSON.stringify(value.rows),now);
+  assert.equal((await seo(f,deps).aiSearch()).state,'not_connected');
+  f.db.prepare("INSERT INTO platform_connections(id,organization_id,project_id,provider,integration_id,account_name,encrypted_credentials,active,updated_at) VALUES('qa-gsc',?,?,'search_console','https://example.com/','QA','{}',1,?)").run(organizationId,projectId,now);
+  assert.equal((await seo(f,deps).aiSearch()).state,'not_fetched');
+  store({rows:[]});assert.equal((await seo(f,deps).aiSearch()).state,'not_fetched','an old snapshot has no AI figures: not zero');
+  const ai={state:'ready',clicks:2,impressions:41,pages:[{url:'https://example.com/menu',clicks:2,impressions:40}]};
+  store({rows:{queries:[query('quiet cafe',90,12,[['https://example.com/',88,12]]),query('alpha',300,9,[['https://example.com/',300,9]]),query('high but unclicked',200,3,[['https://example.com/menu',200,3]]),query('no page',50,15)],pages:'ready',ai}});
+  let snapshot=await seo(f,deps).opportunities();assert.equal(snapshot.pages,'ready');
+  assert.deepEqual(plain(snapshot.items.map(item=>[item.query,item.kind,item.pages.map(page=>page.url)])),[['alpha','near_first_page',['https://example.com/']],['high but unclicked','low_ctr',['https://example.com/menu']],['quiet cafe','home_page',['https://example.com/']],['no page','near_first_page',[]]],'“alpha” is the project name, so it gets no page advice');
+  assert.deepEqual(plain(await seo(f,deps).aiSearch()),{...ai,from:'2026-11-26',to:'2026-12-23',checkedAt:now,canRefresh:true});
+  store({status:'unavailable',rows:{queries:[],pages:'unavailable',ai}});assert.equal((await seo(f,deps).opportunities()).state,'unavailable');assert.equal((await seo(f,deps).aiSearch()).state,'ready','the two reads fail on their own');
+  const editor=await f.member('editor');assert.deepEqual(plain(await seo(f,deps,editor).aiSearch()),{state:'restricted',from:null,to:null,checkedAt:null,clicks:null,impressions:null,pages:[],canRefresh:false});
 }));
 test('schema40 is additive and repeatable',coachRun(async f=>{
   const fs=require('node:fs'),path=require('node:path'),{openPlatformDatabase}=load('database.ts'),file=path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'seo-ops-')),'fixture.sqlite');

@@ -26,8 +26,15 @@ export type SeoSearchWatchView={
   currentFrom:string|null;currentTo:string|null;clicks:number|null;impressions:number|null;previousClicks:number|null;previousImpressions:number|null;checkedAt:string|null;drop:boolean;
 };
 // Search Console opportunities: fixed editorial rules over the stored query snapshot; no prediction or uplift.
-export type SeoOpportunity={query:string;clicks:number;impressions:number;ctr:number;position:number;kind:'near_first_page'|'low_ctr'};
+// pages: the project's own pages Google showed for the search, the most shown first (empty when pages were not read).
+export type SeoOpportunityPage={url:string;clicks:number;impressions:number;position:number|null};
+export type SeoOpportunity={query:string;clicks:number;impressions:number;ctr:number;position:number;kind:'near_first_page'|'low_ctr'|'home_page'|'pages_compete';pages:SeoOpportunityPage[]};
 export type SeoOpportunitiesSnapshot={
   state:'not_connected'|'restricted'|'not_fetched'|'ready'|'no_data'|'unavailable';from:string|null;to:string|null;checkedAt:string|null;
-  queries:number;items:SeoOpportunity[];canRefresh:boolean;watch:SeoSearchWatchView;
+  queries:number;pages:'ready'|'unavailable'|'not_fetched';items:SeoOpportunity[];canRefresh:boolean;watch:SeoSearchWatchView;
+};
+// How often Google's AI answers in Search (AI Overviews and AI Mode together) showed the site, as Search Console reports it.
+export type SeoAiSearchView={
+  state:SeoOpportunitiesSnapshot['state'];from:string|null;to:string|null;checkedAt:string|null;
+  clicks:number|null;impressions:number|null;pages:Omit<SeoOpportunityPage,'position'>[];canRefresh:boolean;
 };

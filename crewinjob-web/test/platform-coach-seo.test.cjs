@@ -5,6 +5,7 @@ const {coachRun,plain}=require('./coach-fixture.cjs');
 const {CoachSeo,guessSeoIntent,coachStarterTopics,normalizeSeoBrief}=load('coach-seo.ts');
 const {rankAuditFindings,developerTask}=load('seo-impact.ts');
 const {encryptCredentials,decryptCredentials}=load('credential-envelope.ts');
+const readers=load('search-console-queries.ts');
 const KEY='34'.repeat(32);
 const seo=f=>new CoachSeo(f.db,f.scope,KEY);
 const rows=[{query:'bookkeeping app for shops',clicks:12,impressions:340,position:8.43},{query:'how to do shop bookkeeping',clicks:3,impressions:120,position:14.1}];
@@ -50,6 +51,37 @@ test('connected Search Console rows are used exactly as reported; failures are "
   assert.equal(seen.token,'refreshed-token');const stored=f.db.prepare('SELECT encrypted_credentials FROM platform_connections WHERE id=?').get(id).encrypted_credentials;
   assert.equal(decryptCredentials(stored,KEY,f.scope.organizationId,f.scope.projectId,id).accessToken,'refreshed-token');assert.equal(f.db.prepare('SELECT COUNT(*) n FROM platform_connection_checks WHERE connection_id=?').get(id).n,0);
 }));
+test('one refresh reads the searches, their pages and the AI figures; each can fail on its own',coachRun(async f=>{
+  connect(f);const pages=async()=>[{query:rows[0].query,page:'https://example.com/#top',clicks:12,impressions:340,position:8.43},{query:'someone else’s search',page:'https://example.com/x',clicks:0,impressions:900,position:3}],ai=async()=>({clicks:1,impressions:30,pages:[{page:'https://example.com/a#x',clicks:1,impressions:20},{page:'https://example.com/a',clicks:0,impressions:10}]});
+  const stored=()=>JSON.parse(f.db.prepare('SELECT rows_json FROM platform_coach_seo_queries').get().rows_json),fail=async()=>{throw new Error('500');},run=async(reader,details)=>await seo(f).refreshQueries(reader,noRefresh,details);
+  assert.equal(await run(async()=>rows,{pages,ai}),'ready');
+  assert.deepEqual(stored(),{queries:[{...rows[0],pages:[{url:'https://example.com/',clicks:12,impressions:340,position:8.43}]},rows[1]],pages:'ready',ai:{state:'ready',clicks:1,impressions:30,pages:[{url:'https://example.com/a',clicks:1,impressions:30}]}});
+  assert.equal((await seo(f).read()).searchConsole.queries,2);
+  assert.equal(await run(async()=>rows,{pages:fail,ai:fail}),'ready','the searches are saved without the other two');assert.deepEqual(stored(),{queries:rows,pages:'unavailable',ai:{state:'unavailable',clicks:null,impressions:null,pages:[]}});
+  assert.equal(await run(fail,{pages,ai:async()=>null}),'unavailable');assert.deepEqual(stored(),{queries:[],pages:'unavailable',ai:{state:'no_data',clicks:null,impressions:null,pages:[]}},'no rows is “no data”, never zero');
+  assert.equal(await run(async()=>rows),'ready');assert.deepEqual(stored(),{queries:rows,pages:'not_fetched',ai:null},'a caller with its own reader never mixes in live ones');
+}));
+test('Search Console requests ask for the page split and Google’s AI scope; bad answers are refused',async()=>{
+  const input={resource:'sc-domain:example.com',token:'t',from:'2026-11-26',to:'2026-12-23'},original=globalThis.fetch,sent=[];
+  const answer=make=>{globalThis.fetch=async(url,init)=>{const body=JSON.parse(init.body);sent.push({url:String(url),body,redirect:init.redirect});return new Response(JSON.stringify(make(body)));};},row=(keys,extra={})=>({keys,clicks:1,impressions:10,ctr:0.1,position:4.5,...extra});
+  try{
+    answer(()=>({rows:[row(['kafe']),row(['x'.repeat(201)]),row(['  '])]}));
+    assert.deepEqual(plain(await readers.readSearchConsoleQueries(input)),[{query:'kafe',clicks:1,impressions:10,position:4.5}],'a pasted paragraph is left out and does not spoil the rest');
+    assert.equal(sent[0].url,'https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Aexample.com/searchAnalytics/query');assert.equal(sent[0].redirect,'error');
+    assert.deepEqual(sent[0].body,{startDate:'2026-11-26',endDate:'2026-12-23',type:'web',dataState:'final',dimensions:['query'],rowLimit:1000});
+    answer(()=>({rows:[row(['kafe','https://example.com/menu'])]}));
+    assert.deepEqual(plain(await readers.readSearchConsolePages(input)),[{query:'kafe',page:'https://example.com/menu',clicks:1,impressions:10,position:4.5}]);assert.deepEqual(sent[1].body.dimensions,['query','page']);assert.equal(sent[1].body.scope,undefined);
+    // Google leaves the position out for this scope and has no query dimension.
+    sent.length=0;answer(body=>({rows:[body.dimensions?{keys:['https://example.com/menu'],clicks:0,impressions:7,ctr:0}:{clicks:0,impressions:9,ctr:0}]}));
+    assert.deepEqual(plain(await readers.readSearchConsoleAi(input)),{clicks:0,impressions:9,pages:[{page:'https://example.com/menu',clicks:0,impressions:7}]});
+    assert.deepEqual(sent.map(item=>[item.body.scope,item.body.type,item.body.dimensions]),[['generativeAi','web',undefined],['generativeAi','web',['page']]]);
+    answer(()=>({}));assert.equal(await readers.readSearchConsoleAi(input),null);assert.equal(await readers.readSearchConsoleTotals(input),null);assert.deepEqual(plain(await readers.readSearchConsoleQueries(input)),[]);
+    answer(()=>({rows:[row(['kafe'],{impressions:-1})]}));await assert.rejects(readers.readSearchConsoleQueries(input),/Invalid provider metric/);
+    answer(()=>({rows:'no'}));await assert.rejects(readers.readSearchConsolePages(input),/Invalid provider rows/);
+    globalThis.fetch=async()=>new Response('{}',{status:403});await assert.rejects(readers.readSearchConsoleAi(input),/unavailable/);
+    globalThis.fetch=async()=>assert.fail('no request');await assert.rejects(readers.readSearchConsoleQueries({...input,resource:'https://user:pw@example.com/'}),/Invalid site/);
+  }finally{globalThis.fetch=original;}
+});
 test('Search Console data is only for connection managers; others get brief-based topics and a note',coachRun(async f=>{
   await f.approve();connect(f);let calls=0;const reader=async()=>{calls++;return rows;};
   const editor=new CoachSeo(f.db,await f.member('editor'),KEY),viewer=new CoachSeo(f.db,await f.member('viewer'),KEY);

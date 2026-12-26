@@ -12,10 +12,11 @@ import { ProjectOperations } from './operations';
 import { compassSiteReceipt } from './guidance';
 import { coachState } from './coach-compass';
 import { developerTask, rankAuditFindings } from './seo-impact';
-import { readSearchConsoleTotals, type SearchConsoleQuery, type SearchConsoleTotalsReader } from './search-console-queries';
+import { readSearchConsoleTotals, type SearchConsoleTotalsReader } from './search-console-queries';
+import { isBrandSearch, pageFinding, readStoredSearch } from './seo-search-pages';
 import { decryptCredentials, encryptCredentials, type StoredCredentials } from './credential-envelope';
 import { refreshGoogleCredentials } from './google-client';
-import { searchDropped, SEO_SCAN_MAX_PAGES, SEO_SCHEDULE_DAYS, type SeoScheduleView, type SeoSearchWatchView, type SeoFindingEvent, type SeoFindingState, type SeoFindingView, type SeoOpportunitiesSnapshot, type SeoOpportunity, type SeoOperationsSnapshot, type SeoScanView } from './seo-operations-types';
+import { searchDropped, SEO_SCAN_MAX_PAGES, SEO_SCHEDULE_DAYS, type SeoScheduleView, type SeoSearchWatchView, type SeoFindingEvent, type SeoFindingState, type SeoFindingView, type SeoAiSearchView, type SeoOpportunitiesSnapshot, type SeoOpportunity, type SeoOperationsSnapshot, type SeoScanView } from './seo-operations-types';
 import { ryzevoFeature } from './ryzevo-features';
 
 type Scan={id:string;origin:string;source:'sitemap'|'homepage_links';discovered:number;state:'running'|'completed'|'cancelled';started_via:'manual'|'schedule';started_by:string;started_at:string;updated_at:string;finished_at:string|null};
@@ -212,24 +213,37 @@ export class SeoOperations{
     if(!row)return {state:'not_checked',...empty};
     return {state:row.status,currentFrom:row.current_from,currentTo:row.current_to,clicks:row.clicks,impressions:row.impressions,previousClicks:row.previous_clicks,previousImpressions:row.previous_impressions,checkedAt:row.checked_at,drop:searchDropped(row.clicks,row.previous_clicks)};
   }
+  // The stored Search Console snapshot, or why there is none. Only members who manage connections may see it.
+  private async searchSnapshot(){
+    const connection=await this.db.prepare("SELECT id FROM platform_connections WHERE organization_id=? AND project_id=? AND provider='search_console' AND active=1 ORDER BY updated_at DESC,id LIMIT 1").get(...this.args()) as {id:string}|undefined;
+    if(!connection)return {state:'not_connected' as const,canRefresh:false};
+    if(!await this.can('connections.manage'))return {state:'restricted' as const,canRefresh:false};
+    const row=await this.db.prepare('SELECT status,date_from,date_to,rows_json,checked_at FROM platform_coach_seo_queries WHERE organization_id=? AND project_id=? AND connection_id=?').get(...this.args(),connection.id) as {status:'ready'|'no_data'|'unavailable';date_from:string;date_to:string;rows_json:string;checked_at:string}|undefined;
+    if(!row)return {state:'not_fetched' as const,canRefresh:true};
+    return {state:row.status,canRefresh:true,from:row.date_from,to:row.date_to,checkedAt:row.checked_at,search:readStoredSearch(row.rows_json)};
+  }
   // Fixed editorial rules over the stored Search Console snapshot; only members who manage connections see query rows.
+  // What the pages show (seo-search-pages.ts) says more than the average position, so it is asked first.
   async opportunities():Promise<SeoOpportunitiesSnapshot>{
     await this.authorize();
-    const connection=await this.db.prepare("SELECT id FROM platform_connections WHERE organization_id=? AND project_id=? AND provider='search_console' AND active=1 ORDER BY updated_at DESC,id LIMIT 1").get(...this.args()) as {id:string}|undefined;
-    if(!connection)return {state:'not_connected',from:null,to:null,checkedAt:null,queries:0,items:[],canRefresh:false,watch:await this.watchView()};
-    if(!await this.can('connections.manage'))return {state:'restricted',from:null,to:null,checkedAt:null,queries:0,items:[],canRefresh:false,watch:await this.watchView()};
-    const row=await this.db.prepare('SELECT connection_id,status,date_from,date_to,rows_json,checked_at FROM platform_coach_seo_queries WHERE organization_id=? AND project_id=?').get(...this.args()) as {connection_id:string;status:'ready'|'no_data'|'unavailable';date_from:string;date_to:string;rows_json:string;checked_at:string}|undefined;
-    const current=row&&row.connection_id===connection.id?row:undefined;
-    if(!current)return {state:'not_fetched',from:null,to:null,checkedAt:null,queries:0,items:[],canRefresh:true,watch:await this.watchView()};
-    const queries=current.status==='ready'?JSON.parse(current.rows_json) as SearchConsoleQuery[]:[];
-    const items:SeoOpportunity[]=[];
-    for(const query of queries){
-      if(!(query.impressions>0))continue;const ctr=query.clicks/query.impressions;
-      if(query.position>=8&&query.position<=20&&query.impressions>=20)items.push({...query,ctr,kind:'near_first_page'});
-      else if(query.position<=5&&query.impressions>=50&&ctr<0.02)items.push({...query,ctr,kind:'low_ctr'});
+    const {search,state,canRefresh,from=null,to=null,checkedAt=null}={search:undefined,...await this.searchSnapshot()},items:SeoOpportunity[]=[];
+    const queries=state==='ready'&&search?search.queries:[],project=queries.length?await this.project():undefined;
+    for(const {query,clicks,impressions,position,pages=[]} of queries){
+      if(!(impressions>0))continue;const ctr=clicks/impressions,item={query,clicks,impressions,position,ctr};
+      const found=pageFinding({query,clicks,impressions,position,pages},Boolean(project&&isBrandSearch(query,project)));
+      if(found)items.push({...item,...found});
+      else if(position>=8&&position<=20&&impressions>=20)items.push({...item,kind:'near_first_page',pages:pages.slice(0,1)});
+      else if(position<=5&&impressions>=50&&ctr<0.02)items.push({...item,kind:'low_ctr',pages:pages.slice(0,1)});
     }
     items.sort((a,b)=>b.impressions-a.impressions||a.query.localeCompare(b.query));
-    return {state:current.status,from:current.date_from,to:current.date_to,checkedAt:current.checked_at,queries:queries.length,items:items.slice(0,25),canRefresh:true,watch:await this.watchView()};
+    return {state,from,to,checkedAt,queries:queries.length,pages:search?.pages||'not_fetched',items:items.slice(0,25),canRefresh,watch:await this.watchView()};
+  }
+  // Google's own count of the AI answers that showed the site; read together with the queries, no AI credit involved.
+  async aiSearch():Promise<SeoAiSearchView>{
+    await this.authorize();
+    const {search,state,canRefresh,from=null,to=null,checkedAt=null}={search:undefined,...await this.searchSnapshot()},ai=search?.ai;
+    if(!search||!ai)return {state:search?'not_fetched':state,from:null,to:null,checkedAt:null,clicks:null,impressions:null,pages:[],canRefresh};
+    return {...ai,from,to,checkedAt,canRefresh};
   }
 }
 // Worker step: continues scans whose tab was closed. One page per scan per tick; the starter's rights are re-checked.

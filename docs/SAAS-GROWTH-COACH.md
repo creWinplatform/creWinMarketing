@@ -81,7 +81,7 @@ Phase 2 adds three tools on top of the approved strategy brief. The same rules a
 
 ## 2. SEO for non-experts (SEO & Blog → Topics & briefs, and Site audit)
 
-- **Topics.** Topic clusters come from the product profile, the approved brief and, if a Search Console connection exists, the top 50 queries of the last ~4 weeks. These queries are read with the project's stored Google grant (`lib/platform/search-console-queries.ts`); a refreshed token is stored back encrypted. The source is always shown:
+- **Topics.** Topic clusters come from the product profile, the approved brief and, if a Search Console connection exists, the queries of the last ~4 weeks (the 50 most clicked, then the most shown others, 250 in all). These queries are read with the project's stored Google grant (`lib/platform/search-console-queries.ts`); a refreshed token is stored back encrypted. The source is always shown:
   - *Search Console* phrases carry the clicks, impressions and average position exactly as reported. When the AI reuses a query, the server attaches the numbers from the stored rows; numbers never come from the model.
   - *Suggestion · no data* phrases carry no numbers at all.
   - Not connected, no rows, or an unreadable connection is each stated in words. Nothing is shown as zero.

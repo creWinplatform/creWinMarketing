@@ -54,6 +54,10 @@ The team edits it and publishes it at `/llms.txt` itself.
 - **Failures:** a failed answer is shown as failed, never as "not named".
 - **Weekly check (optional):** runs as the member who turns it on and uses one credit per question per week; it stops if that member loses the right.
 - **Limits:** answers change from run to run, so this is a sample, not a ranking. Only Gemini is used; ChatGPT and Perplexity would need their own APIs and costs.
+- **Google's own count (26 December 2026):** the same screen shows how often Google's AI answers showed the site, from Search Console (`scope: "generativeAi"`): impressions, clicks and the ten pages shown most.
+  - It is read by the same refresh as "Search opportunities" and uses no AI credit. Only members who manage connections see it.
+  - Google counts AI Overviews and AI Mode together and reports neither the question nor a position, so the team's own questions stay the way to see *which* question names the brand.
+  - Google has this data from 18 May 2026. No rows are shown as "no data", never as zero.
 - **Open item:** check Google's terms for Grounding with Google Search before live use. Showing grounded results to end users may require displaying Google's search suggestions.
 
 ## 5. GEO-friendly content briefs
@@ -79,13 +83,13 @@ The Compass SEO path has two new steps:
 
 - Server:
   - `lib/platform/seo-operations.ts` (`schedule`, `watchView`, `llmsDraft`, `runSeoSchedules`);
-  - `lib/platform/search-console-queries.ts` (`readSearchConsoleTotals`);
+  - `lib/platform/search-console-queries.ts` (`readSearchConsoleTotals`, `readSearchConsoleAi`);
   - `lib/site-audit.ts` (GEO checks), `lib/platform/seo-impact.ts`;
   - `lib/platform/team-alerts.ts` (`seo_findings`, `search_drop`);
   - `lib/platform/ai-visibility.ts` and `ai-visibility-types.ts`;
   - `app/api/platform/coach/shared.ts` (`visibilityGemini`).
-- Routes: `app/api/platform/seo` (`schedule`, `?view=llms`) and `app/api/platform/ai-visibility`. Worker steps: `runSeoSchedules`, `runAiVisibilityChecks`.
-- UI: `SeoOperations.tsx`, `SeoOpportunities.tsx`, `AiVisibilityPanel.tsx`, `ProjectAudit.tsx`.
+- Routes: `app/api/platform/seo` (`schedule`, `?view=llms`, `?view=ai_search`) and `app/api/platform/ai-visibility`. Worker steps: `runSeoSchedules`, `runAiVisibilityChecks`.
+- UI: `SeoOperations.tsx`, `SeoOpportunities.tsx`, `AiVisibilityPanel.tsx`, `GoogleAiSearch.tsx`, `ProjectAudit.tsx`.
 - Tests:
   - `platform-seo-schedule`, `platform-geo-readiness`, `platform-ai-visibility`;
   - the Search Console and Gemini readers are stubs; no provider is contacted;

@@ -6,6 +6,7 @@ import { projectRequest } from '@/lib/platform/client';
 import { localeTag } from '@/lib/i18n/shared';
 import type { AiVisibilityCheck, AiVisibilityView } from '@/lib/platform/ai-visibility-types';
 import Msg from '@/components/Msg';
+import GoogleAiSearch from './GoogleAiSearch';
 
 // AI search visibility: the team's own questions asked to a search-grounded assistant. Each answer is a sample that
 // can change from one run to the next; it shows whether the brand is named and the site cited, not a ranking.
@@ -39,6 +40,7 @@ export default function AiVisibilityPanel({ workspace, lang }: { workspace: Work
       {data.canWrite && data.questions.length > 0 && <div className="overview-header-actions"><button type="button" className="studio-primary" disabled={Boolean(busy) || !data.aiConfigured} onClick={() => void askAll()}><Play size={15} />{busy.startsWith('ask') ? (tr ? 'Soruluyor…' : 'Asking…') : (tr ? 'Hepsini şimdi sor' : 'Ask all now')}</button></div>}
     </header>
     {error && <p className="studio-error" role="alert"><Msg text={error} /></p>}
+    <GoogleAiSearch lang={lang} />
     {!data.aiConfigured && <div className="studio-empty"><p>{tr ? 'Bu sunucuda Google aramalı bir AI modeli (Gemini 2 veya üstü) yapılandırılmadı. Soruları şimdiden yazabilirsiniz; model açılınca sorulabilir.' : 'No search-grounded AI model (Gemini 2 or later) is configured on this server. You can write the questions now; they can be asked once a model is on.'}{workspace.accessMode === 'legacy_single_account' && <> <a href="/?tab=project&settings=operations&setup=gemini">{tr ? 'Kurulum rehberini aç' : 'Open the setup guide'}</a></>}</p></div>}
     {data.summary.asked > 0 && <div className="studio-data-notice mt-4" role="status"><span className="status-dot" />{tr ? `Son cevaplarda: ${data.summary.asked} sorunun ${data.summary.mentioned} tanesinde marka anıldı, ${data.summary.cited} tanesinde siteniz kaynak gösterildi.` : `In the latest answers: the brand was named in ${data.summary.mentioned} of ${data.summary.asked} questions and your site cited in ${data.summary.cited}.`}</div>}
     <p className="coach-muted">{tr ? `Marka: “${data.brand}”${data.domain ? ` · site: ${data.domain}` : ''}${data.competitors.length ? ` · izlenen rakipler: ${data.competitors.join(', ')}` : ' · rakip listesi boş (Proje ayarları → Marka & rakipler)'}.` : `Brand: “${data.brand}”${data.domain ? ` · site: ${data.domain}` : ''}${data.competitors.length ? ` · tracked competitors: ${data.competitors.join(', ')}` : ' · no competitor list (Project settings → Brand & competitors)'}.`}</p>
