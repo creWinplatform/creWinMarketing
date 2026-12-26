@@ -497,7 +497,10 @@
 .segment-card .coach-action-buttons .studio-secondary,.segment-form .coach-action-buttons .studio-secondary,.sales-domain .coach-action-buttons .studio-secondary,.segments-panel .finder-head .studio-secondary{flex:0 1 auto;justify-content:center}
 .segments-hint{margin:0;font-size:12px}
 .finder-nosite{margin:4px 0;font-size:13px}
-/* Handing companies over to PortFifty (ProspectHandover) */
+/* The optional bridge to PortFifty (ProspectHandover) */
 .handover-countries{display:grid;gap:8px;margin:0;padding:0;border:0;min-width:0}.handover-countries legend,.handover h3{padding:0;margin:0 0 6px;font-size:14px;font-weight:700}.handover section{display:grid;gap:6px;min-width:0}
 .handover-countries .design-toggle{display:flex;align-items:flex-start;gap:8px;min-height:32px;font-size:13px;line-height:1.5;cursor:pointer}.handover-countries .design-toggle>span{min-width:0;overflow-wrap:anywhere}.handover-countries small{display:block;font-size:12px}
 .handover-files{display:grid;gap:8px;margin:0;padding:0;list-style:none}.handover-files li{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px}.handover-files li>span:first-child{min-width:92px}@media (max-width:640px){.handover-files li>span:first-child{flex-basis:100%}}
+.handover-switch{display:flex;align-items:center;gap:8px;min-height:44px;font-size:13px;font-weight:600;cursor:pointer}.handover-results{display:grid;gap:8px;min-width:0;font-size:13px;line-height:1.6;overflow-wrap:anywhere}.handover-results p{margin:0}
+.handover-stages{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}.handover-stages li{padding:3px 10px;border:1px solid var(--studio-border);border-radius:999px;font-size:12px}
+.handover-both{display:grid;gap:4px;padding:10px 12px;border:1px solid #fdba74;border-radius:var(--rz-r-control,8px);background:#fff7ed;color:#7c2d12}.dark .handover-both{border-color:#9a3412;background:#431407;color:#ffedd5}.network-file[aria-disabled=true]{opacity:.6;cursor:default}

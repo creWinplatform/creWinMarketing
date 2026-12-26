@@ -11,8 +11,8 @@ import type { MarketingScope } from '@/lib/platform/marketing-store';
 import { logUnexpected } from '@/lib/platform/server-log';
 import { platformTextModel,textConfig,withoutStrayWord } from '@/lib/platform/gemini-models';
 // Shared by the growth coach routes: session scope, same-origin writes, bounded JSON and the optional Gemini generator.
-export async function coachBody(request:NextRequest){
-  let input:unknown;try{input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedJsonBytes(request,98304)));}catch{throw new MarketingStoreError('Geçersiz istek.');}
+export async function coachBody(request:NextRequest,maximum=98304){
+  let input:unknown;try{input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedJsonBytes(request,maximum)));}catch{throw new MarketingStoreError('Geçersiz istek.');}
   if(!input||typeof input!=='object'||Array.isArray(input))throw new MarketingStoreError('Geçersiz istek.');return input as Record<string,unknown>;
 }
 // Strategy answers are long JSON and need a little reasoning; textConfig keeps thinking low and adds its room on top of

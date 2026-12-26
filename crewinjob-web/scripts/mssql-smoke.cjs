@@ -250,21 +250,30 @@ async function resetDatabase() {
     if (row.prospects !== 1 || row.sends !== 1 || row.advice !== 'early' || read.members[id] !== group.id || view.configured !== false || after !== read.segments.length - 1) throw new Error('segments mismatch');
     return `1 group, ${row.prospects} company, ${row.sends} first touch, advice ${row.advice}; sales domain not set`;
   });
-  await step('sales assistant: a company handed over to PortFifty and taken back', async () => {
-    const { ProjectProspects } = load('prospects.ts'), { ProspectOutreach } = load('prospect-outreach.ts'), { ProspectHandover } = load('prospect-handover.ts');
+  await step('sales assistant: a company handed over to PortFifty, its results file, and taken back', async () => {
+    const { ProjectProspects } = load('prospects.ts'), { ProspectOutreach, prospectSuppressed } = load('prospect-outreach.ts'), { ProspectHandover } = load('prospect-handover.ts');
     const prospects = new ProjectProspects(db, scope), sales = new ProspectOutreach(db, scope, KEY), handover = new ProspectHandover(db, scope, KEY), now = new Date().toISOString();
-    process.env.PLATFORM_PORTFIFTY_HANDOVER_ENABLED = '1'; // off by default
+    process.env.PLATFORM_PORTFIFTY_HANDOVER_ENABLED = '1'; // off by default, on the server and in the project
+    const before = (await handover.read()).connected, connected = (await handover.connect({ on: true })).connected;
     const id = (await prospects.add({ company: 'Devir Smoke GmbH', website: 'https://www.devir-smoke.example', country: 'Almanya' })).prospects.find(item => item.company === 'Devir Smoke GmbH').id;
     await db.prepare("UPDATE platform_prospects SET state='approved',check_status='ok',reason='Güçlü uyum',source_url='https://devir-smoke.example/',checked_at=? WHERE id=?").run(now, id);
     await db.prepare("INSERT INTO platform_prospect_contacts(id,prospect_id,organization_id,project_id,kind,value,source,source_url,found_at) VALUES(?,?,?,?,'email','info@devir-smoke.example','site',NULL,?)").run(`pcontact_smoke_${Date.now()}`, id, scope.organizationId, scope.projectId, now);
     const ready = (await handover.read()).ready.find(group => group.code === 'DE')?.companies.some(item => item.id === id), batch = (await handover.handOver({ ids: [id] })).batches[0];
     const companies = await handover.file({ batch: batch.id, kind: 'companies' }), contacts = await handover.file({ batch: batch.id, kind: 'contacts' });
     const refused = await sales.touch({ id, channel: 'phone' }).then(() => 0, error => error.status);
+    // Its results: this company's stage, one that asked not to be contacted, and a file as long as they may be.
+    const head = '\ufeffWeb sitesi;Firma;Ülke;Kaynak;Aşama;İlk temas;Son temas;Yeniden yazılmasın\r\n', own = 'https://www.devir-smoke.example;Devir Smoke GmbH;DE;Ryzevo;Teklif;2026-12-01;2026-12-20;Hayır\r\n', stopHost = 'https://dur-smoke.example';
+    const long = head + own + `${stopHost};Dur;DE;PortFifty;Olumsuz;2026-12-01;;Evet\r\n` + Array.from({ length: 19998 }, (_, index) => `https://firma-${index}.smoke.example;F${index};DE;PortFifty;Yeni;;;Hayır\r\n`).join('');
+    const clock = Date.now(), first = await handover.loadResults({ csv: long }), took = Date.now() - clock, { results: again } = await handover.loadResults({ csv: long }), away = first.handedOver[id];
+    const kept = (await db.prepare("SELECT COUNT(*) n FROM platform_prospect_events WHERE project_id=? AND kind='portfifty_results'").get(scope.projectId)).n, stopped = await prospectSuppressed(db, scope, stopHost);
+    const broken = await handover.loadResults({ csv: head + 'x.example;X;DE;Elle;Beklemede;;;Hayır\r\n' }).then(() => 0, error => error.status);
     const left = (await handover.takeBack({ id })).handedOver[id]; await sales.touch({ id, channel: 'phone' });
     const started = !(await handover.read()).ready.some(group => group.companies.some(item => item.id === id));
+    const both = (await handover.loadResults({ csv: head + own })).results.both.map(item => item.why).join(), off = (await handover.connect({ on: false })).canHandOver;
     await prospects.remove({ id });
+    if (before || !connected || away?.stage !== 'offer' || away.lastContact !== '2026-12-20' || first.results.companies !== 20000 || again.companies !== 20000 || Number(kept) !== 1 || !stopped || broken !== 400 || both !== 'taken_back' || off) throw new Error('results mismatch');
     if (!ready || companies.rows !== 1 || !companies.csv.includes('Devir Smoke GmbH;https://www.devir-smoke.example;DE;') || !contacts.csv.includes('Devir Smoke GmbH Team;;info@devir-smoke.example;') || refused !== 409 || left || !started) throw new Error('handover mismatch');
-    return `1 company with 1 contact in the files, no touch while away (${refused}), back again`;
+    return `1 company with 1 contact in the files, no touch while away (${refused}), 20,000 results in ${took} ms, back again`;
   });
   await step('managed sales service: pilot, domain, approval, credits and a reply', async () => {
     const { ManagedOperator, ManagedSending, managedSender } = load('managed-sending.ts'), { receiveInboundReply, pruneInboundReplies } = load('outreach-inbound.ts');

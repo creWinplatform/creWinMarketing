@@ -276,9 +276,9 @@ test('a company handed over to PortFifty gets no email from here: neither its wa
   process.env.PLATFORM_PROSPECT_EMAIL_ENABLED='1';process.env.PLATFORM_PORTFIFTY_HANDOVER_ENABLED='1';
   const {ProspectHandover}=load('prospect-handover.ts'),handover=new ProspectHandover(f.db,f.scope,KEY),id=await f.prospect('Gülüş Diş','https://gulus.example'),sales=f.sales(),refused=e=>e.status===409&&/PortFifty/.test(e.message);
   const approve=async()=>{const {revision}=plain(await sales.read()).outreach[id];return plain(await sales.approve({id,expectedRevision:revision,acknowledged:true},'https://ryzevo.example'));};
-  await sales.draft({id,mode:'template'});
+  await handover.connect({on:true});await sales.draft({id,mode:'template'});
   let snap=plain(await handover.handOver({ids:[id]}));assert.equal(snap.batches[0].contacts,1);
-  assert.match((await handover.file({batch:snap.batches[0].id,kind:'contacts'})).csv,/Gülüş Diş Ekibi;;info@gulus\.example;'\+902165551122;;gulus\.example\r\n$/,'what the scan found on the site');
+  assert.match((await handover.file({batch:snap.batches[0].id,kind:'contacts'})).csv,/Gülüş Diş Ekibi;;info@gulus\.example;'\+902165551122;;gulus\.example;Evet\r\n$/,'what the scan found on the site');
   await assert.rejects(approve(),refused);assert.equal(f.mails.length,0);
   // Taken back, the same draft goes out; from then on the sale is here and the company can no longer be handed over.
   await handover.takeBack({id});snap=await approve();assert.equal(f.mails.length,1);assert.equal(snap.outreach[id].state,'active');

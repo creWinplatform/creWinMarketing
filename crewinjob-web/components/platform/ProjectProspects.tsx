@@ -16,7 +16,7 @@ import type { SourcesSnapshot } from '@/lib/platform/prospect-sources-types';
 import { ProspectPeopleTools, ProspectSourcesPanel } from './ProspectSources';
 import { BookingPanel } from './ProspectWorkflow';
 import type { HandoverSnapshot } from '@/lib/platform/prospect-handover-types';
-import { HandoverNote, HandoverPanel } from './ProspectHandover';
+import { HandoverNote, HandoverPanel, PortfiftySetting } from './ProspectHandover';
 import ProspectNetworkPanel from './ProspectNetwork';
 import ManagedSendingPanel from './ManagedSending';
 import { onTabKeys } from './tab-keys';
@@ -38,7 +38,7 @@ export default function ProjectProspects({lang}:{lang:Locale}){
   const [sales,setSales]=useState<SalesSnapshot|null>(null),[sources,setSources]=useState<SourcesSnapshot|null>(null);
   // Customer groups (schema 84), the group a search is made for, and the person picked as a company's recipient.
   const [segments,setSegments]=useState<SegmentsSnapshot|null>(null),[preset,setPreset]=useState<FinderPreset|null>(null),[picked,setPicked]=useState<Record<string,string>>({});
-  // Companies handed over to PortFifty (sales abroad). A refresh that fails keeps what is on the screen.
+  // Companies in PortFifty, for a team that uses it as well. A refresh that fails keeps what is on the screen.
   const [handover,setHandover]=useState<HandoverSnapshot|null>(null);
   const loadHandover=useCallback(()=>{projectRequest<HandoverSnapshot>('/api/platform/prospects/handover').then(setHandover).catch(()=>undefined);},[]);
   const loadSegments=useCallback(()=>{projectRequest<SegmentsSnapshot>('/api/platform/prospects/segments').then(setSegments).catch(()=>setSegments(null));},[]);
@@ -50,7 +50,7 @@ export default function ProjectProspects({lang}:{lang:Locale}){
       else if(message)setNotice(message);
       if(['discover','scan','remove-contact'].includes(String(body.action)))projectRequest<ProspectsSnapshot>('/api/platform/prospects').then(setData).catch(()=>undefined);
       if(body.action==='discover'){loadSegments();setPreset(null);}
-      if(['scan','remove-contact'].includes(String(body.action)))loadHandover();
+      if(['discover','scan','remove-contact'].includes(String(body.action)))loadHandover();
       return value as T;}
     catch(reason){setError(reason instanceof Error?reason.message:(tr?'İstek tamamlanamadı.':'Request failed.'));return null;}finally{setBusy('');}};
   const salesPost=async<T,>(key:string,body:Record<string,unknown>,message?:string):Promise<T|null>=>{if(busy)return null;setBusy(key);setError('');setNotice('');
@@ -68,7 +68,8 @@ export default function ProjectProspects({lang}:{lang:Locale}){
     try{const value=await projectRequest<SegmentsSnapshot>('/api/platform/prospects/segments',{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(65000)});setSegments(value);if(message)setNotice(message);return value as T;}
     catch(reason){setError(reason instanceof Error?reason.message:(tr?'İstek tamamlanamadı.':'Request failed.'));return null;}finally{setBusy('');}};
   const handoverPost=async<T,>(key:string,body:Record<string,unknown>,message?:string):Promise<T|null>=>{if(busy)return null;setBusy(key);setError('');setNotice('');
-    try{const value=await projectRequest<Record<string,unknown>>('/api/platform/prospects/handover',{method:'POST',body:JSON.stringify(body)});if('handedOver' in value)setHandover(value as unknown as HandoverSnapshot);if(message)setNotice(message);return value as T;}
+    try{const value=await projectRequest<Record<string,unknown>>('/api/platform/prospects/handover',{method:'POST',body:JSON.stringify(body)});if('handedOver' in value)setHandover(value as unknown as HandoverSnapshot);if(message)setNotice(message);
+      if(body.action==='results')projectRequest<SalesSnapshot>('/api/platform/prospects/outreach').then(setSales).catch(()=>undefined);return value as T;}
     catch(reason){setError(reason instanceof Error?reason.message:(tr?'İstek tamamlanamadı.':'Request failed.'));loadHandover();return null;}finally{setBusy('');}};
   // A picked decision maker becomes the recipient: of the draft if there is one, else of the next draft.
   const pickRecipient=(id:string,contactId:string)=>{setPicked(current=>({...current,[id]:contactId}));const draft=sales?.outreach[id];
@@ -98,7 +99,7 @@ export default function ProjectProspects({lang}:{lang:Locale}){
       :item.check.status==='unreachable'?<p className="coach-muted">{tr?`Web sitesi okunamadı (${date(item.check.checkedAt!)}). Kanıt olmadan onaylanamaz.`:`The website couldn’t be read (${date(item.check.checkedAt!)}). It can’t be approved without evidence.`}</p>:<p className="coach-muted">{tr?'Henüz kontrol edilmedi.':'Not checked yet.'}</p>}
     {finder?.insights[item.id]&&<ProspectInsightBlock tr={tr} id={item.id} insight={finder.insights[item.id]} canWrite={data.canWrite} busy={busy} post={finderPost} noSite={isNoSite(item.website)}/>}
     {sources&&item.state!=='rejected'&&!isNoSite(item.website)&&<ProspectPeopleTools tr={tr} id={item.id} data={sources} busy={busy} post={sourcesPost} onPicked={contactId=>pickRecipient(item.id,contactId)}/>}
-    {handover?.handedOver[item.id]?<HandoverNote tr={tr} id={item.id} at={handover.handedOver[item.id]} canTakeBack={handover.canTakeBack} busy={busy} post={handoverPost}/>:sales&&item.state==='approved'&&<ProspectSalesBlock tr={tr} prospect={{id:item.id,company:item.company,contactRole:item.contactRole}} contacts={finder?.insights[item.id]?.contacts||[]} sales={sales} busy={busy} post={salesPost} preferredContactId={picked[item.id]}/>}
+    {handover?.handedOver[item.id]?<HandoverNote tr={tr} id={item.id} away={handover.handedOver[item.id]} canTakeBack={handover.canTakeBack} busy={busy} post={handoverPost}/>:sales&&item.state==='approved'&&<ProspectSalesBlock tr={tr} prospect={{id:item.id,company:item.company,contactRole:item.contactRole}} contacts={finder?.insights[item.id]?.contacts||[]} sales={sales} busy={busy} post={salesPost} preferredContactId={picked[item.id]}/>}
     {edit?.id===item.id?<form className="prospect-form" onSubmit={event=>void save(event)}>
       <label>{tr?'Uygunluk gerekçesi':'Why they fit'}<textarea rows={3} maxLength={600} value={edit.reason} onChange={event=>setEdit({...edit,reason:event.target.value})}/></label>
       <label>{tr?'Önerilen temas rolü (kişi adı değil)':'Suggested contact role (not a name)'}<input maxLength={80} value={edit.contactRole} onChange={event=>setEdit({...edit,contactRole:event.target.value})}/></label>
@@ -135,6 +136,7 @@ export default function ProjectProspects({lang}:{lang:Locale}){
     {current==='settings'&&sales&&<ManagedSendingPanel tr={tr}/>}
     {current==='settings'&&sales&&<SalesSetupPanel tr={tr} data={sales} busy={busy} post={salesPost} open/>}
     {current==='settings'&&sales&&<BookingPanel tr={tr}/>}
+    {current==='settings'&&handover&&<PortfiftySetting tr={tr} data={handover} busy={busy} post={handoverPost}/>}
     {current==='list'&&<>
     {adding&&<form className="studio-band prospect-form" onSubmit={event=>void add(event)}>
       <div className="prospect-form-row"><label>{tr?'Firma adı':'Company name'}<input required maxLength={120} value={form.company} onChange={event=>setForm({...form,company:event.target.value})}/></label>
@@ -147,7 +149,7 @@ export default function ProjectProspects({lang}:{lang:Locale}){
     </form>}
     <div className="publication-view-tabs" role="tablist" onKeyDown={onTabKeys} aria-label={tr?'Aday durumu':'Prospect state'}>{(['candidate','approved','rejected'] as const).map(state=><button key={state} role="tab" aria-selected={filter===state} tabIndex={filter===state?0:-1} onClick={()=>setFilter(state)}>{STATES[state][idx]} ({data.counts[state]})</button>)}
       {sales&&<button role="tab" aria-selected={filter==='pipeline'} tabIndex={filter==='pipeline'?0:-1} onClick={()=>setFilter('pipeline')}>{tr?'Satış hunisi':'Pipeline'}</button>}</div>
-    {filter==='approved'&&handover&&<HandoverPanel tr={tr} data={handover} busy={busy} post={handoverPost}/>}
+    {filter==='approved'&&handover&&<HandoverPanel tr={tr} data={handover} busy={busy} error={error} post={handoverPost}/>}
     {filter==='pipeline'&&sales?<SalesPipeline tr={tr} items={data.prospects.filter(item=>item.state==='approved'&&!handover?.handedOver[item.id]).map(item=>({id:item.id,company:item.company}))} sales={sales} score={scoreOf} onOpen={open}/>
     :shown.length?<ul className="prospect-list">{shown.map(card)}</ul>:<div className="studio-empty">{filter==='candidate'&&finder&&<button type="button" className="studio-secondary" onClick={()=>setSection('find')}>{tr?'Firma bul':'Find companies'}</button>}<p>{filter==='candidate'?(tr?'Aday yok. Hedef müşteri profilinize uyan bir firmayı ve web sitesini ekleyin.':'No candidates. Add a company that fits your target customer, with its website.'):(tr?'Bu durumda aday yok.':'No prospects in this state.')}</p></div>}
     </>}

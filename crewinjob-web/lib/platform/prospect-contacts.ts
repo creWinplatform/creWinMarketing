@@ -2,6 +2,7 @@ import type { Db } from '../db/client';
 import type { ExtraContact } from './prospect-sources-types';
 import { decryptCredentials } from './credential-envelope';
 import { MarketingStoreError } from './errors';
+import type { ResultStage } from './prospect-handover-types';
 
 // Extra addresses of companies (a list the team brought, the team's Hunter account, a guess from a name), read by the
 // prospect cards and the outreach. Empty before schema 83.
@@ -24,26 +25,50 @@ export async function suppressedHosts(db: Db, scope: { organizationId: string; p
   } catch { return new Set<string>(); }
 }
 
-// ---- Companies handed over to PortFifty (lib/platform/prospect-handover.ts) ----
-// The host of a company's own site is what both products recognise it by. The newest event of a host decides, so a
-// company that was removed and found again is still known. Empty before schema 83.
+// ---- Companies in PortFifty (lib/platform/prospect-handover.ts) ----
+// The host of a company's own site is what both products recognise it by, so a company that was removed and found again
+// is still known. Everything is kept as events of the project (empty before schema 83): companies handed over and taken
+// back, whether the project uses PortFifty at all, and the last results file of PortFifty as one event.
 export const siteHost = (website: string) => { try { return new URL(website).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
-export type HandoverMark = { batch: string; at: string };
-export async function handedOver(db: Db, scope: { organizationId: string; projectId: string }) {
-  const marks = new Map<string, HandoverMark>();
-  let rows: { kind: string; detail_json: string; created_at: string }[];
+// here: the prospects of a company whose sale had already begun in Ryzevo when the file was uploaded.
+export type PortfiftyCompany = { host: string; stage: ResultStage; last: string | null; contacted: boolean; here?: string[] };
+export type PortfiftyFile = { at: string; companies: PortfiftyCompany[]; doNotContact: number; noSite: number };
+export type HandoverMark = { batch: string | null; at: string; result: PortfiftyCompany | null };
+export type PortfiftyState = { marks: Map<string, HandoverMark>; both: Map<string, 'started' | 'taken_back'>; file: PortfiftyFile | null; connected: boolean };
+export async function portfiftyState(db: Db, scope: { organizationId: string; projectId: string }): Promise<PortfiftyState> {
+  const marks = new Map<string, HandoverMark>(), both = new Map<string, 'started' | 'taken_back'>(), sent = new Map<string, { batch: string; at: string }>(), back = new Map<string, string>();
+  let rows: { prospect_id: string; kind: string; detail_json: string; created_at: string }[], file: PortfiftyFile | null = null, choice: boolean | null = null, used = false;
   try {
-    rows = await db.prepare("SELECT kind,detail_json,created_at FROM platform_prospect_events WHERE organization_id=? AND project_id=? AND kind IN ('handover','handover_undone') ORDER BY created_at").all(scope.organizationId, scope.projectId) as typeof rows;
-  } catch (error) { if (/no such table|invalid object name/i.test(String(error))) return marks; throw error; }
+    rows = await db.prepare("SELECT prospect_id,kind,detail_json,created_at FROM platform_prospect_events WHERE organization_id=? AND project_id=? AND kind IN ('handover','handover_undone','portfifty_on','portfifty_off','portfifty_results') ORDER BY created_at").all(scope.organizationId, scope.projectId) as typeof rows;
+  } catch (error) { if (/no such table|invalid object name/i.test(String(error))) return { marks, both, file, connected: false }; throw error; }
   for (const row of rows) {
-    const { host, batch } = JSON.parse(row.detail_json) as { host: string; batch: string };
-    if (row.kind === 'handover') marks.set(host, { batch, at: row.created_at }); else marks.delete(host);
+    if (row.kind === 'portfifty_on' || row.kind === 'portfifty_off') { choice = row.kind === 'portfifty_on'; continue; }
+    const detail = JSON.parse(row.detail_json) as { host: string; batch: string } & Omit<PortfiftyFile, 'at'>;
+    if (row.kind === 'portfifty_results') file = { at: row.created_at, companies: detail.companies, doNotContact: detail.doNotContact, noSite: detail.noSite };
+    else if (row.kind === 'handover') { sent.set(detail.host, { batch: detail.batch, at: row.created_at }); back.delete(detail.host); used = true; }
+    else { sent.delete(detail.host); back.set(detail.host, row.prospect_id); }
   }
-  return marks;
+  const results = new Map(file?.companies.map(item => [item.host, item]));
+  for (const [host, mark] of sent) marks.set(host, { ...mark, result: results.get(host) || null });
+  // What the team decided by hand (handed over, taken back) stands above any file, old or new: a file marks only the
+  // companies without such a decision and without a sale begun here. Both exceptions last while the company is on the list;
+  // once it was removed, a search that finds it again meets a company of PortFifty.
+  if (file) {
+    const listed = new Set((await db.prepare('SELECT id FROM platform_prospects WHERE organization_id=? AND project_id=?').all(scope.organizationId, scope.projectId) as { id: string }[]).map(row => row.id));
+    for (const item of file.companies) {
+      if (sent.has(item.host)) continue;
+      if (listed.has(back.get(item.host) || '')) both.set(item.host, 'taken_back');
+      else if (item.here?.some(id => listed.has(id))) both.set(item.host, 'started');
+      else marks.set(item.host, { batch: null, at: file.at, result: item });
+    }
+  }
+  // A project that handed companies over before this choice existed counts as using it.
+  return { marks, both, file, connected: choice ?? used };
 }
+export async function handedOver(db: Db, scope: { organizationId: string; projectId: string }) { return (await portfiftyState(db, scope)).marks; }
 // One company, one sender: whoever wants to write to it from here takes it back first.
 export async function refuseHandedOver(db: Db, scope: { organizationId: string; projectId: string }, website: string) {
-  if ((await handedOver(db, scope)).has(siteHost(website))) throw new MarketingStoreError('Bu firma PortFifty’ye aktarıldı; satışı orada yürüyor. Ryzevo’dan iletişim kurmak için önce kartından geri alın.', 409);
+  if ((await handedOver(db, scope)).has(siteHost(website))) throw new MarketingStoreError('Bu firma PortFifty’de; satışı orada yürüyor. Ryzevo’dan iletişim kurmak için önce kartından geri alın.', 409);
 }
 
 // ---- Warm introductions (lib/platform/prospect-network.ts): matching people's companies with the prospects ----
