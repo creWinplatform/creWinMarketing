@@ -208,10 +208,16 @@ if(process.argv.includes('--prospects')){
     db.prepare("INSERT INTO platform_prospect_outreach_sends(id,outreach_id,organization_id,project_id,step,state,provider_message_id,created_at,submitted_at,updated_at) VALUES(?,?,?,?,0,'delivered','qa',?,?,?)").run('osend_qa',out,scope.organizationId,scope.projectId,sent,sent,sent);
     db.prepare("INSERT INTO platform_prospect_pipeline(prospect_id,organization_id,project_id,stage,value_minor,currency,lost_reason,assigned_to,updated_by,updated_at) VALUES(?,?,?,'contacted',NULL,'','',NULL,?,?)").run(bagdat,scope.organizationId,scope.projectId,scope.subject,sent);
     await sales.touch({id:bagdat,channel:'linkedin'});
-    // One approved company abroad (written to in English) and one whose country is missing (the project's language).
-    for(const [company,website,country] of [['Zahnarztpraxis Mitte','https://zahn-qa.example','Almanya'],['Nova Dental','https://nova-qa.example','']]){
+    // Two approved companies abroad (written to in English) and one whose country is missing (the project's language).
+    for(const [company,website,country] of [['Zahnarztpraxis Mitte','https://zahn-qa.example','Almanya'],['Harbor Dental','https://harbor-qa.example','ABD'],['Nova Dental','https://nova-qa.example','']]){
       const id=(await prospects.add({company,website,sector:'Diş hekimi',country,reason:'Olası uyum: online randevu yolu görünmüyor.'})).prospects.find(item=>item.company===company).id;await finder.scan({id});
       await prospects.decide({id,decision:'approve',expectedRevision:(await prospects.read()).prospects.find(item=>item.id===id).revision});}
+    // The German company also lists a local number (gets a WhatsApp link) and one without its country (no link). The company
+    // in the USA has an approved email that waits for business hours there.
+    const add=db.prepare("INSERT INTO platform_prospect_contacts(id,prospect_id,organization_id,project_id,kind,value,source,source_url,found_at) VALUES(?,?,?,?,'phone',?,'site',?,?)"),approved=(await prospects.read()).prospects,berlin=approved.find(item=>item.company==='Zahnarztpraxis Mitte'),usa=approved.find(item=>item.company==='Harbor Dental');
+    for(const phone of ['03012345678','3012345678'])add.run(`qa-phone-${phone}`,berlin.id,scope.organizationId,scope.projectId,phone,berlin.website,now);
+    await sales.draft({id:usa.id,mode:'template'});const {nextSendWindow}=load('prospect-outreach.ts'),{sendTimeZones}=load('country-time-zone.ts');
+    db.prepare("UPDATE platform_prospect_outreach SET state='active',approved_by=?,approved_at=?,next_due_at=?,wait_reason='window',revision=revision+1 WHERE prospect_id=?").run(scope.subject,now,new Date(nextSendWindow(Date.now()+3600000,sendTimeZones(usa.country,'Europe/Istanbul'))).toISOString(),usa.id);
     // Customer groups (schema 84): two groups, the companies under the first one, and its first touch.
     const {ProspectSegments}=load('prospect-segments.ts'),groups=new ProspectSegments(db,scope);
     let made=await groups.save({name:'Online randevusu olmayan ortodonti klinikleri',reason:'Randevuları telefonla alıyorlar; online randevu ve hatırlatma doğrudan iş kazandırır.',keyword:'ortodonti kliniği',fit:78,signals:['online_booking','whatsapp']});
@@ -228,7 +234,7 @@ if(process.argv.includes('--prospects')){
     const managedDomain=(await operator.read()).domains.find(item=>item.domain==='ornekproje-mail.com').id;
     await operator.assignDomain({...project,domainId:managedDomain});await operator.checkDomain({domainId:managedDomain});await operator.grant({...project,amount:500,note:'QA'});
     await receiveInboundReply(db,encryptionKey,{to:[replyAddress(encryptionKey,out,'ornekproje-mail.com')],from:'info@bagdat-qa.example',subject:'Ynt: Bağdat Ortodonti için kısa bir not',text:'Merhaba, analizi inceledik. Gelecek hafta kısa bir görüşme yapabiliriz; fiyatlandırmanızı da paylaşır mısınız?',headers:{},messageId:'<qa-reply@bagdat-qa.example>'});
-    console.log('Sales QA: four approved companies (one abroad, one without a country), a draft, a sequence in progress and two customer groups; nothing is sent.');}}
+    console.log('Sales QA: five approved companies (two abroad, one without a country), a draft, a sequence in progress, one waiting for business hours in the USA and two customer groups; nothing is sent.');}}
 if(process.argv.includes('--experts')){
   // Expert requests QA (with --portfolio --agency): the fixture project is a listed partner with one new request from
   // Deniz Mobilya; a second disposable agency ("Mavi Stüdyo") is listed too and has delivered a file to the fixture.

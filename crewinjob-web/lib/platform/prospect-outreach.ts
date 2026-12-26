@@ -21,6 +21,7 @@ import { SIGNALS, type FinderSettings, type Signal, type SignalKey } from './pro
 import { PERSONAL_MAIL } from './prospect-sources-types';
 import { handedOver, networkByProspect, refuseHandedOver, siteHost, suppressedHosts } from './prospect-contacts';
 import { countryCode, inTurkiye } from './country-code';
+import { sendTimeZones } from './country-time-zone';
 import { countryLanguage, pickedLanguage, projectLanguage, type SalesLanguage } from './prospect-language';
 import { bookingLinkIn, bookingUrlFor } from './prospect-workflow';
 import { OutreachDomain, markSalesDomainUsed, salesSender } from './outreach-domain';
@@ -38,8 +39,8 @@ import {
 
 // Sales assistant, part 3 (reaching out). An email sequence for one approved company: a first email built on what
 // the company's own site shows, with its mini analysis link, and at most two follow-ups. A person approves the exact
-// texts; only then do they go out, one at a time, from the project's own verified sender (Amazon SES), within
-// business hours and a daily limit that grows slowly. A reply, an opt-out, a bounce or a spam report stops the rest.
+// texts; only then do they go out, one at a time, from the project's own verified sender (Amazon SES), within the
+// company's business hours and a daily limit that grows slowly. A reply, an opt-out, a bounce or a spam report stops the rest.
 // The company's country decides the language of the first draft (the team can pick another) and whether İYS applies:
 // merchants need no prior consent in Türkiye but may reject through İYS; that is checked before every email there.
 // LinkedIn and WhatsApp messages are only prepared: a person sends them from their own account.
@@ -87,13 +88,23 @@ async function newOptOutToken(db: Db, scope: { organizationId: string; projectId
 }
 const resolver: DmarcResolver = name => Promise.race([resolveTxt(name), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000))]);
 
-// ---- Business hours in the project's time zone ----
-const zone = (timeZone: string) => { try { new Intl.DateTimeFormat('en-GB', { timeZone }); return timeZone; } catch { return 'Europe/Istanbul'; } };
+// ---- Business hours where the company is (country-time-zone.ts): Monday to Friday, 9–18 in every zone given ----
+// One formatter per zone: making one is slow, and looking for the next opening asks up to a few hundred times.
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function clockIn(timeZone: string) {
+  let clock = clocks.get(timeZone);
+  if (!clock) {
+    const make = (zone: string) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', hour: 'numeric', hourCycle: 'h23' });
+    try { clock = make(timeZone); } catch { clock = make('Europe/Istanbul'); }
+    clocks.set(timeZone, clock);
+  }
+  return clock;
+}
 function localTime(at: number, timeZone: string) {
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone(timeZone), weekday: 'short', hour: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(at));
+  const parts = clockIn(timeZone).formatToParts(new Date(at));
   return { day: parts.find(part => part.type === 'weekday')?.value || '', hour: Number(parts.find(part => part.type === 'hour')?.value) };
 }
-export function inSendWindow(at: number, timeZone: string) { const { day, hour } = localTime(at, timeZone); return day !== 'Sat' && day !== 'Sun' && hour >= LIMITS.windowStart && hour < LIMITS.windowEnd; }
+export function inSendWindow(at: number, timeZones: readonly string[]) { return timeZones.every(timeZone => { const { day, hour } = localTime(at, timeZone); return day !== 'Sat' && day !== 'Sun' && hour >= LIMITS.windowStart && hour < LIMITS.windowEnd; }); }
 // A ready answer for each kind of reply when there is no AI or it wrote none: the person copies it, adjusts it and
 // sends it from their own mailbox. An interested company gets the booking link right away.
 export function replyTemplate(kind: ReplyClass, tr: boolean, meeting: string) {
@@ -133,7 +144,7 @@ export function personNotice(source: string, tr: boolean) {
     : (tr ? 'firmanızın web sitesindeki veya ortak bağlantılarımızdaki ad ve unvan bilgisinden' : 'the name and title on your company’s website or in our shared connections');
   return tr ? `İş adresinize ${where} ulaştık; işinizle ilgili olabileceğini düşündüğümüz için yazıyoruz.` : `We reached your work address through ${where} and are writing because it may be relevant to your work.`;
 }
-export function nextSendWindow(at: number, timeZone: string) { let time = at; for (let index = 0; index < 24 * 9 && !inSendWindow(time, timeZone); index++) time = Math.floor(time / HOUR) * HOUR + HOUR; return time; }
+export function nextSendWindow(at: number, timeZones: readonly string[]) { let time = at; for (let index = 0; index < 24 * 9 && !inSendWindow(time, timeZones); index++) time = Math.floor(time / HOUR) * HOUR + HOUR; return time; }
 
 // ---- Texts ----
 function checkText(value: string, maxWords: number, token: 'required' | 'optional' | 'forbidden') {
@@ -188,7 +199,7 @@ export class ProspectOutreach {
     if (!await this.can(need)) throw new MarketingStoreError(need === 'campaign.approve' ? 'Satış e-postalarını yalnız onay yetkisi olan ekip üyeleri onaylayabilir.' : need === 'connections.manage' ? 'Bu işlem için bağlantı yöneticisi yetkisi gerekir.' : 'Bu işlem için içerik yazma yetkisi gerekir.', 403);
   }
   private evidence(contact: { source: string; source_url: string | null }, website: string) { return contact.source === 'site' ? `Firmanın kendi sitesinde yayımlanan kurumsal adres: ${contact.source_url || website}` : contact.source === 'hunter' ? `Ekibin Hunter hesabından bulunan kurumsal adres (${website})` : contact.source === 'import' ? `Ekibin yüklediği listeden kurumsal adres (${website})` : `Ekibin teyit ettiği kurumsal adres (${website})`; }
-  private next(at: number, timeZone: string) { return this.deps.anyTime ? at : nextSendWindow(at, timeZone); }
+  private next(at: number, timeZones: readonly string[]) { return this.deps.anyTime ? at : nextSendWindow(at, timeZones); }
   private async audit(operation: string) { await this.db.prepare('INSERT INTO platform_audit(actor_id,organization_id,project_id,operation,created_at) VALUES(?,?,?,?,?)').run(this.scope.subject, ...this.args(), operation, new Date().toISOString()); }
   private async event(prospectId: string, kind: string, detail: Json) { await this.db.prepare('INSERT INTO platform_prospect_events(id,prospect_id,organization_id,project_id,kind,detail_json,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?)').run(`pevent_${randomUUID()}`, prospectId, ...this.args(), kind, JSON.stringify(detail), this.scope.subject, new Date().toISOString()); }
   // Where a company picks a time: the team's own calendar page, else Ryzevo's booking page in the company's language.
@@ -491,7 +502,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
       if (!current || current.revision !== row.revision || current.state !== 'draft') throw new MarketingStoreError('Bu satış e-postası başka bir sekmede değişti. Yenileyip tekrar deneyin.', 409);
       await refuseHandedOver(this.db, this.scope2(), prospect.website);
       await this.db.prepare("UPDATE platform_prospect_outreach SET state='active',digest=?,approved_by=?,approved_at=?,encrypted_link=?,sent_steps=0,next_due_at=?,wait_reason=NULL,stop_reason=NULL,revision=revision+1,updated_at=? WHERE id=?")
-        .run(sha(JSON.stringify(steps)), this.scope.subject, new Date(now).toISOString(), encryptCredentials({ link }, this.key, ...this.args(), `outreach-link:${row.id}`), new Date(this.next(now, project.timezone)).toISOString(), new Date(now).toISOString(), row.id);
+        .run(sha(JSON.stringify(steps)), this.scope.subject, new Date(now).toISOString(), encryptCredentials({ link }, this.key, ...this.args(), `outreach-link:${row.id}`), new Date(this.next(now, sendTimeZones(prospect.country || '', project.timezone))).toISOString(), new Date(now).toISOString(), row.id);
       await this.audit('prospect.outreach.approve');
     });
     // A failure here leaves the email due; the worker tries again once the short lease has passed.
@@ -520,7 +531,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
   // Why the next email may not go now; null when it may. Each check is repeated right before the SMTP submission.
   private async waitFor(row: Row, now: number): Promise<OutreachWait | OutreachStopReason> {
     if (await this.blocked(row)) return 'blocked';
-    const site = (await this.db.prepare('SELECT website FROM platform_prospects WHERE id=?').get(row.prospect_id) as { website: string } | undefined)?.website;
+    const card = await this.db.prepare('SELECT website,country FROM platform_prospects WHERE id=?').get(row.prospect_id) as { website: string; country: string | null } | undefined, site = card?.website;
     if (site && (await handedOver(this.db, this.scope2())).has(siteHost(site))) return 'handover';
     if (['won', 'lost'].includes(await this.pipelineStage(row.prospect_id))) return 'stage';
     const ready = await this.readiness();
@@ -530,7 +541,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     if (ready.managed?.waiting === 'no_credits') return 'credits';
     if (ready.salesDomain && !ready.salesDomain.ready) return 'sales_domain';
     if (ready.paused) return 'paused';
-    if (!this.deps.anyTime && !inSendWindow(now, (await this.project()).timezone)) return 'window';
+    if (!this.deps.anyTime && !inSendWindow(now, sendTimeZones(card?.country || '', (await this.project()).timezone))) return 'window';
     if (ready.sentToday >= ready.dailyLimit) return 'daily_limit';
     return null;
   }
@@ -546,11 +557,13 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     });
     if (!claimed) return 'skipped';
     const release = async (wait: OutreachWait, next: number) => { await this.db.prepare('UPDATE platform_prospect_outreach SET lease_until=NULL,wait_reason=?,next_due_at=?,updated_at=? WHERE id=? AND lease_until=?').run(wait, new Date(next).toISOString(), new Date().toISOString(), claimed.id, lease); };
-    const project = await this.project();
+    const project = await this.project(), card = await this.db.prepare('SELECT website,country FROM platform_prospects WHERE id=?').get(claimed.prospect_id) as { website: string; country: string | null } | undefined;
+    // Read again for every email: a corrected country moves the next one into that country's hours.
+    const zones = sendTimeZones(card?.country || '', project.timezone);
     let reason = await this.waitFor(claimed, now);
     let email: string | null = null, contactUrl = '', person: { source: string } | null = null;
     if (!reason) {
-      const contact = await this.contactById(claimed.prospect_id, claimed.contact_id), card = await this.db.prepare('SELECT website,country FROM platform_prospects WHERE id=?').get(claimed.prospect_id) as { website: string; country: string | null } | undefined, site = card?.website || '';
+      const contact = await this.contactById(claimed.prospect_id, claimed.contact_id), site = card?.website || '';
       email = contact ? emailAddress(contact.value) : null; contactUrl = contact ? this.evidence(contact, site) : ''; person = contact?.person ? { source: contact.source } : null;
       if (!email || emailIdentity(this.scope2(), this.key, 'email', [email]) !== claimed.email_key) reason = 'removed';
       // A person's work address: the privacy notice must be reachable from the email (KVKK: notice at first contact).
@@ -564,7 +577,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
       await this.db.transaction(async () => { await this.stop(claimed, reason as OutreachStopReason, 'stopped'); });
       return 'stopped';
     }
-    if (reason) { await release(reason as OutreachWait, reason === 'window' ? this.next(now, project.timezone) : now + HOUR); return 'waiting'; }
+    if (reason) { await release(reason as OutreachWait, reason === 'window' ? this.next(now, zones) : now + HOUR); return 'waiting'; }
     // Build the email. A pilot of the managed service sends through its provider, from the domain assigned to it, with
     // a reply address of this sequence (so Ryzevo sees the reply and stops the follow-ups).
     const managed = await managedSender(this.db, this.scope2(), this.deps.managed);
@@ -637,7 +650,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
       await this.db.prepare("UPDATE platform_prospect_outreach_sends SET state='accepted',provider_message_id=?,updated_at=? WHERE id=? AND state='reserved'").run(result.providerMessageId, at, sendId);
       if (salesFrom) await markSalesDomainUsed(this.db, this.scope2(), at);
       const wait = settings.followUpDays[step] ?? settings.followUpDays[settings.followUpDays.length - 1] ?? 7;
-      const more = step + 1 < steps.length, next = more ? this.next(Date.now() + wait * DAY, project.timezone) : null;
+      const more = step + 1 < steps.length, next = more ? this.next(Date.now() + wait * DAY, zones) : null;
       await this.db.prepare('UPDATE platform_prospect_outreach SET sent_steps=?,last_sent_at=?,next_due_at=?,state=?,lease_until=NULL,wait_reason=NULL,revision=revision+1,updated_at=? WHERE id=?')
         .run(step + 1, at, next ? new Date(next).toISOString() : null, more ? 'active' : 'finished', at, claimed.id);
       await this.advance(claimed.prospect_id, 'contacted');

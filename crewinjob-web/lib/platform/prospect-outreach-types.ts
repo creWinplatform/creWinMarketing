@@ -55,7 +55,7 @@ export const WAIT_LABELS: Record<Exclude<OutreachWait, null>, Pair> = {
   iys: ['İYS kontrolü bekleniyor.', 'Waiting for the İYS check.'],
   paused: ['Gönderim durduruldu (geri dönen veya şikâyet edilen e-posta ya da gönderen değişikliği); bir bağlantı yöneticisi kontrol edip devam ettirmeli.', 'Sending is paused (bounced or reported emails, or a sender change); a connection manager must review and resume.'],
   daily_limit: ['Bugünkü gönderim sınırı doldu; ilk uygun saatte gider.', 'Today’s sending limit is reached; it goes at the next opening.'],
-  window: ['Mesai saatinde (hafta içi 09–18) gönderilecek.', 'It goes during business hours (weekdays 9–18).'],
+  window: ['Firmanın bulunduğu yerde mesai saatinde (hafta içi 09–18) gönderilecek.', 'It goes during business hours where the company is (weekdays 9–18).'],
   no_origin: ['Ret bağlantısı için genel adres (PLATFORM_PUBLIC_ORIGIN) eksik.', 'The public address for the opt-out link (PLATFORM_PUBLIC_ORIGIN) is missing.'],
 };
 export type OutreachSend = { step: number; state: 'reserved' | 'accepted' | 'delivered' | 'bounced' | 'complained' | 'uncertain' | 'rejected'; at: string };

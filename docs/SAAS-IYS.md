@@ -122,6 +122,29 @@ The country also decides the default language of what the company reads: Turkish
 
 Tests: `test/platform-prospect-language.test.cjs`.
 
+### Sending hours and WhatsApp links follow the country too
+
+**Sending hours.** Sales emails go on weekdays 9–18 in the time of the company's country (`lib/platform/country-time-zone.ts`): the first email, the follow-ups and every retry. Türkiye, and a country that is missing or not recognised, keep the project's time zone. The country is read again before every email.
+
+The card does not say which city a company is in, so in wide countries an email goes only while it is 9–18 at both ends of where most companies are:
+
+| Country | Both ends | Opening |
+|---|---|---|
+| USA | New York, Los Angeles | 12–18 in New York |
+| Canada | Toronto, Vancouver | 11 or 12 to 18 in Toronto |
+| Mexico | Mexico City, Tijuana | 10 or 11 to 18 in Mexico City |
+| Brazil | São Paulo, Manaus | 10–18 in São Paulo |
+| Australia | Sydney, Perth | 11 or 12 to 18 in Sydney |
+| Russia | Moscow, Novosibirsk | 9–14 in Moscow |
+| Indonesia | Jakarta, Makassar | 9–17 in Jakarta |
+| DR Congo | Kinshasa, Lubumbashi | 9–17 in Kinshasa |
+
+Every other country uses the one zone most of its companies are in. "Weekdays" is Monday to Friday everywhere, also where the weekend is Friday and Saturday; public holidays are not known.
+
+**WhatsApp links** (`lib/platform/whatsapp-number.ts`). In Türkiye and without a known country, 90 goes in front of a local number. Abroad, a number that starts with `+` or `00` is used as it is, and a local one is completed only when the country's way of writing numbers leaves one reading (`030…` in Germany, ten digits in the USA). Any other number is shown without a link.
+
+Tests: `test/platform-prospect-abroad.test.cjs`.
+
 ## Open points
 - **API details:** the paths and fields follow İYS's service-provider API as used by public client libraries:
   - `POST /oauth2/token`;

@@ -4,7 +4,7 @@ const {openProspectAnalysis}=load('prospect-finder.ts');
 const {deliverDueOutreach,processProspectUnsubscribe,salesAttention,salesMonth,inSendWindow,nextSendWindow}=load('prospect-outreach.ts');
 
 test('sales emails go out on weekdays 9–18 in the project time zone',()=>{
-  const at=value=>Date.parse(value),tz='Europe/Istanbul';
+  const at=value=>Date.parse(value),tz=['Europe/Istanbul'];
   assert.equal(inSendWindow(at('2026-11-18T07:30:00Z'),tz),true,'Wednesday 10:30 in Istanbul');
   assert.equal(inSendWindow(at('2026-11-18T15:30:00Z'),tz),false,'Wednesday 18:30');
   assert.equal(new Date(nextSendWindow(at('2026-11-18T17:00:00Z'),tz)).toISOString(),'2026-11-19T06:00:00.000Z','evening → next morning 09:00');

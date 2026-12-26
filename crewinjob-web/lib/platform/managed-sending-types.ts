@@ -17,7 +17,7 @@ export type ManagedStageKey = 'prepare' | 'sender' | 'sending' | 'capacity';
 export const MANAGED_STAGES: Record<ManagedStageKey, { label: Pair; detail: Pair }> = {
   prepare: { label: ['Hedef müşteriler ve mesajlar hazırlanıyor', 'Target customers and messages are being prepared'], detail: ['Müşteri gruplarını seçin, firmaları onaylayın ve e-posta taslaklarını okuyun.', 'Choose customer groups, approve companies and read the email drafts.'] },
   sender: { label: ['Gönderici kurulumu tamamlanıyor', 'The sender is being set up'], detail: ['Ryzevo size özel bir alan adı ayırır; şirketiniz adına gönderim yetkisini siz onaylarsınız.', 'Ryzevo sets aside a domain only for you; you approve sending on behalf of your company.'] },
-  sending: { label: ['Kontrollü gönderim başladı', 'Controlled sending has started'], detail: ['İlk e-postalar günde 10 ile başlar, mesai saatlerinde gider.', 'The first emails start at 10 a day and go in business hours.'] },
+  sending: { label: ['Kontrollü gönderim başladı', 'Controlled sending has started'], detail: ['İlk e-postalar günde 10 ile başlar, firmanın mesai saatlerinde gider.', 'The first emails start at 10 a day and go in the company’s business hours.'] },
   capacity: { label: ['Sonuçlara göre günlük kapasite artırılıyor', 'Daily capacity grows with the results'], detail: ['Temiz geçen her gönderim günü kapasiteyi artırır; şikâyet veya geri dönme olursa kapasite tutulur ya da gönderim durur.', 'Every clean sending day raises capacity; a spam report or bounces hold it or stop sending.'] },
 };
 export type ManagedStage = { key: ManagedStageKey; state: 'done' | 'current' | 'todo'; note: string };
