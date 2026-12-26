@@ -281,7 +281,7 @@ async function resetDatabase() {
     try {
       const own = { subject: b.userId, organizationId: b.organizationId, projectId: b.projectId }, user = 'AKIA' + 'C'.repeat(16), secret = 'c'.repeat(40), region = 'eu-west-1', calls = [];
       const proof = { identity: true, dkim: true, account: true, events: true, sandbox: true, mailFrom: 'provider_managed' };
-      const checkers = { domain: async () => { calls.push('domain'); return { verified: true, error: '' }; }, ses: async () => { calls.push('ses'); return proof; }, smtp: async () => { calls.push('smtp'); return { status: 'verified', message: 'smoke' }; } };
+      const checkers = { domain: async () => { calls.push('domain'); return { verified: true, error: '' }; }, ses: async () => { calls.push('ses'); return proof; }, smtp: async () => { calls.push('smtp'); return { status: 'verified', message: 'smoke' }; }, feedback: async () => { calls.push('feedback'); return 'denied'; } };
       const connection = await new ProjectMarketingStore(db, own).saveConnection({ provider: 'email', integrationId: 'smoke-smtp', accountName: 'Smoke SES', accessToken: sesSmtpPassword(secret, region), smtp: { host: `email-smtp.${region}.amazonaws.com`, port: 587, user, fromEmail: 'hello@smoke-gonderen.example', fromName: 'Smoke' } }, KEY);
       const senders = new EmailSenders(db, own, KEY), ses = new SesProvider(db, own, KEY); await senders.select({ connectionId: connection.id, maxRecipients: 1, expectedRevision: 0 });
       await senders.verify((await senders.get()).readiness.revision, checkers.domain); await new ConnectionJobs(db, own).renewEmail(connection.id, KEY, checkers.smtp);
@@ -293,7 +293,11 @@ async function resetDatabase() {
       const before = await senderStatus(db, own, KEY); calls.length = 0;
       const results = await Promise.all([renewSenderChecks(db, own, KEY, checkers), renewSenderChecks(db, own, KEY, checkers)]), after = await senderStatus(db, own, KEY);
       if (before.problem !== 'stale' || before.due.join() !== 'domain,ses,smtp' || [...calls].sort().join() !== 'domain,ses,smtp' || !results.includes('ready') || after.problem) throw new Error(`sender renewal mismatch: ${before.problem} ${before.due} | ${results} | ${calls} | ${after.problem}`);
-      return `${results.join(' and ')}, each check once`;
+      // The signed notification is too old: the check message is published once, and AWS refuses it.
+      await db.prepare('UPDATE platform_email_ses SET feedback_observed_at=? WHERE organization_id=? AND project_id=?').run(old(30), ...where); calls.length = 0;
+      const asked = await senderStatus(db, own, KEY), messages = await Promise.all([renewSenderChecks(db, own, KEY, checkers), renewSenderChecks(db, own, KEY, checkers)]), refused = await senderStatus(db, own, KEY);
+      if (asked.problem !== 'feedback' || asked.due.join() !== 'feedback' || calls.join() !== 'feedback' || !messages.includes('failed') || refused.problem !== 'feedback_denied' || refused.due.length) throw new Error(`check message mismatch: ${asked.problem} | ${messages} | ${calls} | ${refused.problem}`);
+      return `${results.join(' and ')}, each check once; check message ${messages.join(' and ')}`;
     } finally { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   });
   await step('managed sales service: pilot, domain, approval, credits and a reply', async () => {

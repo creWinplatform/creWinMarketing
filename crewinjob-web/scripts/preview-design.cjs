@@ -14,7 +14,7 @@ const { hssProfile } = require('../test/hss-pilot-fixture.cjs');
 const directory = mkdtempSync(path.join(tmpdir(), 'ryzevo-design-qa-'));
 const database = path.join(directory, 'fixture.sqlite');
 const db = openPlatformDatabase(database);
-// --own-sender[=ses_dkim|smtp_failed|domain_missing|domain_expired|feedback|ready] (with --prospects --sales).
+// --own-sender[=ses_dkim|smtp_failed|domain_missing|domain_expired|feedback|feedback_denied|feedback_first|ready] (with --prospects --sales).
 const ownSender=(process.argv.find(value=>/^--own-sender(=|$)/.test(value))||'').replace('--own-sender','stale').replace('stale=','');
 async function start() {
 const repo = new PlatformRepository(db);
@@ -235,10 +235,11 @@ if(process.argv.includes('--prospects')){
     await senders.verify(await revision(),async()=>({verified:true,error:''}));if(is('domain_missing'))await senders.verify(await revision(),async()=>({verified:false,error:'not_found'}));
     await new ConnectionJobs(db,scope).renewEmail(connection.id,encryptionKey,async()=>({status:is('smtp_failed')?'failed':'verified',message:'QA'}));
     await ses.save({accessKeyId:user,secretAccessKey:secret,configurationSet:'qa-sales',topicArn:'arn:aws:sns:eu-west-1:123456789012:qa-sales',expectedRevision:0});await ses.verify(1,async()=>({identity:true,dkim:!is('ses_dkim'),account:true,events:true,sandbox:false,mailFrom:'provider_managed'}));
-    db.prepare('UPDATE platform_email_ses SET feedback_observed_at=?').run(ago(is('feedback')?30:1));
+    db.prepare('UPDATE platform_email_ses SET feedback_observed_at=?').run(is('feedback_first')?null:ago(ownSender.startsWith('feedback')?30:1));
+    if(is('feedback_denied'))for(const [name,count] of [['feedback_check',Math.floor(Date.now()/1000)],['feedback_check_result',1]])db.prepare("INSERT INTO platform_usage VALUES(?,?,'started',?,?)").run(scope.organizationId,scope.projectId,name,count);
     if(is('stale')||is('domain_expired')){db.prepare('UPDATE platform_email_sender SET verified_at=?,checked_at=?').run(ago(50),ago(50));db.prepare('UPDATE platform_email_ses SET checked_at=?').run(ago(50));db.prepare('UPDATE platform_connection_checks SET checked_at=? WHERE connection_id=?').run(ago(50),connection.id);}
-    if(is('domain_expired'))db.prepare('UPDATE platform_email_sender SET challenge_expires_at=?').run(ago(3));
-    if(!is('stale')&&!is('ready'))db.prepare("UPDATE platform_prospect_outreach SET wait_reason='sender_not_ready' WHERE id=?").run(out);
+    if(is('domain_expired'))db.prepare('UPDATE platform_email_sender SET verified_at=NULL,challenge_expires_at=?').run(ago(3));
+    if(!is('stale')&&!is('ready')&&!is('feedback'))db.prepare("UPDATE platform_prospect_outreach SET wait_reason='sender_not_ready' WHERE id=?").run(out);
     console.log(`Sales QA: five approved companies; the project's own sender is "${ownSender}"; nothing is sent.`);
     }else{
     // Managed sales service (schema 85) with the sandbox provider, which never transmits: the project is a pilot with

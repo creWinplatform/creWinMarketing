@@ -27,7 +27,11 @@ and browser QA credentials are disposable fixtures, not live provider evidence.
    existing project-bound encrypted envelope and never appear in responses.
 5. Required IAM actions on that principal: `ses:SendRawEmail` for the authorized
    sender, `ses:GetEmailIdentity`, `ses:GetAccount`, and
-   `ses:GetConfigurationSetEventDestinations`. Restrict resources where supported;
+   `ses:GetConfigurationSetEventDestinations`. For sales emails also
+   `sns:Publish` on the project's topic (`"Resource"`: the topic ARN from step 3),
+   so that Ryzevo can publish the check message of step 7 itself later on. Without
+   it everything else works, but after 24 hours without a notification (every
+   weekend) a person has to publish it. Restrict resources where supported;
    account-level reads need the appropriate account scope. The app never creates
    IAM grants, identities, subscriptions or DNS records automatically.
 6. Deploy behind public HTTPS and set `PLATFORM_PUBLIC_ORIGIN` to the actual
@@ -104,21 +108,39 @@ not change; pilots and campaigns still need the buttons.
 
 | Check | Lasts | Renewed for a due sales email |
 | --- | --- | --- |
-| Domain TXT record | 24 hours | yes, while the DNS value itself is valid (7 days) |
+| Domain TXT record | 24 hours | yes |
 | Amazon SES identity, DKIM, account, events | 1 hour | yes |
 | SMTP login | 1 hour | yes |
-| The DNS value | 7 days | no: a person renews it and changes the TXT record |
-| Signed SNS notification | 24 hours | not by a lookup; every signed notification of an email refreshes it, otherwise a person publishes `RyzevoFeedbackCheck` again |
+| The DNS value | 7 days to be found for the first time; then for as long as the checks find it | nothing to renew |
+| Signed SNS notification | 24 hours | yes: every signed notification refreshes it, and when none came, Ryzevo publishes `RyzevoFeedbackCheck` to the project's topic |
 
-**Open: every weekend stops the sales emails.** They go on weekdays only, and only a
-signed notification refreshes the feedback proof. From Friday evening to Monday
-morning more than 24 hours pass, so on Monday nothing goes; and because nothing
-goes, no delivery notification comes either. The same happens after a holiday or
-any day without an email. One signed notification (a person publishes
-`RyzevoFeedbackCheck`, or a campaign is delivered through the same SES account)
-releases the waiting emails at their next hourly try. The rule itself waits for
-the owner's decision; the test "sent and delivered on Friday, due on Monday"
-describes today's behaviour.
+**The signed notification.** Sales emails go on weekdays only, so from Friday
+evening to Monday morning no delivery notification comes and the proof runs out.
+When an approved email is due and the other checks are fine, Ryzevo publishes
+`{"eventType":"RyzevoFeedbackCheck"}` to the project's own topic with the
+project's own key (`lib/platform/sns-publish.ts`: one signed request, no email).
+Publishing proves nothing by itself: the email goes only after AWS's signed
+notification has come back to the feedback URL, usually at the next try a minute
+later. What can go wrong, and what the panel then says:
+
+- `feedback_denied`: the key lacks `sns:Publish`. The panel names the permission
+  and shows the message for publishing by hand. It is tried again every hour, so
+  adding the permission in AWS is enough.
+- `feedback_unavailable`: AWS did not answer or refused the key or the topic.
+- `feedback_lost`: published, but nothing came back within ten minutes. The
+  topic's HTTPS subscription is not confirmed or has another address.
+- `feedback_first`: no notification has come since the SES settings were saved.
+  The first check message is a person's (step 7).
+
+The last message and its outcome are two `platform_usage` rows (period `started`,
+`feedback_check` and `feedback_check_result`); a notification that comes later
+makes them void.
+
+**The DNS value.** A value that was never found expires after 7 days. A value that
+was found once has no date: each check has to find it again. When a check does not
+find it, the email stops, the same value has 7 days to come back (looked up every
+hour while an email waits), and after that a person needs a new one. A changed
+connection or a manager who lost the right stops the email as before.
 
 - **When.** Only for an approved email that is due and that nothing else holds
   back: business hours, the daily limit, a pause, the sales domain, the recipient
@@ -129,7 +151,8 @@ describes today's behaviour.
 - **A failure stops the email.** The renewal stops at the first check that fails,
   the email waits an hour, and a failed check is repeated at the earliest an hour
   after it ran. The panel names the check and says what to do
-  (`SENDER_PROBLEMS` in `sender-checks-types.ts`).
+  (`SENDER_PROBLEMS` in `sender-checks-types.ts`). The check message is published
+  last, so it is not sent when another check fails.
 - **Limits.** The renewal uses at most 15 of the 20 daily checks of each kind
   (`ses_verify`, `email_domain_check`); five stay for a person. One worker call
   renews one project at most.
@@ -140,8 +163,9 @@ describes today's behaviour.
 - **Campaign reviews stay valid.** A renewal with the same result changes neither
   the sender's revision nor the email safety revision. A new result (DKIM went
   off, say) does, as a check by hand always does.
-- **Audit.** `sender.domain_renewed`, `ses.renew` and `connection.renew`; a failed
-  domain check is `sender.domain_failed` as before.
+- **Audit.** `sender.domain_renewed`, `ses.renew`, `connection.renew` and
+  `ses.feedback_check` (`ses.feedback_check_failed` when AWS did not take it); a
+  failed domain check is `sender.domain_failed` as before.
 - Managed sending has its own checks and never uses this.
 
 Tests: `test/platform-sender-renewal.test.cjs` (stand-in lookups, no network) and a

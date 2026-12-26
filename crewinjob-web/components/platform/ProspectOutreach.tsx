@@ -12,7 +12,7 @@ import {
   FIRST_HUNDRED, LEARNING_MIN_SENDS, type SalesWeek, type OutreachStep, type OutreachView, type PipelineStage, type ReplyClass, type SalesSnapshot,
 } from '@/lib/platform/prospect-outreach-types';
 import { MANAGED_WAIT } from '@/lib/platform/managed-sending-types';
-import { SENDER_PROBLEMS } from '@/lib/platform/sender-checks-types';
+import { SENDER_PROBLEMS, SENDER_RENEWS } from '@/lib/platform/sender-checks-types';
 import { whatsappNumber } from '@/lib/platform/whatsapp-number';
 
 export type SalesPost = <T>(key: string, body: Record<string, unknown>, message?: string) => Promise<T | null>;
@@ -40,8 +40,8 @@ export function SalesSetupPanel({ tr, data, busy, post, open = false }: { tr: bo
   const problem = r.sender?.problem || null, checks: [boolean | null, string][] = [
     [r.switchOn, r.switchOn ? t('Sunucuda satış e-postası gönderimi açık.', 'Sales email sending is on for this server.') : t('Sunucuda satış e-postası gönderimi kapalı (PLATFORM_PROSPECT_EMAIL_ENABLED). Taslak hazırlanır, gönderilmez.', 'Sales email sending is off on this server (PLATFORM_PROSPECT_EMAIL_ENABLED). Drafts are written, nothing is sent.')],
     r.managed ? [r.senderReady, r.senderReady ? t(`Yönetimli gönderim hazır${r.domain ? ` (${r.domain})` : ''}: Ryzevo sizin için gönderir ve yanıtları takip eder.`, `Managed sending is ready${r.domain ? ` (${r.domain})` : ''}: Ryzevo sends for you and follows the replies.`) : t(`Yönetimli gönderim: ${MANAGED_WAIT[r.managed.waiting || 'no_domain'][0]}`, `Managed sending: ${MANAGED_WAIT[r.managed.waiting || 'no_domain'][1]}`)] :
-    problem ? [problem === 'stale' ? null : false, `${t('Gönderen', 'Sender')}${r.domain ? ` (${r.domain})` : ''}: ${SENDER_PROBLEMS[problem][tr ? 0 : 1]}`] :
-    [true, t(`Gönderen doğrulandı${r.domain ? ` (${r.domain})` : ''}: alan adı, DKIM ve geri bildirim tamam. Onaylı bir e-posta beklerken alan adı, SES ve SMTP kontrolleri kendiliğinden yenilenir.`, `Sender verified${r.domain ? ` (${r.domain})` : ''}: domain, DKIM and feedback are in place. The domain, SES and SMTP checks renew themselves while an approved email waits.`)],
+    problem ? [SENDER_RENEWS.has(problem) ? null : false, `${t('Gönderen', 'Sender')}${r.domain ? ` (${r.domain})` : ''}: ${SENDER_PROBLEMS[problem][tr ? 0 : 1]}`] :
+    [true, t(`Gönderen doğrulandı${r.domain ? ` (${r.domain})` : ''}: alan adı, DKIM ve geri bildirim tamam. Onaylı bir e-posta beklerken kontroller kendiliğinden yenilenir.`, `Sender verified${r.domain ? ` (${r.domain})` : ''}: domain, DKIM and feedback are in place. The checks renew themselves while an approved email waits.`)],
     [r.publicOrigin, r.publicOrigin ? t('Ret bağlantısı için genel adres tanımlı.', 'The public address for opt-out links is set.') : t('Ret bağlantısı için genel adres (PLATFORM_PUBLIC_ORIGIN) eksik.', 'The public address for opt-out links (PLATFORM_PUBLIC_ORIGIN) is missing.')],
     [['not_required', 'abroad', 'ready'].includes(r.iys), iysText],
   ];

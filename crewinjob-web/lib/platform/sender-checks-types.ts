@@ -1,22 +1,29 @@
 // Sales emails from the project's own Amazon SES account go only while the sender's checks are fresh: the domain's TXT
-// record, Amazon SES, the SMTP login and a signed Amazon notification. While an approved sales email is due, the first
-// three are renewed by themselves (sender-checks.ts). This says why the sender is not ready and what to do. Pure data
-// shared by the server and the browser.
+// record, Amazon SES, the SMTP login and a signed Amazon notification. While an approved sales email is due, they are
+// renewed by themselves (sender-checks.ts). This says why the sender is not ready and what to do. Pure data shared by
+// the server and the browser.
 type Pair = [string, string];
-export type SenderCheck = 'domain' | 'ses' | 'smtp';
+export type SenderCheck = 'domain' | 'ses' | 'smtp' | 'feedback';
 export type SenderProblem =
-  // A person has to act: the settings changed, a first check is missing, or the proof cannot be renewed by a lookup.
+  // A person has to act: the settings changed, a first check is missing, or the DNS value was not found for 7 days.
   | 'no_sender' | 'connection_off' | 'connection_changed' | 'manager' | 'no_ses' | 'ses_changed' | 'switch_off' | 'no_origin'
-  | 'domain_first' | 'ses_first' | 'smtp_first' | 'domain_expired' | 'feedback'
+  | 'domain_first' | 'ses_first' | 'smtp_first' | 'feedback_first' | 'domain_expired'
   // The last check failed: it is tried again an hour later, while an email waits.
   | 'domain_missing' | 'domain_unavailable' | 'ses_unavailable' | 'ses_identity' | 'ses_dkim' | 'ses_account' | 'ses_events' | 'ses_mail_from' | 'smtp_failed'
-  // Nothing is wrong: the last good check is only too old.
-  | 'stale' | 'limit';
+  | 'feedback_denied' | 'feedback_unavailable' | 'feedback_lost'
+  // Nothing is wrong: the last good check, or the last notification, is only too old, or the new one is on its way.
+  | 'stale' | 'feedback' | 'feedback_waiting' | 'limit';
+// These settle themselves for an approved email that is due.
+export const SENDER_RENEWS: ReadonlySet<SenderProblem> = new Set<SenderProblem>(['stale', 'feedback', 'feedback_waiting']);
+// The message whose signed notification shows that Amazon's feedback reaches Ryzevo. Ryzevo or a person publishes it.
+export const FEEDBACK_CHECK_MESSAGE = '{"eventType":"RyzevoFeedbackCheck"}';
 export const SENDER_CHECK_LIMITS = {
   // Both daily limits are shared with the check buttons; this many are left for a person.
   keepForPeople: 5,
   // One worker renews a project's checks at a time; after a crash the next one may start this much later.
   leaseMinutes: 10, retryMinutes: 60,
+  // How long the signed notification of a published check message is awaited before the panel says it did not come back.
+  feedbackMinutes: 10,
 } as const;
 const PLACE: Pair = ['Kampanyalar → Gönderen ve pilot', 'Campaigns → Sender & pilot'];
 const BY_HAND: Pair = [`${PLACE[0]} bölümünde “DNS kaydını kontrol et” ve “SES kimliğini kontrol et”, Proje ayarları → Bağlantılar’da “Erişimi test et”`, `“Check DNS record” and “Check SES identity” in ${PLACE[1]}, and “Test access” in Project settings → Connections`];
@@ -32,8 +39,8 @@ export const SENDER_PROBLEMS: Record<SenderProblem, Pair> = {
   domain_first: [`Alan adı bu DNS değeriyle henüz kontrol edilmedi. TXT kaydını ekleyip ${PLACE[0]} bölümünde “DNS kaydını kontrol et”e basın.`, `The domain has not been checked with this DNS value yet. Add the TXT record and press “Check DNS record” in ${PLACE[1]}.`],
   ses_first: [`Amazon SES bu ayarlarla henüz kontrol edilmedi. ${PLACE[0]} bölümünde “SES kimliğini kontrol et”e basın.`, `Amazon SES has not been checked with these settings yet. Press “Check SES identity” in ${PLACE[1]}.`],
   smtp_first: ['E-posta bağlantısı bu ayarlarla henüz test edilmedi. Proje ayarları → Bağlantılar’da “Erişimi test et”e basın.', 'The email connection has not been tested with these settings yet. Press “Test access” in Project settings → Connections.'],
-  domain_expired: [`DNS değerinin 7 günlük süresi doldu. ${PLACE[0]} bölümünde “DNS değerini yenile”ye basın, yeni TXT kaydını alan adınıza ekleyip kontrol edin.`, `The DNS value has passed its 7 days. Press “Renew DNS value” in ${PLACE[1]}, add the new TXT record to your domain and check it.`],
-  feedback: ['Son 24 saatte Amazon’dan imzalı bildirim gelmedi; geri dönen e-postaları göremeyebiliriz. Amazon SNS konunuzda şu mesajı yayımlayın: {"eventType":"RyzevoFeedbackCheck"}', 'No signed notification came from Amazon in the last 24 hours, so bounced emails might be missed. Publish this message in your Amazon SNS topic: {"eventType":"RyzevoFeedbackCheck"}'],
+  feedback_first: [`Amazon’dan bu ayarlarla henüz imzalı bildirim gelmedi; geri dönen e-postaları göremeyebiliriz. İlk kontrol mesajını Amazon SNS konunuzda siz yayımlayın: ${FEEDBACK_CHECK_MESSAGE}`, `No signed notification has come from Amazon with these settings yet, so bounced emails might be missed. Publish the first check message in your Amazon SNS topic yourself: ${FEEDBACK_CHECK_MESSAGE}`],
+  domain_expired: [`DNS değeri 7 gün boyunca alan adınızda bulunamadı ve süresi doldu. ${PLACE[0]} bölümünde “DNS değerini yenile”ye basın, yeni TXT kaydını alan adınıza ekleyip kontrol edin.`, `The DNS value was not found on your domain for 7 days and has expired. Press “Renew DNS value” in ${PLACE[1]}, add the new TXT record to your domain and check it.`],
   domain_missing: ['Alan adınızda Ryzevo’nun TXT kaydı bulunamadı. Kaydı DNS’e geri ekleyin; bekleyen e-posta varsa her saat yeniden bakılır.', 'Ryzevo’s TXT record was not found on your domain. Add it back to your DNS; while an email waits, it is looked up again every hour.'],
   domain_unavailable: ['Alan adınızın DNS sunucusu yanıt vermedi. Bekleyen e-posta varsa bir saat sonra yeniden denenir.', 'Your domain’s DNS server did not answer. While an email waits, it is tried again an hour later.'],
   ses_unavailable: ['Amazon SES kontrol edilemedi: AWS yanıt vermedi veya anahtarın okuma izni kalkmış. AWS’de anahtarı ve izinlerini kontrol edin; bekleyen e-posta varsa bir saat sonra yeniden denenir.', 'Amazon SES could not be checked: AWS did not answer or the key lost its read permission. Check the key and its permissions in AWS; while an email waits, it is tried again an hour later.'],
@@ -43,6 +50,11 @@ export const SENDER_PROBLEMS: Record<SenderProblem, Pair> = {
   ses_events: ['Amazon SES teslim, geri dönme ve şikâyet bildirimlerini göndermiyor. Configuration set’inizde SNS hedefini açın.', 'Amazon SES does not send delivery, bounce and complaint notifications. Turn on the SNS destination in your configuration set.'],
   ses_mail_from: ['Amazon SES’te özel MAIL FROM alan adı doğrulanmadı. SES konsolunda kayıtlarını tamamlayın.', 'The custom MAIL FROM domain is not verified in Amazon SES. Complete its records in the SES console.'],
   smtp_failed: ['E-posta sunucusuna girilemedi: parola yanlış olabilir veya bağlantı kesik. Proje ayarları → Bağlantılar’da bilgileri kontrol edip “Erişimi test et”e basın.', 'Signing in to the email server failed: the password may be wrong or the connection is down. Check the details in Project settings → Connections and press “Test access”.'],
+  feedback_denied: [`Amazon anahtarınızın SNS konunuza mesaj yayımlama izni yok. AWS IAM’de bu anahtarın kullanıcısına, yalnız bu konu için sns:Publish iznini ekleyin; bekleyen e-posta varsa her saat yeniden denenir. İsterseniz mesajı konunuzda elle de yayımlayabilirsiniz: ${FEEDBACK_CHECK_MESSAGE}`, `Your Amazon key may not publish to your SNS topic. In AWS IAM, give this key’s user the sns:Publish permission for this topic only; while an email waits, it is tried again every hour. You can also publish the message in your topic by hand: ${FEEDBACK_CHECK_MESSAGE}`],
+  feedback_unavailable: [`Kontrol mesajı Amazon SNS’e gönderilemedi: AWS yanıt vermedi ya da anahtarı veya konuyu kabul etmedi. AWS’de anahtarı ve SNS konunuzu kontrol edin; bekleyen e-posta varsa bir saat sonra yeniden denenir. İsterseniz mesajı konunuzda elle de yayımlayabilirsiniz: ${FEEDBACK_CHECK_MESSAGE}`, `The check message could not be sent to Amazon SNS: AWS did not answer, or did not accept the key or the topic. Check the key and your SNS topic in AWS; while an email waits, it is tried again an hour later. You can also publish the message in your topic by hand: ${FEEDBACK_CHECK_MESSAGE}`],
+  feedback_lost: [`Kontrol mesajı Amazon SNS’e gitti ama imzalı bildirimi Ryzevo’ya dönmedi. Amazon SNS’te konunuzun HTTPS aboneliği onaylı mı ve adresi ${PLACE[0]} bölümündeki SNS adresiyle aynı mı, kontrol edin; bekleyen e-posta varsa her saat yeniden denenir.`, `The check message reached Amazon SNS, but its signed notification did not come back to Ryzevo. In Amazon SNS, check that your topic’s HTTPS subscription is confirmed and that its address is the SNS endpoint shown in ${PLACE[1]}; while an email waits, it is tried again every hour.`],
+  feedback: [`Son 24 saatte Amazon’dan bildirim gelmedi; hafta sonundan sonra bu olağandır. Onayladığınız bir e-posta gideceği zaman Ryzevo kontrol mesajını SNS konunuzda kendisi yayımlar. Yeni bir e-posta onaylamak için mesajı siz yayımlayın: ${FEEDBACK_CHECK_MESSAGE}`, `No notification came from Amazon in the last 24 hours; after a weekend this is normal. When an email you approved is about to go, Ryzevo publishes the check message in your SNS topic itself. To approve a new email, publish the message yourself: ${FEEDBACK_CHECK_MESSAGE}`],
+  feedback_waiting: ['Kontrol mesajı Amazon SNS’e gitti, imzalı bildirimin dönmesi bekleniyor. Bekleyen e-posta, bildirim gelince gider.', 'The check message went to Amazon SNS and its signed notification is awaited. The waiting email goes once it arrives.'],
   stale: [`Son kontroller iyiydi ama süreleri doldu. Onayladığınız e-postalar için gönderimden hemen önce kendiliğinden yenilenirler. Yeni bir e-posta onaylamak için siz yenileyin: ${BY_HAND[0]}.`, `The last checks were fine but have run out. For emails you already approved they renew themselves right before sending. To approve a new email, renew them yourself: ${BY_HAND[1]}.`],
   limit: [`Kontroller bugünkü otomatik yenileme sınırına ulaştı; yarın devam eder. Beklemek istemezseniz siz yenileyin: ${BY_HAND[0]}.`, `The checks reached today’s limit for automatic renewal; it continues tomorrow. If you do not want to wait, renew them yourself: ${BY_HAND[1]}.`],
 };

@@ -266,7 +266,7 @@ export class ProspectOutreach {
     const sender = await emailSenderReadiness(this.db, this.scope2()), row = await this.settingsRow(), now = Date.now(), capacity = await this.capacity(now);
     // A pilot of the managed service sends only through it (never from its own sender).
     const managed = await managedSender(this.db, this.scope2(), this.deps.managed), own = managed ? null : await senderStatus(this.db, this.scope, this.key);
-    return { switchOn: outreachSendEnabled(), senderReady: managed ? managed.ready || managed.waiting === 'no_credits' : !own!.problem, sender: own && { problem: own.problem, renews: own.due.length > 0 }, domain: managed ? managed.domain?.domain || null : sender.domain, publicOrigin: Boolean(publicEmailOrigin()),
+    return { switchOn: outreachSendEnabled(), senderReady: managed ? managed.ready || managed.waiting === 'no_credits' : !own!.problem, sender: own && { problem: own.problem, renews: own.due.length > 0 || Boolean(own.waiting) }, domain: managed ? managed.domain?.domain || null : sender.domain, publicOrigin: Boolean(publicEmailOrigin()),
       managed: managed ? { waiting: managed.waiting, balance: managed.balance } : null,
       dmarc: { state: row?.dmarc_state === 'ok' || row?.dmarc_state === 'missing' ? row.dmarc_state : 'unknown', checkedAt: row?.dmarc_checked_at || null },
       iys: await projectOutreachIysState(this.db, this.scope2()), paused: row?.paused_reason ? { reason: row.paused_reason as 'bounces' | 'complaints' | 'sender_changed', at: row.paused_at! } : null,
@@ -555,7 +555,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     if (turn && turn.left <= 0) return 'sender_check';
     const result = await renewSenderChecks(this.db, this.scope, this.key, this.deps.checkers).catch(error => { if (turn) turn.left--; console.warn('[ryzevo] sender checks not renewed yet:', error instanceof Error ? error.message : error); return 'busy' as const; });
     if (turn && result !== 'busy') turn.left--;
-    return result === 'ready' ? null : result === 'busy' ? 'sender_check' : 'sender_not_ready';
+    return result === 'ready' ? null : result === 'busy' || result === 'waiting' ? 'sender_check' : 'sender_not_ready';
   }
   // Sends the next due email of one sequence. Safe to call from the panel and the worker at the same time: the row is
   // leased, every check is repeated inside the submission reservation and a step can be submitted only once.

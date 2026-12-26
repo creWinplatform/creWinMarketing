@@ -31,8 +31,7 @@ email send was performed in this development phase.
 - SMTP access: the selected active project connection has a successful check no
   older than one hour matching its encrypted-credential SHA-256 revision.
 - DNS ownership: an exact randomly generated TXT value was observed for the
-  selected sender domain. The observation expires after 24 hours, or when the
-  challenge expires earlier. It is not SPF evaluation or DKIM verification.
+  selected sender domain. The observation expires after 24 hours. It is not SPF evaluation or DKIM verification.
   For a due sales email both checks renew themselves; see
   [Amazon SES](SAAS-SES-DELIVERY.md#sales-emails-checks-that-renew-themselves).
 - Authentication: `authentication: not_verified` remains explicit. No provider
@@ -92,7 +91,9 @@ TXT records or provider payloads are exposed or logged. Answers cap at 64 record
 unavailable, mismatching and oversized replies never become verified.
 API reference: [Node DNS Resolver](https://r2.nodejs.org/docs/latest-v20.x/api/dns.html).
 
-Challenges expire after seven days; rotation invalidates previous ownership proof.
+A challenge that was never found expires after seven days. Once found it stays
+valid for as long as the checks find it; when one does not, it has seven days to
+come back. Rotation invalidates previous ownership proof.
 A failed recheck clears earlier verification instead of retaining a green state.
 No TXT-record presence is presented as proof of mail signing or inbox delivery.
 

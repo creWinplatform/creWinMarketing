@@ -10,6 +10,7 @@ import {emailSenderReadiness} from './email-sender';
 import {publicEmailOrigin,bumpSafety} from './email-safety';
 import {emptySesProof,type SesProof,type SesSettings} from './ses-types';
 import {SENDER_CHECK_LIMITS} from './sender-checks-types';
+import {publishFeedbackCheck,type FeedbackPublisher} from './sns-publish';
 
 export const SES_CHECKS_PER_DAY=20;
 
@@ -77,6 +78,13 @@ export class SesProvider {
       if(!background||JSON.stringify(proof)!==row.proof_json||error!==row.last_error)await bumpSafety(this.db,this.scope);
       await this.audit(background?'ses.renew':'ses.verify');return await this.get();
     });
+  }
+  // Publishes the check message to this project's SNS topic with its own key, for a sales email that is due
+  // (sender-checks.ts). The proof is the signed notification that comes back, not this call. No email is sent.
+  async publishCheck(expectedRevision:number,publish:FeedbackPublisher=publishFeedbackCheck){
+    await this.authorize();const row=await this.row(),sender=await emailSenderReadiness(this.db,this.scope);if(!row||row.revision!==expectedRevision||row.binding_revision!==sender.bindingRevision||row.connection_id!==sender.connectionId)throw new MarketingStoreError('Güncel SES ayarları gerekli.',409);
+    const result=await publish({region:row.region,topicArn:row.topic_arn,...decryptCredentials<{accessKeyId:string;secretAccessKey:string}>(row.encrypted_credentials,this.key,...this.args(),'ses-provider')}).catch(()=>'failed' as const);
+    await this.audit(result==='sent'?'ses.feedback_check':'ses.feedback_check_failed');return result;
   }
   private async audit(operation:string){await this.db.prepare('INSERT INTO platform_audit(actor_id,organization_id,project_id,operation,created_at) VALUES(?,?,?,?,?)').run(this.scope.subject,...this.args(),operation,new Date().toISOString());}
 }

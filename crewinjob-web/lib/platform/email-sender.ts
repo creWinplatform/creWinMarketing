@@ -19,6 +19,9 @@ const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const manager=async (db:Db,scope:EmailScope,subject:string)=>{const repo=new PlatformRepository(db);return await repo.can(subject,...args(scope),'connections.manage')&&await repo.can(subject,...args(scope),'recipients.manage');};
 const senderRow=async (db:Db,scope:EmailScope)=>await db.prepare('SELECT * FROM platform_email_sender WHERE organization_id=? AND project_id=?').get(...args(scope)) as SenderRow|undefined;
 async function pilotRows(db:Db,scope:EmailScope){return await filterSeries((await db.prepare('SELECT email_key,masked_email,updated_at,granted_by FROM platform_email_pilot_allowlist WHERE organization_id=? AND project_id=? AND active=1 ORDER BY updated_at DESC,email_key LIMIT 21').all(...args(scope)) as {email_key:string;masked_email:string;updated_at:string;granted_by:string}[]), async row=>await manager(db,scope,row.granted_by));}
+// The DNS value has 7 days to be found for the first time. Once found it stays valid for as long as the checks find it;
+// when one does not, it has 7 days again to come back (verify below).
+export const challengeUsable=(row:{challenge_hash:string;challenge_expires_at:string;verified_at:string|null})=>Boolean(row.challenge_hash)&&(Boolean(row.verified_at)||Date.parse(row.challenge_expires_at)>Date.now());
 export async function emailSenderReadiness(db:Db,scope:EmailScope):Promise<SenderReadiness>{
   const row=await senderRow(db,scope),base:SenderReadiness={connectionId:row?.connection_id||null,domain:row?.domain||null,maskedSender:row?.masked_sender||null,revision:row?.revision||0,bindingRevision:'',maxRecipients:row?.max_recipients||null,smtpReady:false,ownership:'not_configured',verifiedAt:null,ownershipExpiresAt:null,activePilotAddresses:(await pilotRows(db,scope)).length};
   if(!row)return base;
@@ -30,7 +33,7 @@ export async function emailSenderReadiness(db:Db,scope:EmailScope):Promise<Sende
   if(!await manager(db,scope,row.manager_id)){base.ownership='authority_lost';return base;}
   const check=await db.prepare('SELECT revision,status,checked_at FROM platform_connection_checks WHERE connection_id=?').get(connection.id) as {revision:string;status:string;checked_at:string}|undefined;
   base.smtpReady=Boolean(check&&check.revision===current&&check.status==='verified'&&Date.now()-Date.parse(check.checked_at)<3600000&&Date.parse(check.checked_at)<=Date.now());
-  const expiry=row.verified_at?Math.min(Date.parse(row.challenge_expires_at),Date.parse(row.verified_at)+EMAIL_PILOT_LIMITS.ownershipHours*3600000):NaN;
+  const expiry=row.verified_at?Date.parse(row.verified_at)+EMAIL_PILOT_LIMITS.ownershipHours*3600000:NaN;
   base.verifiedAt=row.verified_at;base.ownershipExpiresAt=Number.isFinite(expiry)?new Date(expiry).toISOString():null;
   base.ownership=row.verified_at&&expiry>Date.now()&&Date.parse(row.verified_at)<=Date.now()?'verified':row.verified_at||Date.parse(row.challenge_expires_at)<=Date.now()?'expired':'pending';
   return base;
@@ -57,7 +60,7 @@ export class EmailSenders {
       return {id:connection.id,name:connection.account_name,domain:info?.domain||null,maskedSender:info?.maskedSender||null,configured:Boolean(info),smtpReady:Boolean(check?.status==='verified'&&check.revision===hash(connection.encrypted_credentials)&&Date.now()-Date.parse(check.checked_at)<3600000&&Date.parse(check.checked_at)<=Date.now())};
     });
     let dnsRecord:SenderWorkspace['dnsRecord']=null;
-    if(row?.encrypted_challenge&&['pending','expired','verified'].includes(readiness.ownership))try{const challenge=decryptCredentials<{value:string}>(row.encrypted_challenge,this.key,...this.args(),'email-domain');if(hash(challenge.value)!==row.challenge_hash)throw new Error();dnsRecord={type:'TXT',name:domainRecordName(row.domain),value:challenge.value,expiresAt:row.challenge_expires_at};}catch{throw new MarketingStoreError('DNS kaydı okunamadı. Göndereni yeniden seçin.',409);}
+    if(row?.encrypted_challenge&&['pending','expired','verified'].includes(readiness.ownership))try{const challenge=decryptCredentials<{value:string}>(row.encrypted_challenge,this.key,...this.args(),'email-domain');if(hash(challenge.value)!==row.challenge_hash)throw new Error();dnsRecord={type:'TXT',name:domainRecordName(row.domain),value:challenge.value,expiresAt:row.verified_at?null:row.challenge_expires_at};}catch{throw new MarketingStoreError('DNS kaydı okunamadı. Göndereni yeniden seçin.',409);}
     return {readiness,connections,dnsRecord,lastCheckedAt:row?.checked_at||null,lastError:row?.last_error||'',allowlist:(await pilotRows(this.db,this.scope)).map(row=>({id:row.email_key,maskedEmail:row.masked_email,updatedAt:row.updated_at})),limits:EMAIL_PILOT_LIMITS,sendingEnabled:false,authentication:'not_verified'};
   }
   async select(input:{connectionId:string;maxRecipients:number;expectedRevision:number}){
@@ -84,13 +87,15 @@ export class EmailSenders {
   // only a new result changes the revision and makes campaign checks run again.
   async verify(expectedRevision:number,check:typeof checkSenderDomain=checkSenderDomain,background=false){
     await this.authorize();await this.consume('email_domain_check',EMAIL_PILOT_LIMITS.dnsChecksPerDay-(background?SENDER_CHECK_LIMITS.keepForPeople:0));const row=await this.current(expectedRevision),state=await emailSenderReadiness(this.db,this.scope);
-    if(!row||!['pending','expired','verified'].includes(state.ownership)||!row.challenge_hash||Date.parse(row.challenge_expires_at)<=Date.now())throw new MarketingStoreError('Geçerli DNS kaydı gerekli. Göndereni veya DNS değerini yenileyin.',409);
+    if(!row||!['pending','expired','verified'].includes(state.ownership)||!challengeUsable(row))throw new MarketingStoreError('Geçerli DNS kaydı gerekli. Göndereni veya DNS değerini yenileyin.',409);
     const outcome=await check(row.domain,row.challenge_hash);
     return await this.db.transaction(async ()=>{
       await this.authorize();const latest=await this.current(expectedRevision),connection=await this.connection(row.connection_id);
-      if(!latest||latest.challenge_hash!==row.challenge_hash||hash(connection.encrypted_credentials)!==row.connection_revision||Date.parse(row.challenge_expires_at)<=Date.now()||!await manager(this.db,this.scope,row.manager_id))throw new MarketingStoreError('Kontrol sırasında gönderen ayarları veya yetkisi değişti.',409);
+      if(!latest||latest.challenge_hash!==row.challenge_hash||hash(connection.encrypted_credentials)!==row.connection_revision||!challengeUsable(latest)||!await manager(this.db,this.scope,row.manager_id))throw new MarketingStoreError('Kontrol sırasında gönderen ayarları veya yetkisi değişti.',409);
+      // Found until now and gone: the same value may come back within 7 days, then a person needs a new one.
+      const expires=!outcome.verified&&latest.verified_at?new Date(Date.now()+EMAIL_PILOT_LIMITS.challengeDays*86400000).toISOString():latest.challenge_expires_at;
       const now=new Date().toISOString(),changed=!background||outcome.verified!==Boolean(row.verified_at)||outcome.error!==row.last_error;
-      await this.db.prepare('UPDATE platform_email_sender SET verified_at=?,checked_at=?,last_error=?,revision=revision+?,updated_at=? WHERE organization_id=? AND project_id=?').run(outcome.verified?now:null,now,outcome.error,changed?1:0,now,...this.args());if(changed)await bumpSafety(this.db,this.scope);
+      await this.db.prepare('UPDATE platform_email_sender SET verified_at=?,checked_at=?,last_error=?,challenge_expires_at=?,revision=revision+?,updated_at=? WHERE organization_id=? AND project_id=?').run(outcome.verified?now:null,now,outcome.error,expires,changed?1:0,now,...this.args());if(changed)await bumpSafety(this.db,this.scope);
       await this.audit(!outcome.verified?'sender.domain_failed':background?'sender.domain_renewed':'sender.domain_verified');return await this.get();
     });
   }

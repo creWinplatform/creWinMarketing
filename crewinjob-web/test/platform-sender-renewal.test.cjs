@@ -1,16 +1,17 @@
-// The checks of the project's own Amazon SES sender (domain, SES, SMTP login) renew themselves while an approved sales
-// email is due. Every lookup is a stand-in that is counted here: no DNS, no AWS call, no SMTP connection, no real mail.
+// The checks of the project's own Amazon SES sender (domain, SES, SMTP login, Amazon's signed notification) renew themselves
+// while an approved sales email is due. Every lookup is a stand-in that is counted here: no DNS, no AWS call, no SMTP
+// connection, no real mail.
 const assert=require('node:assert/strict'),{test,mock}=require('node:test');
 const at=value=>Date.parse(value),clock=value=>mock.timers.setTime(typeof value==='number'?value:at(value)),iso=time=>new Date(time).toISOString();
 // Wednesday, 10:00 in Istanbul and 8:00 in Berlin. The clock is set before the server modules load.
 const START='2026-12-30T07:00:00Z',MINUTE=60000,HOUR=60*MINUTE,DAY=24*HOUR;
 mock.timers.enable({apis:['Date'],now:at(START)});
 const {load}=require('./platform-loader.cjs'),{withSales,withSalesAndIys,plain,KEY}=require('./sales-fixture.cjs');
-const {deliverDueOutreach}=load('prospect-outreach.ts'),{renewSenderChecks}=load('sender-checks.ts'),{SENDER_PROBLEMS,SENDER_CHECK_LIMITS}=load('sender-checks-types.ts'),{OUTREACH_LIMITS}=load('prospect-outreach-types.ts');
+const {deliverDueOutreach}=load('prospect-outreach.ts'),{renewSenderChecks}=load('sender-checks.ts'),{SENDER_PROBLEMS,SENDER_CHECK_LIMITS,FEEDBACK_CHECK_MESSAGE}=load('sender-checks-types.ts'),{snsRequest,publishFeedbackCheck}=load('sns-publish.ts'),{OUTREACH_LIMITS}=load('prospect-outreach-types.ts');
 const {SesProvider}=load('ses-provider.ts'),{ManagedSending,ManagedOperator}=load('managed-sending.ts'),{jobGuide}=load('job-guide.ts');
 const PROOF={identity:true,dkim:true,account:true,events:true,sandbox:true,mailFrom:'provider_managed'};
-const checkersOf=()=>{const c={calls:[],answers:{domain:{verified:true,error:''},ses:PROOF,smtp:{status:'verified',message:'fixture'}},before:async()=>{}};
-  for(const name of ['domain','ses','smtp'])c[name]=async()=>{c.calls.push(name);await c.before(name);const answer=c.answers[name];if(answer instanceof Error)throw answer;return answer;};return c;};
+const checkersOf=()=>{const c={calls:[],answers:{domain:{verified:true,error:''},ses:PROOF,smtp:{status:'verified',message:'fixture'},feedback:'sent'},before:async()=>{}};
+  for(const name of ['domain','ses','smtp','feedback'])c[name]=async()=>{c.calls.push(name);await c.before(name);const answer=c.answers[name];if(answer instanceof Error)throw answer;return answer;};return c;};
 // One sent email (Türkiye) whose follow-up is due unless a test asks for its own companies.
 const run=(work,wrap=withSales)=>async()=>{clock(START);await wrap(async f=>{process.env.PLATFORM_PROSPECT_EMAIL_ENABLED='1';f.checkers=checkersOf();
   f.row=(sql,...values)=>f.db.prepare(sql).get(...values);f.set=(sql,...values)=>f.db.prepare(sql).run(...values);
@@ -27,6 +28,10 @@ const run=(work,wrap=withSales)=>async()=>{clock(START);await wrap(async f=>{pro
   f.old=()=>f.age({domain:25*HOUR,ses:2*HOUR,smtp:2*HOUR,feedback:HOUR});
   f.used=(resource,count)=>f.set('INSERT INTO platform_usage VALUES(?,?,?,?,?) ON CONFLICT(organization_id,project_id,period,resource) DO UPDATE SET count=excluded.count',f.scope.organizationId,f.scope.projectId,iso(Date.now()).slice(0,10),resource,count);
   f.count=resource=>f.row('SELECT count FROM platform_usage WHERE project_id=? AND period=? AND resource=?',f.scope.projectId,iso(Date.now()).slice(0,10),resource)?.count||0;
+  // The signed notification of the check message comes back from Amazon.
+  f.notified=()=>f.feedback('none','none','RyzevoFeedbackCheck','x@example.com','check');
+  // Back to "the first follow-up is due", so that one sequence can be sent again and again.
+  f.again=id=>{f.set('DELETE FROM platform_prospect_outreach_sends WHERE step>0');f.set('UPDATE platform_prospect_outreach SET sent_steps=1');f.due(id);};
   f.safety=()=>f.row('SELECT revision FROM platform_email_state WHERE project_id=?',f.scope.projectId).revision;
   await work(f);});};
 const sent=async f=>{const id=await f.prospect('Gülüş Diş','https://gulus.example');await f.start(id);assert.equal(f.mails.length,1);return id;};
@@ -36,8 +41,7 @@ test('a follow-up days later goes out although nobody pressed a check; the renew
   const approver=await f.repo.addMember(f.a.userId,f.a.organizationId,f.a.projectId,{username:'sales-approver',password:'fixture-password-123',role:'admin'});
   const id=await f.prospect('Gülüş Diş','https://gulus.example'),draft=plain(await f.sales().draft({id,mode:'template'})).outreach[id],scope={...f.scope,subject:approver.userId};
   const item=plain(await f.sales(scope,{anyTime:false}).approve({id,expectedRevision:draft.revision,acknowledged:true},'https://ryzevo.example')).outreach[id];assert.equal(f.mails.length,1);assert.equal(item.nextDueAt,'2027-01-04T06:00:00.000Z');
-  // Monday morning; nobody opened the panel. A signed notification came an hour ago (a campaign's, say): without one the
-  // email waits, see the weekend test below.
+  // Monday morning; nobody opened the panel. A signed notification came an hour ago (a campaign's, say).
   clock('2027-01-04T06:05:00Z');f.age({feedback:HOUR});const revision=f.row('SELECT revision FROM platform_email_sender').revision,safety=f.safety();
   assert.equal(await f.problem(),'stale');
   const guide=async()=>plain(await jobGuide(f.db,f.scope)).jobs.find(job=>job.id==='sales_outreach').steps.find(step=>step.id==='sender').state;assert.equal(await guide(),'done','the guide does not ask to verify a sender that renews itself');
@@ -49,22 +53,93 @@ test('a follow-up days later goes out although nobody pressed a check; the renew
   assert.equal(f.row('SELECT COUNT(*) n FROM platform_jobs').n,0,'no job appears in the connections list');
 }));
 
-// Not solved here, and a decision for the owner: only a signed notification refreshes the feedback proof (24 hours), sales
-// emails go on weekdays only, and an email that does not go brings no notification.
-test('sent and delivered on Friday, due on Monday: the notification is too old, so the email waits until a new one comes',run(async f=>{
+test('sent and delivered on Friday, due on Monday: Ryzevo publishes the check message, and the email goes once the signed notification is back',run(async f=>{
   const friday=at('2027-01-01T07:00:00Z'),real={anyTime:false};clock(friday);f.age({domain:0,ses:0,smtp:0,feedback:HOUR});
   const first=await f.prospect('Gülüş Diş','https://gulus.example');await f.start(first,real);assert.equal(f.mails.length,1);
-  clock(friday+MINUTE);const send=f.row('SELECT s.id,s.outreach_id,s.provider_message_id FROM platform_prospect_outreach_sends s');
+  clock(friday+MINUTE);const send=f.row('SELECT id,outreach_id,provider_message_id FROM platform_prospect_outreach_sends');
   await f.feedback(send.outreach_id,send.id,'Delivery','info@gulus.example',send.provider_message_id);assert.equal(f.row('SELECT feedback_observed_at at FROM platform_email_ses').at,iso(friday+MINUTE),'the delivery is the proof');
-  // Approved after hours on Friday, so it waits for Monday 9:00.
+  // Approved after hours on Friday, so it waits for Monday 9:00. Nothing happens on the weekend.
   clock('2027-01-01T15:30:00Z');f.age({domain:HOUR,ses:0,smtp:0});const id=await f.prospect('Moda Klinik','https://moda.example');assert.equal((await f.start(id,real)).nextDueAt,'2027-01-04T06:00:00.000Z');
-  // Every worker call of Monday and Tuesday: nothing goes, nothing is looked up, and waiting does not help.
-  for(let time=at('2027-01-04T06:05:00Z');time<at('2027-01-05T15:00:00Z');time+=HOUR){clock(time);assert.equal(await f.work(real),0);}
-  assert.equal(f.mails.length,1);assert.deepEqual(f.checkers.calls,[]);assert.equal(await f.problem(),'feedback');assert.equal((await f.view(id)).wait,'sender_not_ready');
-  // One signed notification is enough: the other checks renew themselves, and today's deliveries keep it fresh.
-  clock('2027-01-06T05:00:00Z');await f.feedback(send.outreach_id,send.id,'RyzevoFeedbackCheck','info@gulus.example','check');assert.equal(await f.problem(),'stale');
-  clock('2027-01-06T06:30:00Z');assert.equal(await f.work(real),2);assert.deepEqual(f.checkers.calls,['domain','ses','smtp']);assert.deepEqual(f.mails.slice(1).map(mail=>mail.to).sort(),['iletisim@moda.example','info@gulus.example'],'the first email and the follow-up that waited');
+  for(let time=at('2027-01-01T16:00:00Z');time<at('2027-01-04T06:00:00Z');time+=3*HOUR){clock(time);assert.equal(await f.work(real),0);}assert.deepEqual(f.checkers.calls,[]);
+  // Monday: the checks, then the message. Publishing alone sends nothing.
+  clock('2027-01-04T06:00:30Z');assert.equal(await f.problem(),'feedback');const safety=f.safety();
+  assert.equal(await f.work(real),0);assert.deepEqual(f.checkers.calls,['domain','ses','smtp','feedback']);assert.equal(f.mails.length,1);assert.equal(await f.problem(),'feedback_waiting');
+  let item=await f.view(id);assert.equal(item.wait,'sender_check');assert.equal(item.nextDueAt,'2027-01-04T06:01:30.000Z');
+  // The notification arrives; a minute later the email goes, and nothing is checked or published twice.
+  clock('2027-01-04T06:00:32Z');await f.notified();assert.equal(await f.problem(),null);
+  clock('2027-01-04T06:01:40Z');assert.equal(await f.work(real),1);assert.equal(f.mails[1].to,'iletisim@moda.example');assert.equal(f.checkers.calls.length,4);
+  assert.equal(f.safety(),safety,'campaign checks stay valid');assert.equal(f.row("SELECT actor_id FROM platform_audit WHERE operation='ses.feedback_check'").actor_id,f.a.userId);
+  // A week later again: the outcome of last Monday says nothing any more.
+  clock('2027-01-11T06:05:00Z');f.checkers.calls.length=0;f.due(id);assert.equal(await f.problem(),'feedback');assert.equal(await f.work(real),0);assert.deepEqual(f.checkers.calls,['domain','ses','smtp','feedback']);
+  clock('2027-01-11T06:05:05Z');await f.notified();clock('2027-01-11T06:06:30Z');assert.equal(await f.work(real),2,'both follow-ups');
 }));
+
+test('a key without sns:Publish stops nothing that works today: the panel names the permission, and publishing by hand still helps',run(async f=>{
+  f.checkers.answers.feedback='denied';const id=await sent(f);
+  // While notifications come in, the permission is never needed.
+  f.old();f.due(id);assert.equal(await f.work(),1);assert.deepEqual(f.checkers.calls,['domain','ses','smtp']);
+  f.checkers.calls.length=0;f.age({feedback:25*HOUR});f.due(id);assert.equal(await f.work(),0);assert.deepEqual(f.checkers.calls,['feedback']);assert.equal(await f.problem(),'feedback_denied');
+  let item=await f.view(id);assert.equal(item.wait,'sender_not_ready');assert.equal(item.nextDueAt,iso(Date.now()+HOUR));
+  for(const text of SENDER_PROBLEMS.feedback_denied){assert.ok(text.includes('sns:Publish'));assert.ok(text.includes(FEEDBACK_CHECK_MESSAGE));}
+  // Not again within the hour, whatever else is due; then once an hour.
+  clock(Date.now()+30*MINUTE);f.due(id);assert.equal(await f.work(),0);assert.deepEqual(f.checkers.calls,['feedback']);
+  clock(Date.now()+30*MINUTE);f.due(id);assert.equal(await f.work(),0);assert.equal(f.checkers.calls.filter(name=>name==='feedback').length,2);
+  // A person publishes it by hand.
+  clock(Date.now()+10*MINUTE);await f.notified();assert.equal(await f.problem(),null);f.due(id);assert.equal(await f.work(),1);assert.equal(f.checkers.calls.filter(name=>name==='feedback').length,2);
+  // The permission is added in AWS, nothing is saved in Ryzevo: the next try works.
+  clock(Date.now()+2*DAY);f.again(id);assert.equal(await f.work(),0);assert.equal(await f.problem(),'feedback_denied');
+  clock(Date.now()+HOUR);f.checkers.answers.feedback='sent';assert.equal(await f.work(),0);assert.equal(await f.problem(),'feedback_waiting');await f.notified();clock(Date.now()+MINUTE);assert.equal(await f.work(),1);
+}));
+
+test('the check message is published only when nothing else is in the way, and never in a loop',run(async f=>{
+  const id=await sent(f),count=()=>f.checkers.calls.filter(name=>name==='feedback').length;
+  // Another check fails: nothing is published.
+  f.old();f.age({feedback:25*HOUR});f.checkers.answers.ses={...PROOF,dkim:false};f.due(id);assert.equal(await f.work(),0);assert.equal(count(),0);assert.equal(await f.problem(),'ses_dkim');
+  // Published, but nothing comes back: looked at every minute without publishing again, then said on the panel.
+  f.checkers=checkersOf();f.age({domain:0,ses:0,smtp:0});f.due(id);assert.equal(await f.work(),0);assert.deepEqual(f.checkers.calls,['feedback']);
+  for(let i=0;i<SENDER_CHECK_LIMITS.feedbackMinutes-1;i++){clock(Date.now()+MINUTE);assert.equal(await f.work(),0);assert.equal((await f.view(id)).wait,'sender_check');}assert.deepEqual(f.checkers.calls,['feedback']);
+  clock(Date.now()+MINUTE);assert.equal(await f.work(),0);assert.equal(await f.problem(),'feedback_lost');assert.equal((await f.view(id)).wait,'sender_not_ready');assert.equal(count(),1);
+  clock(Date.now()+HOUR);assert.equal(await f.work(),0);assert.equal(count(),2,'an hour later once more');assert.equal(await f.problem(),'feedback_waiting');
+  // AWS does not answer, or the call breaks off.
+  for(const answer of ['failed',new Error('broken')]){f.checkers=checkersOf();f.checkers.answers.feedback=answer;clock(Date.now()+2*HOUR);f.age({domain:0,ses:0,smtp:0});f.due(id);assert.equal(await f.work(),0);assert.equal(count(),1);assert.equal(await f.problem(),'feedback_unavailable');}
+  assert.equal(f.mails.length,1);
+}));
+
+test('a DNS value that was found once stays valid while the checks find it; one that is gone stops the email',run(async f=>{
+  const id=await sent(f),value=()=>f.row('SELECT challenge_hash h,challenge_expires_at e,verified_at v FROM platform_email_sender'),hash=value().h,record=async()=>plain(await f.senders.get()).dnsRecord;
+  const go=async()=>{f.again(id);f.age({ses:2*HOUR,smtp:2*HOUR,feedback:HOUR});f.checkers.calls.length=0;return await f.work();};
+  assert.equal((await record()).expiresAt,null,'no date on the panel once it was found');
+  // Three weeks with a check now and then, and a long break: the same value.
+  for(const days of [6,2,13]){clock(Date.now()+days*DAY);assert.equal(await f.problem(),'feedback');assert.equal(await go(),1,`${days} days later`);assert.ok(f.checkers.calls.includes('domain'));}
+  assert.equal(value().h,hash);
+  // A person's check works too.
+  clock(Date.now()+8*DAY);await f.senders.verify((await f.senders.get()).readiness.revision,async()=>({verified:true,error:''}));assert.equal((await f.senders.get()).readiness.ownership,'verified');
+  // Gone from DNS: the email stops, and the value has 7 days to come back.
+  clock(Date.now()+2*DAY);f.checkers.answers.domain={verified:false,error:'not_found'};assert.equal(await go(),0);assert.equal(await f.problem(),'domain_missing');const until=iso(Date.now()+7*DAY);assert.equal(value().e,until);assert.equal((await record()).expiresAt,until);
+  clock(Date.now()+DAY);assert.equal(await go(),0);assert.equal(value().e,until,'the week does not start again');
+  clock(Date.now()+DAY);f.checkers.answers.domain={verified:true,error:''};assert.equal(await go(),1);assert.equal(value().h,hash);
+  // Gone for a week: nothing is looked up any more, a person needs a new value.
+  clock(Date.now()+2*DAY);f.checkers.answers.domain={verified:false,error:'not_found'};assert.equal(await go(),0);clock(Date.now()+7*DAY);f.checkers.answers.domain={verified:true,error:''};
+  assert.equal(await go(),0);assert.deepEqual(f.checkers.calls,[]);assert.equal(await f.problem(),'domain_expired');await assert.rejects(async()=>f.senders.verify((await f.senders.get()).readiness.revision,async()=>({verified:true,error:''})),e=>e.status===409);
+  // A new value that was never found has its 7 days, as before.
+  await f.senders.renew((await f.senders.get()).readiness.revision);assert.notEqual(value().h,hash);assert.equal(value().e,iso(Date.now()+7*DAY));clock(Date.now()+7*DAY);
+  await assert.rejects(async()=>f.senders.verify((await f.senders.get()).readiness.revision,async()=>({verified:true,error:''})),e=>e.status===409);
+}));
+
+test('the check message is one signed request to the project\'s own topic; only AWS\'s error code is read',async()=>{
+  const input={region:'eu-west-1',topicArn:'arn:aws:sns:eu-west-1:123456789012:ryzevo-sales-qa',accessKeyId:'AKIAIOSFODNN7EXAMPLE',secretAccessKey:'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'};
+  // The example key of AWS's own documentation; the signature is the one the AWS SDK makes for the same request.
+  const request=snsRequest(input,new Date('2027-01-04T06:05:00Z'));assert.equal(request.url,'https://sns.eu-west-1.amazonaws.com/');assert.match(request.headers.authorization,/Signature=a2f117255a32f0c6745e9521cac79c554f916f22ba6240e253e5044e0b754f5b$/);
+  const body=new URLSearchParams(request.body);assert.equal(body.get('Action'),'Publish');assert.equal(body.get('TopicArn'),input.topicArn);assert.equal(body.get('Message'),FEEDBACK_CHECK_MESSAGE);
+  assert.throws(()=>snsRequest({...input,region:'us-east-1'}));assert.throws(()=>snsRequest({...input,region:'x.example/'}));
+  const saved=global.fetch,warn=console.warn,calls=[],logs=[];console.warn=(...parts)=>logs.push(parts.join(' '));
+  const answer=(status,text='')=>{global.fetch=async(url,init)=>{calls.push([url,init]);if(status===0)throw new Error('offline');return new Response(text,{status});};},error=code=>`<ErrorResponse><Error><Type>Sender</Type><Code>${code}</Code><Message>User: arn:aws:iam::123456789012:user/private is not authorized</Message></Error></ErrorResponse>`;
+  try{
+    for(const [status,text,result] of [[200,'<PublishResponse/>','sent'],[403,error('AuthorizationError'),'denied'],[403,error('InvalidClientTokenId'),'failed'],[404,error('NotFound'),'failed'],[500,'','failed'],[0,'','failed']]){answer(status,text);assert.equal(await publishFeedbackCheck(input),result,`${status} ${result}`);}
+  }finally{global.fetch=saved;console.warn=warn;}
+  assert.equal(calls.length,6,'one attempt each');assert.ok(calls.every(([url,init])=>url==='https://sns.eu-west-1.amazonaws.com/'&&init.method==='POST'&&init.redirect==='error'));
+  assert.equal(logs.length,4);assert.ok(!logs.join().match(/private|wJalr|AKIA|123456789012/));
+});
 
 test('a first email abroad waits for the opening there and renews only what ran out',run(async f=>{
   const id=await f.prospect('Zahn Berlin','https://zahn.example','Almanya'),item=await f.start(id,{anyTime:false});assert.equal(item.nextDueAt,'2026-12-30T08:00:00.000Z');assert.equal(f.mails.length,0);
@@ -100,8 +175,8 @@ test('a check that fails still stops the email, the panel says which one, and it
 test('what only a person can settle is never looked up again, and the panel names it',run(async f=>{
   const id=await sent(f),other=f.b.userId;
   const cases=[
-    ['feedback',()=>f.age({feedback:25*HOUR})],
-    ['domain_expired',()=>f.set('UPDATE platform_email_sender SET challenge_expires_at=?',iso(Date.now()-MINUTE))],
+    ['feedback_first',()=>f.set('UPDATE platform_email_ses SET feedback_observed_at=NULL')],
+    ['domain_expired',()=>f.set('UPDATE platform_email_sender SET verified_at=NULL,challenge_expires_at=?',iso(Date.now()-MINUTE))],
     ['domain_expired',()=>f.set("UPDATE platform_email_sender SET verified_at=NULL,challenge_hash=''")],
     ['domain_first',()=>f.set('UPDATE platform_email_sender SET verified_at=NULL,checked_at=NULL')],
     ['ses_first',()=>f.set('UPDATE platform_email_ses SET checked_at=NULL,proof_json=NULL')],
@@ -169,6 +244,9 @@ test('two workers at the same time: one renews, the other email waits a minute, 
   clock(Date.now()+MINUTE);assert.equal(await f.work(),1);assert.equal(f.mails.length,4);assert.deepEqual(f.checkers.calls,['domain','ses','smtp']);
   // Both at the very same moment.
   f.checkers=checkersOf();f.old();f.due(first);f.due(second);const both=await Promise.all([f.work(),f.work()]);assert.deepEqual([...f.checkers.calls].sort(),['domain','ses','smtp']);assert.ok(both[0]+both[1]>=1);assert.equal(f.mails.length,4+both[0]+both[1]);
+  // The check message too is published once.
+  f.checkers=checkersOf();f.age({domain:0,ses:0,smtp:0,feedback:25*HOUR});clock(Date.now()+MINUTE);f.again(first);f.due(second);assert.deepEqual(await Promise.all([f.work(),f.work()]),[0,0]);assert.deepEqual(f.checkers.calls,['feedback']);
+  await f.notified();clock(Date.now()+MINUTE);assert.equal(await f.work(),2);assert.deepEqual(f.checkers.calls,['feedback']);
 }));
 
 test('one worker call renews one project, a crash frees the claim after ten minutes, and changed settings are not tried in a loop',run(async f=>{
