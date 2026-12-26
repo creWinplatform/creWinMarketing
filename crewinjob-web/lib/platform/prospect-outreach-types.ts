@@ -1,5 +1,6 @@
 import type { OutreachIysState } from './iys-types';
 import type { OutreachDomainView } from './outreach-domain-types';
+import type { SenderProblem } from './sender-checks-types';
 // Sales assistant, part 3: reaching approved companies and following them through a simple sales pipeline. An email
 // sequence (a first email and at most two follow-ups) is written from the company's own site findings, approved by a
 // person and sent from the project's own verified sender; LinkedIn and WhatsApp messages are prepared for a person to
@@ -45,10 +46,11 @@ export const REPLY_CLASSES: Record<ReplyClass, { label: Pair; effect: Pair }> = 
 export type OutreachStep = { subject: string; body: string };
 export type OutreachState = 'draft' | 'active' | 'finished' | 'replied' | 'stopped' | 'bounced' | 'failed';
 export type OutreachStopReason = 'cancelled' | 'replied' | 'unsubscribed' | 'blocked' | 'bounced' | 'complained' | 'uncertain' | 'rejected' | 'stage' | 'removed' | 'handover';
-export type OutreachWait = null | 'switch_off' | 'sender_not_ready' | 'sales_domain' | 'privacy' | 'credits' | 'iys' | 'paused' | 'daily_limit' | 'window' | 'no_origin';
+export type OutreachWait = null | 'switch_off' | 'sender_not_ready' | 'sender_check' | 'sales_domain' | 'privacy' | 'credits' | 'iys' | 'paused' | 'daily_limit' | 'window' | 'no_origin';
 export const WAIT_LABELS: Record<Exclude<OutreachWait, null>, Pair> = {
   switch_off: ['Satış e-postası gönderimi bu sunucuda kapalı.', 'Sales email sending is off on this server.'],
-  sender_not_ready: ['Gönderen (SES) hazır değil: alan adı, DKIM ve geri bildirim doğrulanmalı.', 'The sender (SES) is not ready: domain, DKIM and feedback must be verified.'],
+  sender_not_ready: ['Gönderen hazır değil. Nedeni Satış e-postası ayarları’nda yazar.', 'The sender is not ready. The Sales email settings say why.'],
+  sender_check: ['Gönderenin kontrolleri yenileniyor; birazdan gider.', 'The sender’s checks are being renewed; it goes in a moment.'],
   sales_domain: ['Satış alan adının kontrolleri (DKIM, DMARC) henüz tamam değil.', 'The sales domain checks (DKIM, DMARC) are not complete yet.'],
   privacy: ['Kişi adresine yazmak için aydınlatma metni bağlantısı gerekli (Satış ayarları → Uyumluluk).', 'Writing to a person’s address needs the privacy notice link (Sales settings → Compliance).'],
   credits: ['Yönetimli gönderim krediniz bitti; kredi eklenince devam eder.', 'Your managed sending credits are used up; it continues when credits are added.'],
@@ -77,6 +79,8 @@ export type OutreachSettings = { fromName: string; signature: string; calendarUr
   privacyUrl: string; retentionMonths: number; weeklyGoal: number; orgWide: boolean; assignMode: 'manual' | 'round_robin' | 'by_sector'; assignRules: { sector: string; userId: string }[]; bookingUrl: string | null };
 export type OutreachReadiness = {
   switchOn: boolean; senderReady: boolean; domain: string | null; publicOrigin: boolean;
+  // The project's own sender: why it is not ready (null: it is), and whether it renews itself for a due email. Null when managed.
+  sender: { problem: SenderProblem | null; renews: boolean } | null;
   dmarc: { state: 'ok' | 'missing' | 'unknown'; checkedAt: string | null };
   iys: OutreachIysState;
   paused: { reason: 'bounces' | 'complaints' | 'sender_changed'; at: string } | null;

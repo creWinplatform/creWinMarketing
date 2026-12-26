@@ -275,6 +275,27 @@ async function resetDatabase() {
     if (!ready || companies.rows !== 1 || !companies.csv.includes('Devir Smoke GmbH;https://www.devir-smoke.example;DE;') || !contacts.csv.includes('Devir Smoke GmbH Team;;info@devir-smoke.example;') || refused !== 409 || left || !started) throw new Error('handover mismatch');
     return `1 company with 1 contact in the files, no touch while away (${refused}), 20,000 results in ${took} ms, back again`;
   });
+  await step('sales assistant: the own sender’s checks renewed once by two workers', async () => {
+    const { ProjectMarketingStore } = load('marketing-store.ts'), { EmailSenders } = load('email-sender.ts'), { ConnectionJobs } = load('connection-jobs.ts'), { SesProvider, sesSmtpPassword } = load('ses-provider.ts'), { senderStatus, renewSenderChecks } = load('sender-checks.ts');
+    const saved = Object.fromEntries(['PLATFORM_PUBLIC_ORIGIN', 'PLATFORM_EMAIL_PILOT_SEND_ENABLED'].map(key => [key, process.env[key]])); process.env.PLATFORM_PUBLIC_ORIGIN = 'https://ryzevo.example'; process.env.PLATFORM_EMAIL_PILOT_SEND_ENABLED = '1';
+    try {
+      const own = { subject: b.userId, organizationId: b.organizationId, projectId: b.projectId }, user = 'AKIA' + 'C'.repeat(16), secret = 'c'.repeat(40), region = 'eu-west-1', calls = [];
+      const proof = { identity: true, dkim: true, account: true, events: true, sandbox: true, mailFrom: 'provider_managed' };
+      const checkers = { domain: async () => { calls.push('domain'); return { verified: true, error: '' }; }, ses: async () => { calls.push('ses'); return proof; }, smtp: async () => { calls.push('smtp'); return { status: 'verified', message: 'smoke' }; } };
+      const connection = await new ProjectMarketingStore(db, own).saveConnection({ provider: 'email', integrationId: 'smoke-smtp', accountName: 'Smoke SES', accessToken: sesSmtpPassword(secret, region), smtp: { host: `email-smtp.${region}.amazonaws.com`, port: 587, user, fromEmail: 'hello@smoke-gonderen.example', fromName: 'Smoke' } }, KEY);
+      const senders = new EmailSenders(db, own, KEY), ses = new SesProvider(db, own, KEY); await senders.select({ connectionId: connection.id, maxRecipients: 1, expectedRevision: 0 });
+      await senders.verify((await senders.get()).readiness.revision, checkers.domain); await new ConnectionJobs(db, own).renewEmail(connection.id, KEY, checkers.smtp);
+      await ses.save({ accessKeyId: user, secretAccessKey: secret, configurationSet: 'smoke', topicArn: `arn:aws:sns:${region}:123456789012:smoke`, expectedRevision: 0 }); await ses.verify(1, checkers.ses);
+      const old = hours => new Date(Date.now() - hours * 3600000).toISOString(), where = [own.organizationId, own.projectId];
+      await db.prepare('UPDATE platform_email_sender SET verified_at=?,checked_at=? WHERE organization_id=? AND project_id=?').run(old(25), old(25), ...where);
+      await db.prepare('UPDATE platform_email_ses SET checked_at=?,feedback_observed_at=? WHERE organization_id=? AND project_id=?').run(old(2), old(1), ...where);
+      await db.prepare('UPDATE platform_connection_checks SET checked_at=? WHERE connection_id=?').run(old(2), connection.id);
+      const before = await senderStatus(db, own, KEY); calls.length = 0;
+      const results = await Promise.all([renewSenderChecks(db, own, KEY, checkers), renewSenderChecks(db, own, KEY, checkers)]), after = await senderStatus(db, own, KEY);
+      if (before.problem !== 'stale' || before.due.join() !== 'domain,ses,smtp' || [...calls].sort().join() !== 'domain,ses,smtp' || !results.includes('ready') || after.problem) throw new Error(`sender renewal mismatch: ${before.problem} ${before.due} | ${results} | ${calls} | ${after.problem}`);
+      return `${results.join(' and ')}, each check once`;
+    } finally { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  });
   await step('managed sales service: pilot, domain, approval, credits and a reply', async () => {
     const { ManagedOperator, ManagedSending, managedSender } = load('managed-sending.ts'), { receiveInboundReply, pruneInboundReplies } = load('outreach-inbound.ts');
     const { ProjectProspects } = load('prospects.ts'), { ProspectOutreach } = load('prospect-outreach.ts');

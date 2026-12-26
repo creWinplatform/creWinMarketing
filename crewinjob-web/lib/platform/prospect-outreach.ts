@@ -12,6 +12,7 @@ import { decryptCredentials, encryptCredentials, type StoredCredentials } from '
 import { normalizeSmtpConfiguration } from './email-configuration';
 import { blockEmail, emailAddress, emailIdentity, maskEmail, publicEmailOrigin } from './email-safety';
 import { emailSenderReadiness } from './email-sender';
+import { renewSenderChecks, senderStatus, type SenderCheckers } from './sender-checks';
 import { SesProvider } from './ses-provider';
 import { submitSmtpPilot, type PilotDelivery, type PilotMail } from './email-delivery';
 import { checkOutreachRecipient, projectOutreachIysState, queueIysConsent } from './iys';
@@ -59,9 +60,11 @@ type Prospect = { id: string; company: string; website: string; country: string;
 export type DmarcResolver = (name: string) => Promise<string[][]>;
 // anyTime: tests only, ignores business hours.
 // managed: the managed service's provider (undefined: the one the server configures; null: none).
-export type OutreachDeps = { deliver?: PilotDelivery; iys?: IysTransport; dmarc?: DmarcResolver; anyTime?: boolean; managed?: SendingProvider | null };
+export type OutreachDeps = { deliver?: PilotDelivery; iys?: IysTransport; dmarc?: DmarcResolver; anyTime?: boolean; managed?: SendingProvider | null;
+  // The lookups that renew the sender's checks, and how many projects this worker call may still renew (each can take half a minute).
+  checkers?: SenderCheckers; renewals?: { left: number } };
 
-const HOUR = 3600000, DAY = 24 * HOUR;
+const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 export const outreachSendEnabled = () => process.env.PLATFORM_PROSPECT_EMAIL_ENABLED === '1';
 const URLS = /https?:\/\/|www\.|\.(com|net|org|tr|io)\b\//i;
@@ -260,10 +263,10 @@ export class ProspectOutreach {
   }
   private async dailyLimit(now = Date.now()) { const managed = await managedSender(this.db, this.scope2(), this.deps.managed); return Math.min((await this.capacity(now)).limit, managed ? managed.dailyCap : Infinity); }
   async readiness(): Promise<OutreachReadiness> {
-    const ses = await new SesProvider(this.db, this.scope, this.key).state().catch(() => null), sender = await emailSenderReadiness(this.db, this.scope2()), row = await this.settingsRow(), now = Date.now(), capacity = await this.capacity(now);
+    const sender = await emailSenderReadiness(this.db, this.scope2()), row = await this.settingsRow(), now = Date.now(), capacity = await this.capacity(now);
     // A pilot of the managed service sends only through it (never from its own sender).
-    const managed = await managedSender(this.db, this.scope2(), this.deps.managed);
-    return { switchOn: outreachSendEnabled(), senderReady: managed ? managed.ready || managed.waiting === 'no_credits' : Boolean(ses?.ready), domain: managed ? managed.domain?.domain || null : sender.domain, publicOrigin: Boolean(publicEmailOrigin()),
+    const managed = await managedSender(this.db, this.scope2(), this.deps.managed), own = managed ? null : await senderStatus(this.db, this.scope, this.key);
+    return { switchOn: outreachSendEnabled(), senderReady: managed ? managed.ready || managed.waiting === 'no_credits' : !own!.problem, sender: own && { problem: own.problem, renews: own.due.length > 0 }, domain: managed ? managed.domain?.domain || null : sender.domain, publicOrigin: Boolean(publicEmailOrigin()),
       managed: managed ? { waiting: managed.waiting, balance: managed.balance } : null,
       dmarc: { state: row?.dmarc_state === 'ok' || row?.dmarc_state === 'missing' ? row.dmarc_state : 'unknown', checkedAt: row?.dmarc_checked_at || null },
       iys: await projectOutreachIysState(this.db, this.scope2()), paused: row?.paused_reason ? { reason: row.paused_reason as 'bounces' | 'complaints' | 'sender_changed', at: row.paused_at! } : null,
@@ -478,7 +481,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     const ready = await this.readiness();
     if (!ready.switchOn) throw new MarketingStoreError('Satış e-postası gönderimi bu sunucuda henüz açılmadı (PLATFORM_PROSPECT_EMAIL_ENABLED).', 503);
     if (ready.managed && ready.managed.waiting) throw new MarketingStoreError(`Yönetimli gönderim hazır değil: ${MANAGED_WAIT[ready.managed.waiting][0]}`, 409);
-    if (!ready.senderReady) throw new MarketingStoreError('Gönderen hazır değil: Proje ayarları → E-posta göndereni ve Amazon SES adımlarını tamamlayın.', 409);
+    if (!ready.senderReady) throw new MarketingStoreError('Gönderen şu an hazır değil. Nedeni ve yapmanız gereken, Satış e-postası ayarları’ndaki gönderen satırında yazar.', 409);
     if (!ready.publicOrigin) throw new MarketingStoreError('Ret bağlantısı için sunucunun genel adresi (PLATFORM_PUBLIC_ORIGIN) gerekli.', 503);
     if (ready.salesDomain && !ready.salesDomain.ready) throw new MarketingStoreError('Satış alan adının kontrolleri tamam değil: Satış ayarları → Satış alan adı → “Kontrol et”. Alan adını kaldırırsanız e-postalar ana alan adınızdan gider.', 409);
     if (ready.paused) throw new MarketingStoreError('Gönderim durduruldu (geri dönen veya şikâyet edilen e-posta ya da gönderen değişikliği). Bağlantı yöneticisi kontrol edip devam ettirmeli.', 409);
@@ -537,13 +540,22 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     const ready = await this.readiness();
     if (!ready.switchOn) return 'switch_off';
     if (!ready.publicOrigin) return 'no_origin';
-    if (!ready.senderReady) return 'sender_not_ready';
+    if (ready.managed && !ready.senderReady) return 'sender_not_ready';
     if (ready.managed?.waiting === 'no_credits') return 'credits';
     if (ready.salesDomain && !ready.salesDomain.ready) return 'sales_domain';
     if (ready.paused) return 'paused';
     if (!this.deps.anyTime && !inSendWindow(now, sendTimeZones(card?.country || '', (await this.project()).timezone))) return 'window';
     if (ready.sentToday >= ready.dailyLimit) return 'daily_limit';
-    return null;
+    // The project's own sender comes last: its checks are renewed only for an email that could otherwise go now.
+    return !ready.senderReady ? ready.sender?.renews ? 'sender_check' : 'sender_not_ready' : null;
+  }
+  // Renews the own sender's checks that ran out; null when the email may go.
+  private async renewSender(): Promise<OutreachWait> {
+    const turn = this.deps.renewals;
+    if (turn && turn.left <= 0) return 'sender_check';
+    const result = await renewSenderChecks(this.db, this.scope, this.key, this.deps.checkers).catch(error => { if (turn) turn.left--; console.warn('[ryzevo] sender checks not renewed yet:', error instanceof Error ? error.message : error); return 'busy' as const; });
+    if (turn && result !== 'busy') turn.left--;
+    return result === 'ready' ? null : result === 'busy' ? 'sender_check' : 'sender_not_ready';
   }
   // Sends the next due email of one sequence. Safe to call from the panel and the worker at the same time: the row is
   // leased, every check is repeated inside the submission reservation and a step can be submitted only once.
@@ -562,7 +574,7 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     const zones = sendTimeZones(card?.country || '', project.timezone);
     let reason = await this.waitFor(claimed, now);
     let email: string | null = null, contactUrl = '', person: { source: string } | null = null;
-    if (!reason) {
+    if (!reason || reason === 'sender_check') {
       const contact = await this.contactById(claimed.prospect_id, claimed.contact_id), site = card?.website || '';
       email = contact ? emailAddress(contact.value) : null; contactUrl = contact ? this.evidence(contact, site) : ''; person = contact?.person ? { source: contact.source } : null;
       if (!email || emailIdentity(this.scope2(), this.key, 'email', [email]) !== claimed.email_key) reason = 'removed';
@@ -571,13 +583,16 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
       else {
         const iys = await checkOutreachRecipient(this.db, this.scope2(), this.key, email, card?.country || '', contactUrl, claimed.approved_by || this.scope.subject, this.deps.iys || fetchTransport).catch(() => 'iys_stale' as const);
         if (iys === 'iys_rejected') reason = 'blocked'; else if (iys) reason = 'iys';
+        // Last, so that nothing is looked up for an email that would not go anyway.
+        else if (reason === 'sender_check') reason = await this.renewSender();
       }
     }
     if (reason && ['blocked', 'handover', 'stage', 'removed'].includes(reason)) {
       await this.db.transaction(async () => { await this.stop(claimed, reason as OutreachStopReason, 'stopped'); });
       return 'stopped';
     }
-    if (reason) { await release(reason as OutreachWait, reason === 'window' ? this.next(now, zones) : now + HOUR); return 'waiting'; }
+    // Counted from now, not from the start: a check that just failed may be repeated an hour after it ran.
+    if (reason) { await release(reason as OutreachWait, reason === 'window' ? this.next(now, zones) : Date.now() + (reason === 'sender_check' ? MINUTE : HOUR)); return 'waiting'; }
     // Build the email. A pilot of the managed service sends through its provider, from the domain assigned to it, with
     // a reply address of this sequence (so Ryzevo sees the reply and stops the follow-ups).
     const managed = await managedSender(this.db, this.scope2(), this.deps.managed);
@@ -826,7 +841,8 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
 
 // ---- Outside the panel ----
 // Worker: due emails of active sequences, a few per tick, as the person who approved them.
-export async function deliverDueOutreach(db: Db, key: string, deps: OutreachDeps = {}, limit = 5) {
+export async function deliverDueOutreach(db: Db, key: string, given: OutreachDeps = {}, limit = 5) {
+  const deps: OutreachDeps = { ...given, renewals: { left: 1 } };
   const rows = await db.prepare("SELECT id,organization_id,project_id,approved_by FROM platform_prospect_outreach WHERE state='active' AND next_due_at<=? AND (lease_until IS NULL OR lease_until<?) ORDER BY next_due_at LIMIT ?").all(new Date().toISOString(), new Date().toISOString(), limit) as { id: string; organization_id: string; project_id: string; approved_by: string | null }[];
   let sent = 0;
   for (const row of rows) {

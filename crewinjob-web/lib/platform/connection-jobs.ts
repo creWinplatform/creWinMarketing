@@ -114,6 +114,25 @@ export class ConnectionJobs {
     await this.db.prepare("UPDATE platform_jobs SET status='cancelled',lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=? AND status IN ('queued','running')").run(new Date().toISOString(), id);
     return publicJob(await this.job(id));
   }
+  // Repeats the SMTP access test for a sales email that is due (sender-checks.ts): the same test as run(), written to the
+  // same place, without a job in the project's list.
+  async renewEmail(connectionId: string, keyHex: string, verifyEmail = verifySmtpConnection) {
+    await this.authorize();
+    const connection = await this.connection(connectionId);
+    if (connection.provider !== 'email') throw new MarketingStoreError('Bu bağlantı için iş türü geçersiz.');
+    let result: Verification;
+    try {
+      const credentials = decryptCredentials<StoredCredentials>(connection.encrypted_credentials, keyHex, this.scope.organizationId, this.scope.projectId, connection.id);
+      result = credentials.smtp ? await verifyEmail(credentials.smtp, credentials.accessToken) : { status: 'unsupported', message: 'SMTP ayarları eksik. Sunucu, kullanıcı ve gönderen bilgilerini kaydedin.' };
+    } catch { result = { status: 'failed', message: 'SMTP erişimi doğrulanamadı. Sunucu, TLS, hesap bilgileri ve ağ izinlerini kontrol edin.' }; }
+    await this.db.transaction(async () => {
+      await this.authorize();
+      if (revision(await this.connection(connectionId)) !== revision(connection)) throw new MarketingStoreError('İş sırasında bağlantı veya proje erişimi değişti.', 409);
+      await this.db.prepare('INSERT INTO platform_connection_checks VALUES(?,?,?,?,?) ON CONFLICT(connection_id) DO UPDATE SET revision=excluded.revision,status=excluded.status,checked_at=excluded.checked_at,message=excluded.message').run(connection.id, revision(connection), result.status, new Date().toISOString(), result.message);
+      await this.db.prepare('INSERT INTO platform_audit(actor_id,organization_id,project_id,operation,created_at) VALUES(?,?,?,?,?)').run(this.scope.subject, this.scope.organizationId, this.scope.projectId, 'connection.renew', new Date().toISOString());
+    });
+    return result;
+  }
   async run(id: string, keyHex: string, verify = verifyGoogleConnection, refresh = refreshGoogleCredentials, verifyEmail = verifySmtpConnection, verifySocial = verifySocialConnection, readProduct:ProductPageLoader=readProductPage) {
     await this.authorize();
     const lease = randomUUID();

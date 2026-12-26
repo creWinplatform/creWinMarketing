@@ -9,6 +9,9 @@ import {decryptCredentials,encryptCredentials,type StoredCredentials} from './cr
 import {emailSenderReadiness} from './email-sender';
 import {publicEmailOrigin,bumpSafety} from './email-safety';
 import {emptySesProof,type SesProof,type SesSettings} from './ses-types';
+import {SENDER_CHECK_LIMITS} from './sender-checks-types';
+
+export const SES_CHECKS_PER_DAY=20;
 
 type SesRow={connection_id:string;binding_revision:string;revision:number;manager_id:string;region:string;configuration_set:string;topic_arn:string;encrypted_credentials:string;checked_at:string|null;proof_json:string|null;last_error:string;feedback_observed_at:string|null};
 export const sesRegion=(host:string)=>/^email-smtp\.([a-z]{2}-[a-z]+-\d)\.amazonaws\.com$/.exec(host)?.[1]||null;
@@ -38,7 +41,7 @@ export class SesProvider {
     const fresh=Boolean(row?.checked_at&&Date.now()-Date.parse(row.checked_at)<3600000&&Date.parse(row.checked_at)<=Date.now());
     const verified=Boolean(bound&&fresh&&proof?.identity&&proof.dkim&&proof.account&&proof.events&&proof.mailFrom!=='not_verified');
     const origin=publicEmailOrigin(),feedback=Boolean(row?.feedback_observed_at&&Date.now()-Date.parse(row.feedback_observed_at)<86400000),deploymentEnabled=process.env.PLATFORM_EMAIL_PILOT_SEND_ENABLED==='1';
-    return {configured:Boolean(row),revision:row?.revision||0,region:row?.region||null,configurationSet:row?.configuration_set||'',topicArn:row?.topic_arn||'',checkedAt:row?.checked_at||null,verified,proof,lastError:row?.last_error||'',feedbackObservedAt:bound?row?.feedback_observed_at||null:null,endpoint:origin&&sender.connectionId?`${origin}/api/platform/email-feedback/${sender.connectionId}`:null,deploymentEnabled,
+    return {configured:Boolean(row),revision:row?.revision||0,region:row?.region||null,configurationSet:row?.configuration_set||'',topicArn:row?.topic_arn||'',checkedAt:row?.checked_at||null,verified,proof,lastError:row?.last_error||'',feedbackObservedAt:bound?row?.feedback_observed_at||null:null,endpoint:origin&&sender.connectionId?`${origin}/api/platform/email-feedback/${sender.connectionId}`:null,deploymentEnabled,bound,feedbackFresh:feedback,
       ready:verified&&feedback&&deploymentEnabled&&Boolean(origin)&&sender.smtpReady&&sender.ownership==='verified'};
   }
   async get(){await this.authorize();return await this.state();}
@@ -62,13 +65,17 @@ export class SesProvider {
       await bumpSafety(this.db,this.scope);await this.audit('ses.configure');return await this.get();
     });
   }
-  async verify(expectedRevision:number,verify:SesVerifier=verifySes){
+  // background: repeated for a sales email that is due (sender-checks.ts). It leaves part of the daily limit to people, and
+  // only a new result makes campaign checks run again.
+  async verify(expectedRevision:number,verify:SesVerifier=verifySes,background=false){
     await this.authorize();const row=await this.row(),sender=await emailSenderReadiness(this.db,this.scope);if(!row||row.revision!==expectedRevision||row.binding_revision!==sender.bindingRevision||row.connection_id!==sender.connectionId)throw new MarketingStoreError('Güncel SES ayarları gerekli.',409);
-    const day=new Date().toISOString().slice(0,10);await this.db.transaction(async ()=>{const used=await this.db.prepare("SELECT count FROM platform_usage WHERE organization_id=? AND project_id=? AND period=? AND resource='ses_verify'").get(...this.args(),day) as {count:number}|undefined;if((used?.count||0)>=20)throw new MarketingStoreError('Günlük SES kontrol sınırına ulaşıldı.',429);await this.db.prepare("INSERT INTO platform_usage VALUES(?,?,?,'ses_verify',1) ON CONFLICT(organization_id,project_id,period,resource) DO UPDATE SET count=count+1").run(...this.args(),day);});
+    const day=new Date().toISOString().slice(0,10);await this.db.transaction(async ()=>{const used=await this.db.prepare("SELECT count FROM platform_usage WHERE organization_id=? AND project_id=? AND period=? AND resource='ses_verify'").get(...this.args(),day) as {count:number}|undefined;if((used?.count||0)>=SES_CHECKS_PER_DAY-(background?SENDER_CHECK_LIMITS.keepForPeople:0))throw new MarketingStoreError('Günlük SES kontrol sınırına ulaşıldı.',429);await this.db.prepare("INSERT INTO platform_usage VALUES(?,?,?,'ses_verify',1) ON CONFLICT(organization_id,project_id,period,resource) DO UPDATE SET count=count+1").run(...this.args(),day);});
     let proof=emptySesProof(),error='';try{proof=await verify({region:row.region,domain:sender.domain!,configurationSet:row.configuration_set,topicArn:row.topic_arn,...decryptCredentials<{accessKeyId:string;secretAccessKey:string}>(row.encrypted_credentials,this.key,...this.args(),'ses-provider')});}catch{error='provider_unavailable';}
     return await this.db.transaction(async ()=>{
       await this.authorize();const current=await this.row(),live=await emailSenderReadiness(this.db,this.scope);if(current?.revision!==row.revision||current.encrypted_credentials!==row.encrypted_credentials||live.bindingRevision!==sender.bindingRevision||live.connectionId!==sender.connectionId)throw new MarketingStoreError('Kontrol sırasında SES veya SMTP ayarları değişti.',409);
-      await this.db.prepare('UPDATE platform_email_ses SET proof_json=?,checked_at=?,last_error=? WHERE organization_id=? AND project_id=?').run(JSON.stringify(proof),new Date().toISOString(),error,...this.args());await bumpSafety(this.db,this.scope);await this.audit('ses.verify');return await this.get();
+      await this.db.prepare('UPDATE platform_email_ses SET proof_json=?,checked_at=?,last_error=? WHERE organization_id=? AND project_id=?').run(JSON.stringify(proof),new Date().toISOString(),error,...this.args());
+      if(!background||JSON.stringify(proof)!==row.proof_json||error!==row.last_error)await bumpSafety(this.db,this.scope);
+      await this.audit(background?'ses.renew':'ses.verify');return await this.get();
     });
   }
   private async audit(operation:string){await this.db.prepare('INSERT INTO platform_audit(actor_id,organization_id,project_id,operation,created_at) VALUES(?,?,?,?,?)').run(this.scope.subject,...this.args(),operation,new Date().toISOString());}

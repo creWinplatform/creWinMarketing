@@ -33,6 +33,8 @@ email send was performed in this development phase.
 - DNS ownership: an exact randomly generated TXT value was observed for the
   selected sender domain. The observation expires after 24 hours, or when the
   challenge expires earlier. It is not SPF evaluation or DKIM verification.
+  For a due sales email both checks renew themselves; see
+  [Amazon SES](SAAS-SES-DELIVERY.md#sales-emails-checks-that-renew-themselves).
 - Authentication: `authentication: not_verified` remains explicit. No provider
   identity API, SPF/DKIM alignment or DMARC evaluation was implemented here.
 - Delivery: not tested. `sendingEnabled` remains false even when ownership and

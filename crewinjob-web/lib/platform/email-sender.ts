@@ -10,6 +10,7 @@ import {normalizeSmtpConfiguration} from './email-configuration';
 import {emailAddress,emailIdentity,maskEmail,bumpSafety,type EmailScope} from './email-safety';
 import {checkSenderDomain,domainRecordName,senderDomain} from './email-domain';
 import {EMAIL_PILOT_LIMITS,type SenderReadiness,type SenderWorkspace,type PilotRecipientCounts} from './email-sender-types';
+import {SENDER_CHECK_LIMITS} from './sender-checks-types';
 
 type SenderRow={organization_id:string;project_id:string;connection_id:string;connection_revision:string;domain:string;masked_sender:string;max_recipients:number;revision:number;manager_id:string;challenge_hash:string;encrypted_challenge:string;challenge_expires_at:string;verified_at:string|null;checked_at:string|null;last_error:string};
 type Connection={id:string;account_name:string;active:number;provider:string;encrypted_credentials:string};
@@ -79,14 +80,18 @@ export class EmailSenders {
     const value=`ryzevo-verify=v1.${randomBytes(32).toString('base64url')}`,encrypted=encryptCredentials({value},this.key,...this.args(),'email-domain'),now=new Date().toISOString(),expires=new Date(Date.now()+EMAIL_PILOT_LIMITS.challengeDays*86400000).toISOString();
     await this.db.prepare(`INSERT INTO platform_email_sender VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,'',?) ON CONFLICT(organization_id,project_id) DO UPDATE SET connection_id=excluded.connection_id,connection_revision=excluded.connection_revision,domain=excluded.domain,masked_sender=excluded.masked_sender,max_recipients=excluded.max_recipients,revision=excluded.revision,manager_id=excluded.manager_id,challenge_hash=excluded.challenge_hash,encrypted_challenge=excluded.encrypted_challenge,challenge_expires_at=excluded.challenge_expires_at,verified_at=NULL,checked_at=NULL,last_error='',updated_at=excluded.updated_at`).run(...this.args(),connectionId,revision,info.domain,info.maskedSender,maximum,version,this.scope.subject,hash(value),encrypted,expires,now);await bumpSafety(this.db,this.scope);
   }
-  async verify(expectedRevision:number,check:typeof checkSenderDomain=checkSenderDomain){
-    await this.authorize();await this.consume('email_domain_check',EMAIL_PILOT_LIMITS.dnsChecksPerDay);const row=await this.current(expectedRevision),state=await emailSenderReadiness(this.db,this.scope);
+  // background: repeated for a sales email that is due (sender-checks.ts). It leaves part of the daily limit to people, and
+  // only a new result changes the revision and makes campaign checks run again.
+  async verify(expectedRevision:number,check:typeof checkSenderDomain=checkSenderDomain,background=false){
+    await this.authorize();await this.consume('email_domain_check',EMAIL_PILOT_LIMITS.dnsChecksPerDay-(background?SENDER_CHECK_LIMITS.keepForPeople:0));const row=await this.current(expectedRevision),state=await emailSenderReadiness(this.db,this.scope);
     if(!row||!['pending','expired','verified'].includes(state.ownership)||!row.challenge_hash||Date.parse(row.challenge_expires_at)<=Date.now())throw new MarketingStoreError('Geçerli DNS kaydı gerekli. Göndereni veya DNS değerini yenileyin.',409);
     const outcome=await check(row.domain,row.challenge_hash);
     return await this.db.transaction(async ()=>{
       await this.authorize();const latest=await this.current(expectedRevision),connection=await this.connection(row.connection_id);
       if(!latest||latest.challenge_hash!==row.challenge_hash||hash(connection.encrypted_credentials)!==row.connection_revision||Date.parse(row.challenge_expires_at)<=Date.now()||!await manager(this.db,this.scope,row.manager_id))throw new MarketingStoreError('Kontrol sırasında gönderen ayarları veya yetkisi değişti.',409);
-      const now=new Date().toISOString();await this.db.prepare('UPDATE platform_email_sender SET verified_at=?,checked_at=?,last_error=?,revision=revision+1,updated_at=? WHERE organization_id=? AND project_id=?').run(outcome.verified?now:null,now,outcome.error,now,...this.args());await bumpSafety(this.db,this.scope);await this.audit(outcome.verified?'sender.domain_verified':'sender.domain_failed');return await this.get();
+      const now=new Date().toISOString(),changed=!background||outcome.verified!==Boolean(row.verified_at)||outcome.error!==row.last_error;
+      await this.db.prepare('UPDATE platform_email_sender SET verified_at=?,checked_at=?,last_error=?,revision=revision+?,updated_at=? WHERE organization_id=? AND project_id=?').run(outcome.verified?now:null,now,outcome.error,changed?1:0,now,...this.args());if(changed)await bumpSafety(this.db,this.scope);
+      await this.audit(!outcome.verified?'sender.domain_failed':background?'sender.domain_renewed':'sender.domain_verified');return await this.get();
     });
   }
   async allow(input:{email:string;expectedRevision:number;acknowledged:boolean}){

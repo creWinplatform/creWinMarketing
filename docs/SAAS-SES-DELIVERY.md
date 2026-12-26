@@ -94,6 +94,49 @@ immediately before reserving the single SMTP attempt.
   timestamp, topic/account, random attempt, recipient HMAC and provider message ID
   are validated. Raw SNS bodies and SMTP responses are not persisted/returned.
 
+## Sales emails: checks that renew themselves
+
+A sales email often leaves long after a person last pressed a check: a follow-up
+days later, or a first email abroad that waits for the company's business hours.
+While such an approved email is due, the worker repeats the checks that ran out
+(`lib/platform/sender-checks.ts`). What the checks ask and how long they last did
+not change; pilots and campaigns still need the buttons.
+
+| Check | Lasts | Renewed for a due sales email |
+| --- | --- | --- |
+| Domain TXT record | 24 hours | yes, while the DNS value itself is valid (7 days) |
+| Amazon SES identity, DKIM, account, events | 1 hour | yes |
+| SMTP login | 1 hour | yes |
+| The DNS value | 7 days | no: a person renews it and changes the TXT record |
+| Signed SNS notification | 24 hours | not by a lookup; every signed notification of an email refreshes it, otherwise a person publishes `RyzevoFeedbackCheck` again |
+
+- **When.** Only for an approved email that is due and that nothing else holds
+  back: business hours, the daily limit, a pause, the sales domain, the recipient
+  and İYS are settled first. No email due means no lookup.
+- **What.** Only checks that already ran with the same settings, with the stored
+  credentials, as the person who set the sender up. After a changed connection,
+  changed SES settings or a lost right, the first check is a person's again.
+- **A failure stops the email.** The renewal stops at the first check that fails,
+  the email waits an hour, and a failed check is repeated at the earliest an hour
+  after it ran. The panel names the check and says what to do
+  (`SENDER_PROBLEMS` in `sender-checks-types.ts`).
+- **Limits.** The renewal uses at most 15 of the 20 daily checks of each kind
+  (`ses_verify`, `email_domain_check`); five stay for a person. One worker call
+  renews one project at most.
+- **Two workers.** A `platform_usage` row (period `started`, resource
+  `sender_renewal`) holds the second a renewal began. One UPDATE takes it; the
+  other worker's email waits a minute (`sender_check`). After an error the claim
+  stays for ten minutes, so the same error is not repeated in a loop.
+- **Campaign reviews stay valid.** A renewal with the same result changes neither
+  the sender's revision nor the email safety revision. A new result (DKIM went
+  off, say) does, as a check by hand always does.
+- **Audit.** `sender.domain_renewed`, `ses.renew` and `connection.renew`; a failed
+  domain check is `sender.domain_failed` as before.
+- Managed sending has its own checks and never uses this.
+
+Tests: `test/platform-sender-renewal.test.cjs` (stand-in lookups, no network) and a
+step in `scripts/mssql-smoke.cjs` with two renewals at once on SQL Server.
+
 ## Remaining live acceptance
 
 Choose one explicitly authorized test address. Inspect received content and

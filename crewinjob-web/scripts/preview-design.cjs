@@ -14,6 +14,8 @@ const { hssProfile } = require('../test/hss-pilot-fixture.cjs');
 const directory = mkdtempSync(path.join(tmpdir(), 'ryzevo-design-qa-'));
 const database = path.join(directory, 'fixture.sqlite');
 const db = openPlatformDatabase(database);
+// --own-sender[=ses_dkim|smtp_failed|domain_missing|domain_expired|feedback|ready] (with --prospects --sales).
+const ownSender=(process.argv.find(value=>/^--own-sender(=|$)/.test(value))||'').replace('--own-sender','stale').replace('stale=','');
 async function start() {
 const repo = new PlatformRepository(db);
 await repo.bootstrapLegacy('design-fixture-admin');
@@ -223,6 +225,22 @@ if(process.argv.includes('--prospects')){
     let made=await groups.save({name:'Online randevusu olmayan ortodonti klinikleri',reason:'Randevuları telefonla alıyorlar; online randevu ve hatırlatma doğrudan iş kazandırır.',keyword:'ortodonti kliniği',fit:78,signals:['online_booking','whatsapp']});
     made=await groups.save({name:'Bloğu olmayan diş klinikleri',reason:'Aramalarda görünürlükleri sınırlı; içerik ve yerel SEO ihtiyacı var.',keyword:'diş kliniği',fit:55,signals:['blog']});
     for(const id of [first,bagdat])await groups.assign({prospectId:id,segmentId:made.segments[0].id});
+    if(ownSender){
+    // The project sends from its own SES account instead of the managed service (--own-sender): stand-in checks that ran
+    // days ago by default, or the problem named after the =. The email switch stays off: nothing is sent.
+    const {ProjectMarketingStore}=load('marketing-store.ts'),{EmailSenders}=load('email-sender.ts'),{ConnectionJobs}=load('connection-jobs.ts'),{SesProvider,sesSmtpPassword}=load('ses-provider.ts');
+    const user='AKIA'+'Q'.repeat(16),secret='q'.repeat(40),ago=hours=>new Date(Date.now()-hours*3600000).toISOString(),is=state=>ownSender===state;
+    const connection=await new ProjectMarketingStore(db,scope).saveConnection({provider:'email',integrationId:'qa-ses',accountName:'QA Amazon SES · not real',accessToken:sesSmtpPassword(secret,'eu-west-1'),smtp:{host:'email-smtp.eu-west-1.amazonaws.com',port:587,user,fromEmail:'satis@ornekproje.example',fromName:'Örnek Proje'}},encryptionKey);
+    const senders=new EmailSenders(db,scope,encryptionKey),revision=async()=>(await senders.get()).readiness.revision,ses=new SesProvider(db,scope,encryptionKey);await senders.select({connectionId:connection.id,maxRecipients:1,expectedRevision:0});
+    await senders.verify(await revision(),async()=>({verified:true,error:''}));if(is('domain_missing'))await senders.verify(await revision(),async()=>({verified:false,error:'not_found'}));
+    await new ConnectionJobs(db,scope).renewEmail(connection.id,encryptionKey,async()=>({status:is('smtp_failed')?'failed':'verified',message:'QA'}));
+    await ses.save({accessKeyId:user,secretAccessKey:secret,configurationSet:'qa-sales',topicArn:'arn:aws:sns:eu-west-1:123456789012:qa-sales',expectedRevision:0});await ses.verify(1,async()=>({identity:true,dkim:!is('ses_dkim'),account:true,events:true,sandbox:false,mailFrom:'provider_managed'}));
+    db.prepare('UPDATE platform_email_ses SET feedback_observed_at=?').run(ago(is('feedback')?30:1));
+    if(is('stale')||is('domain_expired')){db.prepare('UPDATE platform_email_sender SET verified_at=?,checked_at=?').run(ago(50),ago(50));db.prepare('UPDATE platform_email_ses SET checked_at=?').run(ago(50));db.prepare('UPDATE platform_connection_checks SET checked_at=? WHERE connection_id=?').run(ago(50),connection.id);}
+    if(is('domain_expired'))db.prepare('UPDATE platform_email_sender SET challenge_expires_at=?').run(ago(3));
+    if(!is('stale')&&!is('ready'))db.prepare("UPDATE platform_prospect_outreach SET wait_reason='sender_not_ready' WHERE id=?").run(out);
+    console.log(`Sales QA: five approved companies; the project's own sender is "${ownSender}"; nothing is sent.`);
+    }else{
     // Managed sales service (schema 85) with the sandbox provider, which never transmits: the project is a pilot with
     // a domain set aside for it (waiting for the owner's approval), credits, and one reply that came back.
     process.env.PLATFORM_MANAGED_SENDING_ENABLED='1';process.env.PLATFORM_MANAGED_PROVIDER='sandbox';process.env.PLATFORM_MANAGED_PRICE_USD='0.04';
@@ -234,7 +252,7 @@ if(process.argv.includes('--prospects')){
     const managedDomain=(await operator.read()).domains.find(item=>item.domain==='ornekproje-mail.com').id;
     await operator.assignDomain({...project,domainId:managedDomain});await operator.checkDomain({domainId:managedDomain});await operator.grant({...project,amount:500,note:'QA'});
     await receiveInboundReply(db,encryptionKey,{to:[replyAddress(encryptionKey,out,'ornekproje-mail.com')],from:'info@bagdat-qa.example',subject:'Ynt: Bağdat Ortodonti için kısa bir not',text:'Merhaba, analizi inceledik. Gelecek hafta kısa bir görüşme yapabiliriz; fiyatlandırmanızı da paylaşır mısınız?',headers:{},messageId:'<qa-reply@bagdat-qa.example>'});
-    console.log('Sales QA: five approved companies (two abroad, one without a country), a draft, a sequence in progress, one waiting for business hours in the USA and two customer groups; nothing is sent.');}}
+    console.log('Sales QA: five approved companies (two abroad, one without a country), a draft, a sequence in progress, one waiting for business hours in the USA and two customer groups; nothing is sent.');}}}
 if(process.argv.includes('--experts')){
   // Expert requests QA (with --portfolio --agency): the fixture project is a listed partner with one new request from
   // Deniz Mobilya; a second disposable agency ("Mavi Stüdyo") is listed too and has delivered a file to the fixture.
@@ -519,7 +537,7 @@ Object.assign(process.env,{PLATFORM_X_CLIENT_ID:process.argv.includes('--x-publi
 // can be opened on the isolated server.
 const crewinQa=process.argv.includes('--crewin'),crewinQaPassword=crewinQa?randomBytes(12).toString('hex'):'';
 const development=process.argv.includes('--dev');
-const server = spawn(process.execPath,[require.resolve('next/dist/bin/next'),development?'dev':'start','--hostname',qaHost,'-p','31450'],{cwd:path.join(__dirname,'..'),windowsHide:true,stdio:'inherit',env:{...process.env,NEXT_DIST_DIR:development?'.next-design-qa':'.next-monolith-platform',PLATFORM_DATABASE_PROVIDER:'sqlite',PLATFORM_DATABASE_PATH:database,AUTH_SECRET:randomBytes(32).toString('hex'),PLATFORM_ENCRYPTION_KEY:encryptionKey,ADMIN_USERNAME:'design-fixture-admin',ADMIN_PASSWORD:crewinQa?crewinQaPassword:randomBytes(32).toString('hex'),PLATFORM_GEMINI_API_KEY:'',PLATFORM_EMAIL_PILOT_SEND_ENABLED:'0',PLATFORM_SOCIAL_PUBLISH_ENABLED:'0',PLATFORM_MOBILE_SEND_ENABLED:'0',PLATFORM_MOBILE_LINKS_ENABLED:'0',PLATFORM_LINKEDIN_CLIENT_ID:organizationQa?'qa-only-linkedin-app':'',PLATFORM_LINKEDIN_CLIENT_SECRET:organizationQa?'qa-only-not-real':'',PLATFORM_LINKEDIN_API_VERSION:organizationQa?'202609':'',PLATFORM_META_APP_ID:process.argv.includes('--instagram-publications')?'12345':'',PLATFORM_META_APP_SECRET:process.argv.includes('--instagram-publications')?'qa-only-not-real':'',PLATFORM_META_GRAPH_VERSION:'v25.0',PLATFORM_META_REDIRECT_URI:'http://127.0.0.1:31450/api/platform/meta/callback',PLATFORM_PUBLIC_ORIGIN:'',PLATFORM_PAYTR_SANDBOX_ENABLED:'0',PLATFORM_PAYTR_MERCHANT_ID:'',PLATFORM_PAYTR_MERCHANT_KEY:'',PLATFORM_PAYTR_MERCHANT_SALT:'',PLATFORM_PAYTR_TEST_CATALOG:'[]',...liveBillingEnv}});
+const server = spawn(process.execPath,[require.resolve('next/dist/bin/next'),development?'dev':'start','--hostname',qaHost,'-p','31450'],{cwd:path.join(__dirname,'..'),windowsHide:true,stdio:'inherit',env:{...process.env,NEXT_DIST_DIR:development?'.next-design-qa':'.next-monolith-platform',PLATFORM_DATABASE_PROVIDER:'sqlite',PLATFORM_DATABASE_PATH:database,AUTH_SECRET:randomBytes(32).toString('hex'),PLATFORM_ENCRYPTION_KEY:encryptionKey,ADMIN_USERNAME:'design-fixture-admin',ADMIN_PASSWORD:crewinQa?crewinQaPassword:randomBytes(32).toString('hex'),PLATFORM_GEMINI_API_KEY:'',PLATFORM_EMAIL_PILOT_SEND_ENABLED:ownSender?'1':'0',PLATFORM_SOCIAL_PUBLISH_ENABLED:'0',PLATFORM_MOBILE_SEND_ENABLED:'0',PLATFORM_MOBILE_LINKS_ENABLED:'0',PLATFORM_LINKEDIN_CLIENT_ID:organizationQa?'qa-only-linkedin-app':'',PLATFORM_LINKEDIN_CLIENT_SECRET:organizationQa?'qa-only-not-real':'',PLATFORM_LINKEDIN_API_VERSION:organizationQa?'202609':'',PLATFORM_META_APP_ID:process.argv.includes('--instagram-publications')?'12345':'',PLATFORM_META_APP_SECRET:process.argv.includes('--instagram-publications')?'qa-only-not-real':'',PLATFORM_META_GRAPH_VERSION:'v25.0',PLATFORM_META_REDIRECT_URI:'http://127.0.0.1:31450/api/platform/meta/callback',PLATFORM_PUBLIC_ORIGIN:ownSender?'https://ryzevo.example':'',PLATFORM_PAYTR_SANDBOX_ENABLED:'0',PLATFORM_PAYTR_MERCHANT_ID:'',PLATFORM_PAYTR_MERCHANT_KEY:'',PLATFORM_PAYTR_MERCHANT_SALT:'',PLATFORM_PAYTR_TEST_CATALOG:'[]',...liveBillingEnv}});
 console.log(`Isolated QA: http://${qaHost}:31450/login | design-fixture / design-fixture-only-123`);
 if(crewinQa)console.log(`Crewin QA: design-fixture-admin / ${crewinQaPassword} opens the Crewin workspace (a new throwaway password each start; its legacy tabs still read the configured Crewin backend; Ryzevo records go to this isolated database).`);
 process.on('SIGINT',async ()=>{await selectionPortal?.close();server.kill();});

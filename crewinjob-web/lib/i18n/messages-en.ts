@@ -1822,7 +1822,7 @@ export const MESSAGES_EN: Record<string, string> = {
   "Firma adreslerine yazmak için İYS ayarlarında tacir istisnasını açın: Proje ayarları → Gönderim izinleri (İYS).": "To write to company addresses, turn on the merchant exemption in the IYS settings: Project settings → Sending consents (IYS).",
   "Geçersiz satış aşaması.": "Invalid sales stage.",
   "Gönderen adında adres veya telefon olmamalı.": "The sender name must not contain an address or a phone number.",
-  "Gönderen hazır değil: Proje ayarları → E-posta göndereni ve Amazon SES adımlarını tamamlayın.": "The sender is not ready: finish Project settings → Email sender and the Amazon SES steps.",
+  "Gönderen şu an hazır değil. Nedeni ve yapmanız gereken, Satış e-postası ayarları’ndaki gönderen satırında yazar.": "The sender is not ready right now. The sender line in the Sales email settings says why and what to do.",
   "Gönderim, geri dönen veya şikâyet edilen e-postalar yüzünden durduruldu. Bağlantı yöneticisi kontrol edip devam ettirmeli.": "Sending was paused because of bounced or reported emails. A connection manager must check and resume it.",
   "Gönderimi onaylamak için metinleri okuduğunuzu ve alıcının bir firma adresi olduğunu onaylayın.": "To approve the sending, confirm that you read the texts and that the recipient is a company address.",
   "İlk e-posta en çok {0} kelime olmalı, mini analiz bağlantısı için {{analiz}} ifadesini bir kez içermeli; adres, telefon, bağlantı, yüzde veya garanti içermemeli.": "The first email must be at most {0} words and contain the {{analiz}} token once for the mini analysis link; no addresses, phone numbers, links, percentages or warranties.",
