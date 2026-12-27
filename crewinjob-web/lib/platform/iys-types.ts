@@ -13,7 +13,9 @@ export type IysAnyChannel = typeof IYS_ALL_CHANNELS[number];
 export type IysStatus = 'ONAY' | 'RET';
 export type IysScope = 'tr' | 'none' | null;
 // BIREYSEL: individuals (prior consent needed). TACIR: merchants and tradespeople, who need no prior consent but can
-// reject through İYS; used only when the project turns the merchant exemption on.
+// reject through İYS; used only when the project turns the merchant exemption on. Their addresses must be in İYS before
+// the first message (Regulation on commercial electronic messages, Art. 6/6). İYS keeps the two types apart: one address
+// can have a record of each.
 export type IysRecipientType = 'BIREYSEL' | 'TACIR';
 export type IysEnvironment = 'production' | 'sandbox';
 // How the consent was obtained, in İYS's own source codes.
@@ -24,19 +26,21 @@ export const IYS_SOURCE_LABELS: Record<IysSource, [string, string]> = {
   HS_MOBIL: ['Mobil uygulama', 'Mobile app'], HS_SOSYAL_MEDYA: ['Sosyal medya', 'Social media'], HS_FIZIKSEL_ORTAM: ['Mağaza / yüz yüze', 'In store / in person'],
   HS_ISLAK_IMZA: ['Islak imzalı form', 'Signed paper form'], HS_CAGRI_MERKEZI: ['Çağrı merkezi', 'Call centre'], HS_ETKINLIK: ['Etkinlik', 'Event'],
 };
-export type IysGateReason = 'iys_scope_missing' | 'iys_not_connected' | 'iys_no_consent' | 'iys_rejected' | 'iys_stale';
+export type IysGateReason = 'iys_scope_missing' | 'iys_not_connected' | 'iys_no_consent' | 'iys_rejected' | 'iys_stale' | 'iys_unregistered';
 export const IYS_REASON_LABELS: Record<IysGateReason, [string, string]> = {
   iys_scope_missing: ['İYS beyanı yapılmadı', 'No IYS declaration yet'],
   iys_not_connected: ['İYS bağlı değil', 'IYS is not connected'],
   iys_no_consent: ['İYS onayı yok', 'No consent in IYS'],
   iys_rejected: ['Alıcı İYS’de ret verdi', 'The recipient rejected in IYS'],
   iys_stale: ['İYS durumu 24 saatten eski', 'IYS status is older than 24 hours'],
+  iys_unregistered: ['Tacir alıcının adresi İYS’de kayıtlı değil', 'The merchant’s address is not registered in IYS'],
 };
 export const IYS_LIMITS = { uploadBusinessDays: 3, freshHours: 24, pullMinutes: 30, attempts: 3, queryBatch: 50, outbox: 20000, perTick: 10, merchants: 2000, merchantsPerRequest: 100 } as const;
 // Sales emails (outreachIysState in iys.ts). abroad: every company is abroad, so İYS does not apply. declared_none: the
 // project declared that it sends nothing to recipients in Türkiye, but the company is there (or its country is unknown).
 export type OutreachIysState = 'not_required' | 'abroad' | 'ready' | 'needs_exemption' | 'not_connected' | 'scope_missing' | 'declared_none';
-export type IysMerchantView = { channel: IysChannel; key: string; masked: string; evidence: string; checkedAt: string | null; createdAt: string };
+// status: what İYS holds for the merchant (ONAY: registered, no rejection); null when it has no record or was not asked.
+export type IysMerchantView = { channel: IysChannel; key: string; masked: string; evidence: string; checkedAt: string | null; status: IysStatus | null; createdAt: string };
 export type IysOutboxItem = { id: string; channel: IysAnyChannel; status: IysStatus; masked: string; dueAt: string; state: 'queued' | 'sent' | 'failed'; error: string | null };
 export type IysView = {
   scope: IysScope; declaredAt: string | null; declaredBy: string | null; canManage: boolean;

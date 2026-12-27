@@ -507,7 +507,8 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
     const iys = await checkOutreachRecipient(this.db, this.scope2(), this.key, email, prospect.country || '', this.evidence(contact!, prospect.website), this.scope.subject, this.deps.iys || fetchTransport);
     if (iys === 'declared_none') throw new MarketingStoreError('Bu firma Türkiye’de veya ülkesi yazılmamış; proje ise Türkiye’deki alıcılara ticari ileti göndermediğini beyan etmiş. Yurt dışındaysa firmanın ülkesini “Düzenle” ile yazın; Türkiye’deyse beyanı güncelleyin: Proje ayarları → Gönderim izinleri (İYS).', 409);
     if (iys === 'needs_exemption') throw new MarketingStoreError('Firma adreslerine yazmak için İYS ayarlarında tacir istisnasını açın: Proje ayarları → Gönderim izinleri (İYS).', 409);
-    if (iys && iys !== 'iys_stale') throw new MarketingStoreError(iys === 'iys_rejected' ? 'Alıcı İYS’de ret vermiş; ona e-posta gönderilmez.' : 'Canlı gönderimden önce İYS beyanını yapın ve bağlantıyı kurun: Proje ayarları → Gönderim izinleri (İYS).', 409);
+    // A company İYS has no record of yet is registered when its first email goes (deliver), not for an approval alone.
+    if (iys && iys !== 'iys_stale' && iys !== 'iys_unregistered') throw new MarketingStoreError(iys === 'iys_rejected' ? 'Alıcı İYS’de ret vermiş; ona e-posta gönderilmez.' : 'Canlı gönderimden önce İYS beyanını yapın ve bağlantıyı kurun: Proje ayarları → Gönderim izinleri (İYS).', 409);
     const steps = readSteps(JSON.parse(row.steps_json), true, LIMITS.followUps);
     // The link to the company's mini analysis, made now and kept encrypted until the email goes out.
     const link = (await new ProspectFinder(this.db, this.scope).createReport({ id: prospect.id, language: row.language }, origin)).url;
@@ -594,10 +595,15 @@ Return JSON only: {"subject":"...","body":"...","followUps":[${Array.from({ leng
       // A person's work address: the privacy notice must be reachable from the email (KVKK: notice at first contact).
       else if (person && !(await this.settings()).privacyUrl) reason = 'privacy';
       else {
-        const iys = await checkOutreachRecipient(this.db, this.scope2(), this.key, email, card?.country || '', contactUrl, claimed.approved_by || this.scope.subject, this.deps.iys || fetchTransport).catch(() => 'iys_stale' as const);
-        if (iys === 'iys_rejected') reason = 'blocked'; else if (iys) reason = 'iys';
-        // Last, so that nothing is looked up for an email that would not go anyway.
-        else if (reason === 'sender_check') reason = await this.renewSender();
+        const to = email, check = async (register: boolean) => await checkOutreachRecipient(this.db, this.scope2(), this.key, to, card?.country || '', contactUrl, claimed.approved_by || this.scope.subject, this.deps.iys || fetchTransport, register).catch(() => 'iys_stale' as const);
+        let iys = await check(!reason);
+        // The sender's checks come after İYS, so that nothing is looked up for an email that would not go anyway; a
+        // company new to İYS is registered last, only for an email that goes now.
+        if (reason === 'sender_check' && (!iys || iys === 'iys_unregistered')) {
+          reason = await this.renewSender();
+          if (reason) iys = null; else if (iys) iys = await check(true);
+        }
+        if (iys) reason = iys === 'iys_rejected' ? 'blocked' : iys === 'iys_unregistered' ? 'iys_register' : 'iys';
       }
     }
     if (reason && ['blocked', 'handover', 'stage', 'removed'].includes(reason)) {

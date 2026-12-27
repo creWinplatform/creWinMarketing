@@ -33,11 +33,33 @@ const connection = async (db: Db, scope: Scope) => {
 const merchant = async (db: Db, scope: Scope, channel: IysAnyChannel, id: string) => (await settings(db, scope))?.merchant_exemption
   ? await db.prepare('SELECT checked_at FROM platform_iys_merchants WHERE organization_id=? AND project_id=? AND channel=? AND recipient_key=?').get(...args(scope), channel, id) as { checked_at: string | null } | undefined : undefined;
 const credentials = async (db: Db, scope: Scope, key: string) => { const row = await connection(db, scope); return row ? decryptCredentials<IysCredentials>(row.encrypted_credentials, key, ...args(scope), row.id) : null; };
-// Stores what İYS reported (or accepted) for one recipient and channel.
-async function remember(db: Db, scope: Scope, key: string, channel: IysAnyChannel, recipient: string, status: IysStatus, origin: 'query' | 'pull' | 'upload', consentDate: string | null, source: string | null) {
+// Stores what İYS reported (or accepted) for one recipient and channel. An ONAY counts only for the kind of recipient the
+// project treats the address as: a merchant's registration is no consent of an individual, nor the other way round. A
+// rejection counts for both.
+async function remember(db: Db, scope: Scope, key: string, channel: IysAnyChannel, recipient: string, status: IysStatus, origin: 'query' | 'pull' | 'upload', consentDate: string | null, source: string | null, type: IysRecipientType) {
   const id = recipientKey(scope, key, channel, recipient), now = new Date().toISOString();
+  if (status === 'ONAY' && type !== (await merchant(db, scope, channel, id) ? 'TACIR' : 'BIREYSEL')) return;
   await db.prepare(`INSERT INTO platform_iys_recipients VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(organization_id,project_id,channel,recipient_key) DO UPDATE SET encrypted_recipient=excluded.encrypted_recipient,status=excluded.status,
     consent_date=excluded.consent_date,source=excluded.source,origin=excluded.origin,checked_at=excluded.checked_at`).run(...args(scope), channel, id, encryptCredentials({ recipient }, key, ...args(scope), `iys-recipient:${channel}:${id}`), status, consentDate, source, origin, now);
+}
+// Asks İYS about one merchant and, with `register`, puts an address İYS has no record of in the register: that must
+// happen before the first message, although no consent is needed (Regulation Art. 6/6). Only after İYS itself said
+// "no record", and never for an address that opted out here.
+async function checkMerchant(db: Db, scope: Scope, key: string, client: IysClient, channel: IysChannel, value: string, register: boolean): Promise<{ status: IysStatus | null; registered: boolean }> {
+  const id = recipientKey(scope, key, channel, value), found = await client.status(value, channel, 'TACIR');
+  await db.prepare('UPDATE platform_iys_merchants SET checked_at=? WHERE organization_id=? AND project_id=? AND channel=? AND recipient_key=?').run(new Date().toISOString(), ...args(scope), channel, id);
+  if (found) { await remember(db, scope, key, channel, value, found.status, 'query', found.consentDate, found.source, 'TACIR'); return { status: found.status, registered: false }; }
+  const local = async () => (await db.prepare('SELECT status FROM platform_iys_recipients WHERE organization_id=? AND project_id=? AND channel=? AND recipient_key=?').get(...args(scope), channel, id) as { status: IysStatus } | undefined)?.status;
+  await db.prepare("DELETE FROM platform_iys_recipients WHERE organization_id=? AND project_id=? AND channel=? AND recipient_key=? AND status='ONAY'").run(...args(scope), channel, id);
+  if (await local() === 'RET') return { status: 'RET', registered: false };
+  if (!register) return { status: null, registered: false };
+  // No source and no date: İYS asks for them only when a consent was given, and here none was.
+  await client.addConsent({ recipient: value, type: channel, status: 'ONAY', recipientType: 'TACIR' });
+  await audit(db, 'iys', scope, 'iys.merchant.register');
+  // An opt-out that arrived in the meantime stays; its report to İYS is already queued.
+  if (await local() === 'RET') return { status: 'RET', registered: true };
+  await remember(db, scope, key, channel, value, 'ONAY', 'upload', null, null, 'TACIR');
+  return { status: 'ONAY', registered: true };
 }
 
 export const iysScope = async (db: Db, scope: Scope): Promise<IysScope> => !iysEnabled() ? 'none' : (await settings(db, scope))?.scope || null;
@@ -53,9 +75,10 @@ export async function iysGate(db: Db, scope: Scope, channel: IysChannel, key: st
   // A status is current when it was checked in the last 24 hours, or İYS's change feed was read successfully since.
   const recent = (at: string | null | undefined) => Boolean(at) && Date.now() - Date.parse(at!) < LIMITS.freshHours * HOUR;
   const feed = row.pull_state === 'ok' && recent(row.pulled_at);
-  // A merchant needs no consent, only a rejection check: checked once, and current like any status.
+  // A merchant needs no consent, but must be in İYS's register and not have rejected there: checked once, and current
+  // like any status.
   const trader = await merchant(db, scope, channel, key);
-  if (trader) return trader.checked_at && (recent(trader.checked_at) || recent(status?.checked_at) || feed) ? null : 'iys_stale';
+  if (trader) return !trader.checked_at || !recent(trader.checked_at) && !recent(status?.checked_at) && !feed ? 'iys_stale' : status ? null : 'iys_unregistered';
   if (!status) return 'iys_no_consent';
   return recent(status.checked_at) || feed ? null : 'iys_stale';
 }
@@ -101,7 +124,7 @@ export async function queueIysConsent(db: Db, scope: Scope, key: string, input: 
       input.status, input.source && (IYS_SOURCES as readonly string[]).includes(input.source) ? input.source : 'HS_WEB', new Date(input.consentDate).toISOString(), due,
       value ? 'queued' : 'failed', value ? null : 'Alıcı adresi bulunamadı; bu kaydı İYS’ye elle bildirin.', input.actor, now.toISOString(), now.toISOString(), type);
   // An opt-out stops sending at once; İYS is told within the deadline.
-  if (input.status === 'RET' && value) await remember(db, scope, key, input.channel, value, 'RET', 'upload', new Date(input.consentDate).toISOString(), null);
+  if (input.status === 'RET' && value) await remember(db, scope, key, input.channel, value, 'RET', 'upload', new Date(input.consentDate).toISOString(), null, type);
   return 'queued' as const;
 }
 
@@ -127,8 +150,8 @@ export class ProjectIys {
     const user = async (id: string | null | undefined) => id ? (await this.db.prepare('SELECT username FROM platform_users WHERE id=?').get(id) as { username: string } | undefined)?.username || null : null, declarer = await user(row?.declared_by);
     const listed = await this.can('connections.manage') || await this.can('recipients.manage');
     const merchants = { enabled: Boolean(row?.merchant_exemption), by: await user(row?.merchant_by), at: row?.merchant_at || null, total: (await this.db.prepare('SELECT COUNT(*) n FROM platform_iys_merchants WHERE organization_id=? AND project_id=?').get(...args(this.scope)) as { n: number }).n,
-      list: listed ? (await this.db.prepare('SELECT channel,recipient_key,masked,evidence,checked_at,created_at FROM platform_iys_merchants WHERE organization_id=? AND project_id=? ORDER BY created_at DESC LIMIT 200').all(...args(this.scope)) as { channel: IysChannel; recipient_key: string; masked: string; evidence: string; checked_at: string | null; created_at: string }[])
-        .map(item => ({ channel: item.channel, key: item.recipient_key, masked: item.masked, evidence: item.evidence, checkedAt: item.checked_at, createdAt: item.created_at })) : [] };
+      list: listed ? (await this.db.prepare('SELECT m.channel,m.recipient_key,m.masked,m.evidence,m.checked_at,m.created_at,r.status FROM platform_iys_merchants m LEFT JOIN platform_iys_recipients r ON r.organization_id=m.organization_id AND r.project_id=m.project_id AND r.channel=m.channel AND r.recipient_key=m.recipient_key WHERE m.organization_id=? AND m.project_id=? ORDER BY m.created_at DESC LIMIT 200').all(...args(this.scope)) as { channel: IysChannel; recipient_key: string; masked: string; evidence: string; checked_at: string | null; created_at: string; status: IysStatus | null }[])
+        .map(item => ({ channel: item.channel, key: item.recipient_key, masked: item.masked, evidence: item.evidence, checkedAt: item.checked_at, status: item.status === 'RET' || item.checked_at ? item.status || null : null, createdAt: item.created_at })) : [] };
     return { scope: (row?.scope || null) as IysScope, declaredAt: row?.declared_at || null, declaredBy: declarer, canManage, merchants,
       connection: live ? { environment: value?.environment || 'production', iysCode: value ? value.iysCode : '', brandCode: value ? value.brandCode : '', connectedAt: live.updated_at } : null,
       pull: { state: row?.pull_state || 'idle', at: row?.pulled_at || null, error: row?.pull_error || null },
@@ -143,12 +166,15 @@ export class ProjectIys {
     return await this.view();
   }
   // The merchant (tacir/esnaf) exemption: merchants need no prior consent but may reject through İYS. Turning it on is the
-  // project's own statement, kept with who made it; turning it off sends to marked merchants only with a consent again.
+  // project's own statement, kept with who made it; turning it off sends to marked merchants only with a consent again
+  // (their registrations are forgotten here: they are no consent).
   async setMerchantExemption(raw: Record<string, unknown>) {
     await this.authorize(true);
     if (typeof raw.enabled !== 'boolean' || raw.enabled && raw.acknowledged !== true) throw new MarketingStoreError('Tacir istisnası için açık onay gerekli.');
     const now = new Date().toISOString();
-    await this.db.transaction(async () => { await this.ensure(now); await this.db.prepare('UPDATE platform_iys_settings SET merchant_exemption=?,merchant_by=?,merchant_at=?,updated_at=? WHERE organization_id=? AND project_id=?').run(raw.enabled ? 1 : 0, this.scope.subject, now, now, ...args(this.scope)); await audit(this.db, this.scope.subject, this.scope, raw.enabled ? 'iys.merchant.on' : 'iys.merchant.off'); });
+    await this.db.transaction(async () => { await this.ensure(now); await this.db.prepare('UPDATE platform_iys_settings SET merchant_exemption=?,merchant_by=?,merchant_at=?,updated_at=? WHERE organization_id=? AND project_id=?').run(raw.enabled ? 1 : 0, this.scope.subject, now, now, ...args(this.scope));
+      if (!raw.enabled) await this.db.prepare("DELETE FROM platform_iys_recipients WHERE organization_id=? AND project_id=? AND status='ONAY' AND EXISTS (SELECT 1 FROM platform_iys_merchants m WHERE m.organization_id=platform_iys_recipients.organization_id AND m.project_id=platform_iys_recipients.project_id AND m.channel=platform_iys_recipients.channel AND m.recipient_key=platform_iys_recipients.recipient_key)").run(...args(this.scope));
+      await audit(this.db, this.scope.subject, this.scope, raw.enabled ? 'iys.merchant.on' : 'iys.merchant.off'); });
     return await this.view();
   }
   // Marks email addresses or phone numbers as merchants, with the team's evidence (trade name, tax number note).
@@ -178,6 +204,7 @@ export class ProjectIys {
     await this.authorize(); if (!await this.can('connections.manage') && !await this.can('recipients.manage')) throw new MarketingStoreError('Tacir alıcıları yalnız alıcı veya bağlantı yöneticileri değiştirebilir.', 403);
     const changed = (await this.db.prepare('DELETE FROM platform_iys_merchants WHERE organization_id=? AND project_id=? AND channel=? AND recipient_key=?').run(...args(this.scope), raw.channel, raw.key)).changes;
     if (!changed) throw new MarketingStoreError('Tacir alıcı bulunamadı.', 404);
+    await this.db.prepare("DELETE FROM platform_iys_recipients WHERE organization_id=? AND project_id=? AND channel=? AND recipient_key=? AND status='ONAY'").run(...args(this.scope), raw.channel, raw.key);
     await audit(this.db, this.scope.subject, this.scope, 'iys.merchant.remove');
     return await this.view();
   }
@@ -189,12 +216,17 @@ export class ProjectIys {
     if (!input.username || !input.password || input.password.length > 500 || !/^\d{3,20}$/.test(input.iysCode) || !/^\d{3,20}$/.test(input.brandCode)) throw new MarketingStoreError('İYS kullanıcı adı, şifre, İYS kodu ve marka kodu (yalnız rakam) gerekli.');
     try { const client = new IysClient(input, this.transport); await client.login(); await client.verify(); }
     catch (error) { throw new MarketingStoreError(error instanceof IysError ? error.message : 'İYS bağlantısı doğrulanamadı.', error instanceof IysError && error.code === 'unavailable' ? 502 : 409); }
-    const now = new Date().toISOString(), id = `iysconn_${randomUUID()}`;
+    const now = new Date().toISOString(), integration = `${input.iysCode}:${input.brandCode}`;
     await this.db.transaction(async () => {
       await this.authorize(true); await this.ensure(now); const old = await connection(this.db, this.scope);
-      if (old) await this.db.prepare("UPDATE platform_connections SET active=0,encrypted_credentials='',updated_at=? WHERE id=?").run(now, old.id);
-      await this.db.prepare("INSERT INTO platform_connections(id,organization_id,project_id,provider,integration_id,account_name,encrypted_credentials,active,updated_at) VALUES(?,?,?,'iys',?,?,?,1,?)").run(id, ...args(this.scope), `${input.iysCode}:${input.brandCode}`, `İYS ${input.brandCode}`, encryptCredentials(input, this.key, ...args(this.scope), id), now);
+      // The same brand again (a new password, after a disconnect, or from the sandbox to the live account) keeps its row:
+      // a project has one connection per brand.
+      const known = await this.db.prepare("SELECT id FROM platform_connections WHERE organization_id=? AND project_id=? AND provider='iys' AND integration_id=?").get(...args(this.scope), integration) as { id: string } | undefined, id = known?.id || `iysconn_${randomUUID()}`;
+      if (old && old.id !== id) await this.db.prepare("UPDATE platform_connections SET active=0,encrypted_credentials='',updated_at=? WHERE id=?").run(now, old.id);
+      await this.db.prepare("INSERT INTO platform_connections(id,organization_id,project_id,provider,integration_id,account_name,encrypted_credentials,active,updated_at) VALUES(?,?,?,'iys',?,?,?,1,?) ON CONFLICT(id) DO UPDATE SET account_name=excluded.account_name,encrypted_credentials=excluded.encrypted_credentials,active=1,updated_at=excluded.updated_at").run(id, ...args(this.scope), integration, `İYS ${input.brandCode}`, encryptCredentials(input, this.key, ...args(this.scope), id), now);
       await this.db.prepare("UPDATE platform_iys_settings SET connection_id=?,pull_state='idle',pull_error=NULL,pull_cursor=NULL,next_pull_at=?,updated_at=? WHERE organization_id=? AND project_id=?").run(id, now, now, ...args(this.scope));
+      // Another account, brand or environment has a register of its own: every merchant is looked up again.
+      await this.db.prepare('UPDATE platform_iys_merchants SET checked_at=NULL WHERE organization_id=? AND project_id=?').run(...args(this.scope));
       await audit(this.db, this.scope.subject, this.scope, 'iys.connect');
     });
     return await this.view();
@@ -212,21 +244,27 @@ export class ProjectIys {
     return await this.view();
   }
   // Asks İYS for the current status of the recipients a live send could reach: the email pilot allowlist and the
-  // WhatsApp contacts. At most 50 per run, oldest first; nothing is sent to the recipients.
+  // WhatsApp contacts. At most 50 per run, oldest first; nothing is sent to the recipients. A marked merchant without a
+  // record is registered; refused: İYS did not take the registration.
   async query(recipients: { channel: IysChannel; value: string }[]) {
     await this.authorize(); if (!await this.can('connections.manage') && !await this.can('recipients.manage')) throw new MarketingStoreError('İYS durumunu yalnız alıcı veya bağlantı yöneticileri sorgulayabilir.', 403);
     const creds = await credentials(this.db, this.scope, this.key); if (!creds) throw new MarketingStoreError('Önce İYS’yi bağlayın.', 409);
     const checked = new Map((await this.db.prepare('SELECT channel,recipient_key,checked_at FROM platform_iys_recipients WHERE organization_id=? AND project_id=?').all(...args(this.scope)) as { channel: string; recipient_key: string; checked_at: string }[]).map(row => [`${row.channel}\n${row.recipient_key}`, row.checked_at]));
     const list = recipients.flatMap(item => { const value = normalize(item.channel, item.value); return value ? [{ channel: item.channel, value, at: checked.get(`${item.channel}\n${recipientKey(this.scope, this.key, item.channel, value)}`) || '' }] : []; })
       .sort((a, b) => a.at.localeCompare(b.at)).slice(0, LIMITS.queryBatch);
-    const client = new IysClient(creds, this.transport), result = { checked: 0, onay: 0, ret: 0, none: 0 };
+    const client = new IysClient(creds, this.transport), result = { checked: 0, onay: 0, ret: 0, none: 0, registered: 0, refused: 0 };
     for (const item of list) {
-      const id = recipientKey(this.scope, this.key, item.channel, item.value), trader = Boolean(await merchant(this.db, this.scope, item.channel, id));
-      const status = await client.status(item.value, item.channel, trader ? 'TACIR' : 'BIREYSEL'); result.checked++;
-      // For a merchant, "no record" and a consent both mean no rejection: the check time is what the gate needs.
-      if (trader) await this.db.prepare('UPDATE platform_iys_merchants SET checked_at=? WHERE organization_id=? AND project_id=? AND channel=? AND recipient_key=?').run(new Date().toISOString(), ...args(this.scope), item.channel, id);
+      const id = recipientKey(this.scope, this.key, item.channel, item.value);
+      if (await merchant(this.db, this.scope, item.channel, id)) {
+        let done: Awaited<ReturnType<typeof checkMerchant>>;
+        try { done = await checkMerchant(this.db, this.scope, this.key, client, item.channel, item.value, true); }
+        catch (error) { if (!(error instanceof IysError) || error.code !== 'rejected') throw error; result.checked++; result.refused++; continue; }
+        result.checked++; if (done.registered) result.registered++; else if (done.status === 'ONAY') result.onay++; else result.ret++;
+        continue;
+      }
+      const status = await client.status(item.value, item.channel, 'BIREYSEL'); result.checked++;
       if (!status) { result.none++; await this.db.prepare('DELETE FROM platform_iys_recipients WHERE organization_id=? AND project_id=? AND channel=? AND recipient_key=?').run(...args(this.scope), item.channel, id); continue; }
-      await remember(this.db, this.scope, this.key, item.channel, item.value, status.status, 'query', status.consentDate, status.source); if (status.status === 'ONAY') result.onay++; else result.ret++;
+      await remember(this.db, this.scope, this.key, item.channel, item.value, status.status, 'query', status.consentDate, status.source, 'BIREYSEL'); if (status.status === 'ONAY') result.onay++; else result.ret++;
     }
     await audit(this.db, this.scope.subject, this.scope, 'iys.query');
     return { ...result, view: await this.view() };
@@ -245,9 +283,14 @@ export async function deliverIysOutbox(db: Db, key: string, transport: IysTransp
     const recipient = decryptCredentials<{ recipient: string }>(row.encrypted_recipient!, key, ...args(scope), `iys-outbox:${row.id}`).recipient, now = new Date().toISOString();
     try {
       const result = await client.addConsent({ recipient, type: row.channel, status: row.status, source: row.source, consentDate: iysDate(row.consent_date), recipientType: row.recipient_type || 'BIREYSEL' });
-      await db.transaction(async () => { await db.prepare("UPDATE platform_iys_outbox SET state='sent',transaction_id=?,last_error=NULL,attempts=attempts+1,updated_at=? WHERE id=? AND state='queued'").run(result.transactionId, now, row.id); await remember(db, scope, key, row.channel, recipient, row.status, 'upload', row.consent_date, row.source); });
+      await db.transaction(async () => { await db.prepare("UPDATE platform_iys_outbox SET state='sent',transaction_id=?,last_error=NULL,attempts=attempts+1,updated_at=? WHERE id=? AND state='queued'").run(result.transactionId, now, row.id); await remember(db, scope, key, row.channel, recipient, row.status, 'upload', row.consent_date, row.source, row.recipient_type || 'BIREYSEL'); });
       sent++;
     } catch (error) {
+      // H175: İYS takes no rejection for an address it has no record of (a company that said no before the first
+      // message). Nothing can be reported; the opt-out holds here.
+      if (row.status === 'RET' && error instanceof IysError && error.detail === 'H175') {
+        await db.prepare("UPDATE platform_iys_outbox SET state='sent',last_error=?,attempts=attempts+1,updated_at=? WHERE id=? AND state='queued'").run('İYS’de bu adresin kaydı yok; ret yalnız Ryzevo’da tutulur.', now, row.id); sent++; continue;
+      }
       const message = error instanceof IysError ? error.message : 'İYS kaydı gönderilemedi.', final = row.attempts + 1 >= LIMITS.attempts || error instanceof IysError && error.code === 'rejected';
       await db.prepare('UPDATE platform_iys_outbox SET state=?,attempts=attempts+1,last_error=?,updated_at=? WHERE id=?').run(final ? 'failed' : 'queued', message.slice(0, 300), now, row.id); failed++;
       if (error instanceof IysError && error.code === 'auth') clients.set(project, null);
@@ -269,7 +312,7 @@ export async function pullIysChanges(db: Db, key: string, transport: IysTranspor
     const client = new IysClient(creds, transport); let cursor = row.pull_cursor;
     for (let page = 0; page < 5; page++) {
       const result = await client.changes(cursor);
-      await db.transaction(async () => { for (const item of result.list) { const value = normalize(item.type, item.recipient); if (value) { await remember(db, scope, key, item.type, value, item.status, 'pull', item.consentDate, null); changes++; } } });
+      await db.transaction(async () => { for (const item of result.list) { const value = normalize(item.type, item.recipient); if (value) { await remember(db, scope, key, item.type, value, item.status, 'pull', item.consentDate, null, item.recipientType); changes++; } } });
       if (!result.list.length || result.next === cursor) { cursor = result.next; break; }
       cursor = result.next;
     }
@@ -288,10 +331,11 @@ export async function iysAttention(db: Db, scope: Scope, now = Date.now()) {
   return { items, stale, pulledAt: row.pulled_at };
 }
 
-// Sales emails (lib/platform/prospect-outreach.ts) go to role addresses a company publishes on its own site, so they are
-// merchants (tacir): no prior consent, but no message after a rejection in İYS. İYS is Türkiye's register, so the
-// companies' countries decide whether it applies (as written on their cards; a missing or unrecognised one counts as
-// Türkiye). What a project's İYS setup allows for these companies; without any, as for a company in Türkiye:
+// Sales emails (lib/platform/prospect-outreach.ts) go to role addresses a company publishes on its own site, so they
+// are merchants (tacir): no prior consent, but the address is registered in İYS before the first email and nothing goes
+// after a rejection there. İYS is Türkiye's register, so the companies' countries decide whether it applies (as written
+// on their cards; a missing or unrecognised one counts as Türkiye). What a project's İYS setup allows for these
+// companies; without any, as for a company in Türkiye:
 export async function outreachIysState(db: Db, scope: Scope, countries: string[]): Promise<OutreachIysState> {
   if (!iysEnabled()) return 'not_required';
   if (countries.length && !countries.some(inTurkiye)) return 'abroad';
@@ -309,8 +353,10 @@ export async function projectOutreachIysState(db: Db, scope: Scope) {
 }
 // Before one sales email to a company in this country: marks the address as a merchant with the evidence (where the
 // company publishes it) and, when its status is older than a day, asks İYS once. Returns why the email may not go, or
-// null. A company abroad is neither marked nor asked about.
-export async function checkOutreachRecipient(db: Db, scope: Scope, key: string, email: string, country: string, evidence: string, actor: string, transport: IysTransport = fetchTransport): Promise<IysGateReason | 'needs_exemption' | 'declared_none' | null> {
+// null. With `register` (only for an email that would otherwise go now) an address İYS has no record of is registered;
+// without it, or when İYS refuses the registration, the answer is iys_unregistered. A company abroad is neither marked,
+// asked about nor registered.
+export async function checkOutreachRecipient(db: Db, scope: Scope, key: string, email: string, country: string, evidence: string, actor: string, transport: IysTransport = fetchTransport, register = false): Promise<IysGateReason | 'needs_exemption' | 'declared_none' | null> {
   const state = await outreachIysState(db, scope, [country]);
   if (state === 'not_required' || state === 'abroad') return null;
   if (state === 'declared_none') return 'declared_none';
@@ -323,16 +369,13 @@ export async function checkOutreachRecipient(db: Db, scope: Scope, key: string, 
     if ((await db.prepare('SELECT COUNT(*) n FROM platform_iys_merchants WHERE organization_id=? AND project_id=?').get(...args(scope)) as { n: number }).n >= LIMITS.merchants) throw new MarketingStoreError('Tacir alıcı sınırına ulaşıldı.', 429);
     await db.prepare('INSERT INTO platform_iys_merchants VALUES(?,?,?,?,?,?,?,NULL,?,?)').run(...args(scope), 'EPOSTA', id, encryptCredentials({ recipient: value }, key, ...args(scope), `iys-merchant:EPOSTA:${id}`), maskEmail(value), evidence.replace(/[\x00-\x1f]/g, ' ').slice(0, 200), actor, now);
   }
-  let reason = await iysGate(db, scope, 'EPOSTA', id);
-  if (reason === 'iys_stale') {
-    const creds = await credentials(db, scope, key); if (!creds) return 'iys_not_connected';
-    try {
-      const status = await new IysClient(creds, transport).status(value, 'EPOSTA', 'TACIR');
-      await db.prepare("UPDATE platform_iys_merchants SET checked_at=? WHERE organization_id=? AND project_id=? AND channel='EPOSTA' AND recipient_key=?").run(new Date().toISOString(), ...args(scope), id);
-      if (status) await remember(db, scope, key, 'EPOSTA', value, status.status, 'query', status.consentDate, status.source);
-      else await db.prepare("DELETE FROM platform_iys_recipients WHERE organization_id=? AND project_id=? AND channel='EPOSTA' AND recipient_key=?").run(...args(scope), id);
-    } catch { return 'iys_stale'; }
-    reason = await iysGate(db, scope, 'EPOSTA', id);
+  const reason = await iysGate(db, scope, 'EPOSTA', id);
+  if (reason !== 'iys_stale' && !(register && reason === 'iys_unregistered')) return reason;
+  const creds = await credentials(db, scope, key); if (!creds) return 'iys_not_connected';
+  try { await checkMerchant(db, scope, key, new IysClient(creds, transport), 'EPOSTA', value, register); }
+  catch (error) {
+    console.warn('[ryzevo] İYS check of a sales email:', error instanceof IysError ? error.message : 'failed');
+    return error instanceof IysError && error.code === 'rejected' ? 'iys_unregistered' : 'iys_stale';
   }
-  return reason;
+  return await iysGate(db, scope, 'EPOSTA', id);
 }

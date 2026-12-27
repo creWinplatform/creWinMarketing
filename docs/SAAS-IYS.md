@@ -90,12 +90,14 @@ Commercial messages to merchants and tradespeople (tacir/esnaf) need no prior co
 | Situation | Result |
 |---|---|
 | İYS holds a RET | `iys_rejected` |
-| The recipient has been checked in İYS, and the check (or the change feed) is less than 24 hours old | sent, without needing an ONAY |
+| The address is in İYS's register, and the check (or the change feed) is less than 24 hours old | sent, without needing a consent |
+| Checked, but İYS has no record of it | `iys_unregistered` |
 | Never checked | `iys_stale` |
 
 **İYS calls**
 
 - The status query uses `recipientType: TACIR` for marked recipients. The check time is stored even when İYS has no record.
+- An address without a record is registered (next section).
 - Their opt-outs are queued with `recipient_type = TACIR` and uploaded as such.
 - Everyone else stays BIREYSEL.
 
@@ -103,15 +105,44 @@ Commercial messages to merchants and tradespeople (tacir/esnaf) need no prior co
 
 **Legal confirmation:** which recipients count as merchants, and that a rejection check is enough for them, must be confirmed with a legal adviser before turning the exemption on.
 
+## Registering merchants before the first message (27 December 2026)
+
+The regulation on commercial electronic messages (Art. 6/6) asks for two steps before a message to a merchant, although no consent is needed: the sender records the address in İYS, then checks there whether the recipient has rejected. Until 27 December 2026 Ryzevo only did the second. İYS says the same in its questions and answers (`https://iys.org.tr/iys/sss`, service providers and API support): merchants must be reported before the message, their first record needs no source and no date, and the three-business-day rule does not apply to it.
+
+**When an address is registered**
+
+| Channel | When |
+|---|---|
+| Sales emails to companies in Türkiye, or without a known country | right before the first email, after the other checks; an approval alone, or an email that still waits, registers nobody |
+| Marked merchants of email pilots and WhatsApp | when the team presses "Check recipients in IYS"; until then the gate answers `iys_unregistered` |
+
+**What is sent** (`checkMerchant` in `lib/platform/iys.ts`): `POST .../consents` with the recipient, the channel, `status: ONAY` and `recipientType: TACIR`. There is no source and no date: İYS asks for them only when a consent was given, and here none was.
+
+**Rules**
+
+- İYS is asked first, in the same step. An ONAY sent over a rejection would replace it, so an address is registered only after a clear "no record": a plain 404, a 204 or an empty answer. Any other answer holds the message (`iys`), and nobody is registered.
+- An address that opted out in Ryzevo is never registered.
+- When İYS refuses the registration (for example H525, the subscription's consent limit), the email waits with its own reason (`iys_register`) and is tried again every hour.
+- İYS keeps individuals and merchants apart, and so does Ryzevo: a registration is no consent of an individual. Turning the exemption off or removing the mark forgets it here, and an ONAY from the change feed counts only for the matching kind. A rejection counts for both.
+- After connecting an İYS account (also from the sandbox to the live one), every merchant is looked up again and registered there when needed.
+- `H174` (İYS already holds this status) counts as done. `H175` for an opt-out (İYS has no record to reject) needs no report: the opt-out holds in Ryzevo.
+- Each registration is written to the audit log (`iys.merchant.register`).
+
+**Panel:** the merchant list shows "registered in IYS", "rejected in IYS" or "no record in IYS" for each address.
+
+**Not checked with a real İYS account.** Try it in the sandbox before switching İYS on, above all what the status query answers for an address without a record: İYS's documentation does not say. If it is anything but a 404, a 204 or an empty answer, sales emails wait instead of going unregistered, and `IysClient.status` needs that answer added.
+
+Tests: `test/platform-iys-merchants.test.cjs`.
+
 ## Sales emails: the company's country decides (26 December 2026)
 
 İYS is Turkey's register, so the sales assistant asks it only about companies in Türkiye. Campaigns, email pilots and WhatsApp are unchanged.
 
 | Country on the company's card | İYS |
 |---|---|
-| Türkiye | declaration, connection and merchant exemption needed; the rejection check runs before every email |
+| Türkiye | declaration, connection and merchant exemption needed; the address is registered before the first email and the rejection check runs before every email |
 | missing or not recognised | the same as Türkiye |
-| any other country | not needed: the address is not marked as a merchant and İYS is not asked |
+| any other country | not needed: the address is not marked as a merchant or registered, and İYS is not asked |
 
 - The country is read again before every email, so correcting a card changes the next one. `lib/platform/country-code.ts` turns the hand-written country into a code (`inTurkiye`).
 - A project that declared "we send nothing to recipients in Turkey" can write to companies abroad. An email to a company in Türkiye, or without a known country, is refused with a message that says to write the country or update the declaration (`declared_none`).
@@ -146,13 +177,14 @@ Every other country uses the one zone most of its companies are in. "Weekdays" i
 Tests: `test/platform-prospect-abroad.test.cjs`.
 
 ## Open points
-- **API details:** the paths and fields follow İYS's service-provider API as used by public client libraries:
+- **API details:** the paths, fields and error codes were compared with İYS's own documentation (`https://apidocs.iys.org.tr`, version 3.2.4 of 9 November 2026) on 27 December 2026:
   - `POST /oauth2/token`;
   - `GET /sps/{iysCode}/brands`;
   - `POST /sps/{iysCode}/brands/{brandCode}/consents`;
   - `POST .../consents/status`;
   - `GET .../consents/changes?after=`.
-  - The official documentation could not be opened from here, so check the paths, the status query and the change-feed paging against it, ideally in the sandbox, before going live.
+  - The live server allows, per IP address, 10 requests a second, 1,000 status queries an hour and 100 sign-ins an hour. Each look-up for a sales email signs in once.
+  - Still to try in the sandbox before going live: the answer for an address without a record (above) and the paging of the change feed.
 - **Not built yet:**
   - SMS;
   - religious holidays for 2028 onwards (add them to `TR_RELIGIOUS_HOLIDAYS` when Diyanet publishes the dates);
@@ -165,7 +197,7 @@ Tests: `test/platform-prospect-abroad.test.cjs`.
 - the declaration gate, viewer and Crewin access;
 - connect and verify, with no password in views or storage;
 - queueing, the 3-business-day rule (official holidays included), the upload body (BIREYSEL, İYS date format) and freshness;
-- the merchant exemption: opt-in, marking, the TACIR status query and opt-out upload, the rejection-only gate and turning it off;
+- the merchant exemption: opt-in, marking, the TACIR status query, registration and opt-out upload, the gate and turning it off;
 - opt-outs from withdrawal, unsubscribe (resolved and unresolved) and the change feed;
 - the email pilot refusal and the review check;
 - the WhatsApp source requirement, opt-out, suppression after removal and shared keys;

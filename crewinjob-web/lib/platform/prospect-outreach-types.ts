@@ -46,7 +46,7 @@ export const REPLY_CLASSES: Record<ReplyClass, { label: Pair; effect: Pair }> = 
 export type OutreachStep = { subject: string; body: string };
 export type OutreachState = 'draft' | 'active' | 'finished' | 'replied' | 'stopped' | 'bounced' | 'failed';
 export type OutreachStopReason = 'cancelled' | 'replied' | 'unsubscribed' | 'blocked' | 'bounced' | 'complained' | 'uncertain' | 'rejected' | 'stage' | 'removed' | 'handover';
-export type OutreachWait = null | 'switch_off' | 'sender_not_ready' | 'sender_check' | 'sales_domain' | 'privacy' | 'credits' | 'iys' | 'paused' | 'daily_limit' | 'window' | 'no_origin';
+export type OutreachWait = null | 'switch_off' | 'sender_not_ready' | 'sender_check' | 'sales_domain' | 'privacy' | 'credits' | 'iys' | 'iys_register' | 'paused' | 'daily_limit' | 'window' | 'no_origin';
 export const WAIT_LABELS: Record<Exclude<OutreachWait, null>, Pair> = {
   switch_off: ['Satış e-postası gönderimi bu sunucuda kapalı.', 'Sales email sending is off on this server.'],
   sender_not_ready: ['Gönderen hazır değil. Nedeni Satış e-postası ayarları’nda yazar.', 'The sender is not ready. The Sales email settings say why.'],
@@ -55,6 +55,7 @@ export const WAIT_LABELS: Record<Exclude<OutreachWait, null>, Pair> = {
   privacy: ['Kişi adresine yazmak için aydınlatma metni bağlantısı gerekli (Satış ayarları → Uyumluluk).', 'Writing to a person’s address needs the privacy notice link (Sales settings → Compliance).'],
   credits: ['Yönetimli gönderim krediniz bitti; kredi eklenince devam eder.', 'Your managed sending credits are used up; it continues when credits are added.'],
   iys: ['İYS kontrolü bekleniyor.', 'Waiting for the İYS check.'],
+  iys_register: ['İYS firmanın adresini kaydetmedi; e-posta kayıt yapılınca gider, saatte bir yeniden denenir. İYS aboneliğinizin açık olduğunu ve izin sınırının dolmadığını kontrol edin.', 'İYS did not register the company’s address; the email goes once it does, and Ryzevo tries again every hour. Check that your İYS subscription is active and its consent limit is not used up.'],
   paused: ['Gönderim durduruldu (geri dönen veya şikâyet edilen e-posta ya da gönderen değişikliği); bir bağlantı yöneticisi kontrol edip devam ettirmeli.', 'Sending is paused (bounced or reported emails, or a sender change); a connection manager must review and resume.'],
   daily_limit: ['Bugünkü gönderim sınırı doldu; ilk uygun saatte gider.', 'Today’s sending limit is reached; it goes at the next opening.'],
   window: ['Firmanın bulunduğu yerde mesai saatinde (hafta içi 09–18) gönderilecek.', 'It goes during business hours where the company is (weekdays 9–18).'],

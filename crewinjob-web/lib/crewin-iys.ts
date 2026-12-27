@@ -38,8 +38,8 @@ export function crewinIys(db: Db, key: string, transport: IysTransport = fetchTr
       ? await queueIysConsent(db, scope, key, { channel: 'MESAJ', recipient: phone, status, source, consentDate: date, actor }) : 'not_required',
     query: async phones => {
       const list = [...new Set(phones.filter(isTurkishNumber))].slice(0, IYS_LIMITS.queryBatch);
-      const { view: _view, ...counts } = await new ProjectIys(db, { subject: 'legacy-admin', ...scope }, key, transport).query(list.map(value => ({ channel: 'MESAJ' as const, value })));
-      return counts;
+      const { checked, onay, ret, none } = await new ProjectIys(db, { subject: 'legacy-admin', ...scope }, key, transport).query(list.map(value => ({ channel: 'MESAJ' as const, value })));
+      return { checked, onay, ret, none };
     },
   };
 }

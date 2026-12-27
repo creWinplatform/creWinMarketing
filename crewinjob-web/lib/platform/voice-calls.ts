@@ -25,6 +25,7 @@ const MESSAGES: Record<OutboundCallRefusal, string> = {
   iys_no_consent: 'Bu numara için İYS’de ticari arama onayı yok.',
   iys_rejected: 'Bu numara İYS’de ticari aramayı reddetti.',
   iys_stale: 'Bu numaranın İYS durumu 24 saatten eski; önce İYS’den sorgulayın.',
+  iys_unregistered: 'Bu numara İYS’de kayıtlı değil.',
 };
 const refuse = (reason: OutboundCallRefusal): never => { throw new OutboundCallRefused(reason, MESSAGES[reason]); };
 

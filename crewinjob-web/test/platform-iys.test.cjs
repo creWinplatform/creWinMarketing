@@ -21,7 +21,7 @@ function fakeIys(){
   if(url.pathname==='/oauth2/token')return body.password===PASSWORD?{status:200,body:{access_token:'fake-token',expires_in:7200}}:{status:401,body:{}};
   if(request.headers.Authorization!=='Bearer fake-token')return {status:401,body:{}};
   if(url.pathname==='/sps/123456/brands')return {status:200,body:state.brands};
-  if(url.pathname==='/sps/123456/brands/654321/consents'){if(state.failAdd)return {status:422,body:{errors:[{code:'H174',message:'late'}]}};state.register.set(`${body.type}\n${body.recipient}`,body);return {status:200,body:{transactionId:`tx-${state.requests.length}`}};}
+  if(url.pathname==='/sps/123456/brands/654321/consents'){if(state.failAdd)return {status:422,body:{errors:[{code:'H467',message:'late'}]}};state.register.set(`${body.type}\n${body.recipient}`,body);return {status:200,body:{transactionId:`tx-${state.requests.length}`}};}
   if(url.pathname==='/sps/123456/brands/654321/consents/status'){const item=await state.register.get(`${body.type}\n${body.recipient}`);return item?{status:200,body:{status:item.status,consentDate:item.consentDate,source:item.source}}:{status:404,body:{}};}
   if(url.pathname==='/sps/123456/brands/654321/consents/changes'){const after=url.searchParams.get('after');const list=after?[]:state.changes;return {status:200,body:{after:after||'cursor-1',list}};}
   return {status:404,body:{}};
@@ -150,7 +150,7 @@ test('status queries are bounded and report what İYS holds; business-day deadli
   assert.equal(iysDate('2026-10-30T09:00:00Z'),'2026-10-30 12:00:00');
   fake.state.failAdd=true;await queueIysConsent(f.db,f.scope,KEY,{channel:'EPOSTA',recipient:'pilot3@example.com',status:'ONAY',source:'HS_WEB',consentDate:new Date().toISOString(),actor:f.scope.subject});
   await deliverIysOutbox(f.db,KEY,fake.transport);const failed=f.db.prepare("SELECT state,last_error FROM platform_iys_outbox WHERE state='failed'").get();
-  assert.equal(failed.state,'failed','a rejection by İYS is final');assert.match(failed.last_error,/H174/);assert.ok(!failed.last_error.includes(PASSWORD));
+  assert.equal(failed.state,'failed','a rejection by İYS is final');assert.match(failed.last_error,/H467/);assert.ok(!failed.last_error.includes(PASSWORD));
   assert.ok((await iysAttention(f.db,f.scope)).items.length>=1);
  }finally{f.db.close();}
 });
@@ -190,8 +190,10 @@ test('the merchant exemption: off by default, opt-in with an acknowledgement, a 
   await assert.rejects(async ()=>await outsider.addMerchants({channel:'EPOSTA',recipients:'c@example.com',evidence:'QA Ltd'}),error=>error.status===403);
   await assert.rejects(async ()=>await outsider.setMerchantExemption({enabled:false}),error=>error.status===403);assert.deepEqual(plain((await outsider.view()).merchants.list),[],'viewers see the count, not the list');
   const result=await iys.query([{channel:'EPOSTA',value:shop},{channel:'EPOSTA',value:'b@example.com'}]);
-  assert.equal(result.none,2);assert.ok(fake.state.requests.filter(item=>item.path.endsWith('/consents/status')).every(item=>item.body.recipientType==='TACIR'),'merchants are checked as TACIR');
-  assert.equal(await iysGate(f.db,f.scope,'EPOSTA',key),null,'no rejection: the merchant may be sent to');
+  assert.equal(result.none,0);assert.equal(result.registered,2,'an address İYS has no record of is registered');assert.equal(result.refused,0);
+  const added=fake.state.requests.filter(item=>item.path.endsWith('/consents'));assert.deepEqual(added.map(item=>item.body),[shop,'b@example.com'].map(recipient=>({recipient,type:'EPOSTA',status:'ONAY',recipientType:'TACIR'})),'no source and no date: no consent was given');
+  assert.deepEqual(plain((await iys.view()).merchants.list).map(item=>item.status),['ONAY','ONAY']);assert.ok(fake.state.requests.filter(item=>item.path.endsWith('/consents/status')).every(item=>item.body.recipientType==='TACIR'),'merchants are checked as TACIR');
+  assert.equal(await iysGate(f.db,f.scope,'EPOSTA',key),null,'registered and not rejected: the merchant may be sent to');
   // A rejection through IYS stops sending; the merchant's opt-out is reported as TACIR.
   fake.state.register.set(`EPOSTA\n${shop}`,{status:'RET',consentDate:'2026-11-01 10:00:00',source:'HS_WEB'});
   await iys.query([{channel:'EPOSTA',value:shop}]);assert.equal(await iysGate(f.db,f.scope,'EPOSTA',key),'iys_rejected');

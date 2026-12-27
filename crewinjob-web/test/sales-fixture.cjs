@@ -39,9 +39,14 @@ const withSalesAndIys=work=>withSales(async f=>{
  const transport=async request=>{const url=new URL(request.url),body=request.body?JSON.parse(request.body):null;f.iys.requests.push({path:url.pathname,body});
   if(url.pathname==='/oauth2/token')return {status:200,body:{access_token:'fake-token',expires_in:7200}};
   if(url.pathname==='/sps/123456/brands')return {status:200,body:[{brandCode:'654321'}]};
-  if(url.pathname.endsWith('/consents/status')){const item=f.iys.register.get(body.recipient);return item?{status:200,body:item}:{status:404,body:{}};}
+  if(url.pathname.endsWith('/consents/status')){if(f.iys.statusAnswer)return f.iys.statusAnswer;const item=f.iys.register.get(body.recipient);return item?{status:200,body:item}:{status:404,body:{}};}
+  // As İYS documents it: only a merchant's first record goes without a source and a date, a first record is never a
+  // rejection, the same status is not taken twice, and an ONAY does replace a rejection.
+  if(url.pathname.endsWith('/consents')){const old=f.iys.register.get(body.recipient),refuse=code=>({status:400,body:{errors:[{code,message:'fixture'}]}});if(f.iys.refuseWith)return refuse(f.iys.refuseWith);
+   if((body.recipientType!=='TACIR'||old)&&!(body.source&&body.consentDate))return refuse('H113');if(!old&&body.status==='RET')return refuse('H175');if(old?.status===body.status)return refuse('H174');
+   f.iys.register.set(body.recipient,{status:body.status,consentDate:body.consentDate,source:body.source});return {status:200,body:{transactionId:`tx-${f.iys.requests.length}`}};}
   return {status:404,body:{}};};
- f.projectIys=new ProjectIys(f.db,f.scope,KEY,transport);const sales=f.sales;f.sales=(scope=f.scope,deps={})=>sales(scope,{iys:transport,...deps});
+ f.iys.transport=transport;f.projectIys=new ProjectIys(f.db,f.scope,KEY,transport);const sales=f.sales;f.sales=(scope=f.scope,deps={})=>sales(scope,{iys:transport,...deps});
  f.connectIys=async()=>{await f.projectIys.declare({scope:'tr'});await f.projectIys.connect({username:'qa-api-user',password:'fixture-iys-password',iysCode:'123456',brandCode:'654321',environment:'sandbox'});await f.projectIys.setMerchantExemption({enabled:true,acknowledged:true});f.iys.requests.length=0;};
  try{await work(f);}finally{if(saved===undefined)delete process.env.NEXT_PUBLIC_IYS_ENABLED;else process.env.NEXT_PUBLIC_IYS_ENABLED=saved;}
 });
