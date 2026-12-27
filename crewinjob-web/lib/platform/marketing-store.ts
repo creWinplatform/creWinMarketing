@@ -1,5 +1,6 @@
 import type { Db } from '../db/client';
 import 'server-only';
+import { endAdPermission } from './ad-permission';
 import { randomBytes,createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { UnifiedCampaign } from '@/lib/campaigns';
@@ -173,8 +174,11 @@ export class ProjectMarketingStore {
       if (channel) await this.db.prepare('DELETE FROM platform_oauth_requests WHERE organization_id=? AND project_id=? AND provider=?').run(this.scope.organizationId, this.scope.projectId, social!.platform);
       await this.db.prepare('DELETE FROM platform_channel_tokens WHERE connection_id=?').run(id);
       await this.db.prepare('DELETE FROM platform_oauth_requests WHERE organization_id=? AND project_id=? AND provider=? AND resource=?').run(this.scope.organizationId, this.scope.projectId, input.provider, input.integrationId);
+      // Google Ads is connected here, by its sign-in: an account that was not the connected one starts without earlier approvals.
+      const kept = input.provider !== 'google_ads' || await this.db.prepare('SELECT id FROM platform_connections WHERE id=? AND integration_id=? AND active=1').get(id, integrationId);
       await this.db.prepare(`INSERT INTO platform_connections VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET provider=excluded.provider,integration_id=excluded.integration_id,account_name=excluded.account_name,encrypted_credentials=excluded.encrypted_credentials,active=1,updated_at=excluded.updated_at`)
         .run(id, this.scope.organizationId, this.scope.projectId, input.provider, integrationId, input.accountName, envelope, 1, new Date().toISOString());
+      if (!kept) await endAdPermission(this.db, this.scope, 'google', id, new Date().toISOString());
       await this.db.prepare('DELETE FROM platform_social_accounts WHERE connection_id=?').run(id);
       if (social) await this.db.prepare('INSERT INTO platform_social_accounts(connection_id,platform,account_id,expires_at,page_id,graph_version) VALUES(?,?,?,?,?,?)').run(id, social.platform, social.accountId, input.expiresAt || null, social.pageId || null, social.graphVersion || null);
       await this.audit('connection.save');

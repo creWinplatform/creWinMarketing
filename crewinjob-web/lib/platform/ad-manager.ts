@@ -9,6 +9,7 @@ import { decryptCredentials, encryptCredentials } from './credential-envelope';
 import { AD_LIMITS, AD_OBJECTIVES, AD_SPECIAL_CATEGORIES, type AdPlanState, type AdPlanView, type AdTargeting, type AdsSnapshot } from './ad-types';
 import { AD_CONNECTION, GoogleAdsClient, LinkedInAdsClient, TikTokAdsClient, AppleSearchAdsClient, appleSearchToken, normalizeAppleSearch, tiktokAdvertiserId, planApp, planGeo, planMessaging, isWhatsAppLink, planLeadForm, LEAD_QUESTIONS, LEAD_FORM_LINK, type LeadFormPlan, type AppleSearchCredentials, type PlanApp, adHttp, googleAdsConfigured, googleCustomerId, linkedInAccountId, type AdHttp, type AdProvider, type ProviderPlan } from './ad-providers';
 import { refreshGoogleCredentials } from './google-client';
+import { endAdPermission } from './ad-permission';
 import type { StoredCredentials } from './credential-envelope';
 import { realWebsite } from './site';
 
@@ -51,6 +52,8 @@ export class ProjectAds{
   }
   protected async audit(operation:string){await this.db.prepare('INSERT INTO platform_audit(actor_id,organization_id,project_id,operation,created_at) VALUES(?,?,?,?,?)').run(this.scope.subject,...this.args(),operation,new Date().toISOString());}
   private async connection(id?:string){return await this.db.prepare(`SELECT id,integration_id,account_name,encrypted_credentials FROM platform_connections WHERE organization_id=? AND project_id=? AND provider=? AND active=1${id?' AND id=?':''} ORDER BY updated_at DESC LIMIT 1`).get(...this.args(),AD_CONNECTION[this.provider],...(id?[id]:[])) as {id:string;integration_id:string;account_name:string;encrypted_credentials:string}|undefined;}
+  // A project has one row per ad account: an account connected before keeps its row, and with it the history of its plans.
+  private async rowId(account:string){return (await this.db.prepare('SELECT id FROM platform_connections WHERE organization_id=? AND project_id=? AND provider=? AND integration_id=?').get(...this.args(),AD_CONNECTION[this.provider],account) as {id:string}|undefined)?.id||`adconn_${randomUUID()}`;}
   // With an id, only that (still active) account: a plan is always started, paused and read on its own account.
   protected async credentials(id?:string){const connection=await this.connection(id);if(!connection)throw new MarketingStoreError(id?'Planın reklam hesabı artık bağlı değil. Kampanyayı sağlayıcının kendi ekranından kontrol edin.':'Önce reklam hesabını bağlayın.',409);const credentials=decryptCredentials<AdCredentials>(connection.encrypted_credentials,this.key,...this.args(),connection.id);
     if(this.provider==='google'&&!credentials.currency)throw new MarketingStoreError('Önce Google Ads hesabını doğrulayın.',409);return {connection,credentials};}
@@ -79,9 +82,9 @@ export class ProjectAds{
     let info:Record<string,unknown>;try{info=await this.graph('GET',account,token,{fields:'name,currency,account_status,timezone_name'});}catch{throw new MarketingStoreError('Meta reklam hesabına erişilemedi. Hesap kimliğini, anahtarın ads_read/ads_management iznini ve hesaptaki rolünüzü kontrol edin.',502);}
     const currency=typeof info.currency==='string'&&/^[A-Z]{3}$/.test(info.currency)?info.currency:null;if(!currency)throw new MarketingStoreError('Meta reklam hesabının para birimi okunamadı.',502);
     return await this.db.transaction(async ()=>{
-      await this.authorize('manage');const now=new Date().toISOString(),old=await this.connection(),id=old?.integration_id===account?old.id:`adconn_${randomUUID()}`;
+      await this.authorize('manage');const now=new Date().toISOString(),old=await this.connection(),id=await this.rowId(account);
       const credentials:AdCredentials={accessToken:token,refreshToken:'',adAccountId:account,currency,name:typeof info.name==='string'?info.name.slice(0,120):account,status:Number.isSafeInteger(info.account_status)?info.account_status as number:null,timezone:typeof info.timezone_name==='string'?info.timezone_name.slice(0,60):null,checkedAt:now};
-      if(old&&old.id!==id){await this.db.prepare('UPDATE platform_connections SET active=0,updated_at=? WHERE id=?').run(now,old.id);await this.db.prepare('DELETE FROM platform_ad_policies WHERE organization_id=? AND project_id=? AND provider=?').run(...this.args(),this.provider);}
+      if(old?.id!==id){if(old)await this.db.prepare('UPDATE platform_connections SET active=0,updated_at=? WHERE id=?').run(now,old.id);await endAdPermission(this.db,this.scope,this.provider,id,now);}
       await this.db.prepare("INSERT INTO platform_connections(id,organization_id,project_id,provider,integration_id,account_name,encrypted_credentials,active,updated_at) VALUES(?,?,?,'meta_ads',?,?,?,1,?) ON CONFLICT(id) DO UPDATE SET account_name=excluded.account_name,encrypted_credentials=excluded.encrypted_credentials,active=1,updated_at=excluded.updated_at").run(id,...this.args(),account,credentials.name,encryptCredentials(credentials,this.key,...this.args(),id),now);
       const policy=await this.policy();if(policy&&policy.currency!==currency)await this.db.prepare('DELETE FROM platform_ad_policies WHERE organization_id=? AND project_id=? AND provider=?').run(...this.args(),this.provider);
       await this.audit('ads.account.connect');return await this.read();
@@ -96,17 +99,17 @@ export class ProjectAds{
       // The org id and the API user's client id, team id, key id and private key; the token is taken per request.
       accountId=typeof raw.adAccountId==='string'&&/^\d{1,20}$/.test(raw.adAccountId.trim())?raw.adAccountId.trim():'';if(!accountId)throw new MarketingStoreError('Apple Search Ads kuruluş kimliği (orgId) yalnız rakamlardan oluşmalı.');
       apple=normalizeAppleSearch(raw);try{token=await appleSearchToken(this.http,apple);}catch{throw new MarketingStoreError('Apple Search Ads erişimi alınamadı. API kullanıcısını, anahtarı ve kimlikleri kontrol edin.',502);}
-      const old=await this.connection();id=old?.integration_id===accountId?old.id:`adconn_${randomUUID()}`;
+      id=await this.rowId(accountId);
     }else if(this.provider==='tiktok'){
       accountId=tiktokAdvertiserId(raw.adAccountId)||'';token=typeof raw.accessToken==='string'?raw.accessToken.trim():'';
       if(!accountId)throw new MarketingStoreError('TikTok reklam hesabı (advertiser) kimliği yalnız rakamlardan oluşmalı.');
       if(!token||token.length>4096||/[\s\x00]/.test(token))throw new MarketingStoreError('Geçerli bir erişim anahtarı girin.');
-      const old=await this.connection();id=old?.integration_id===accountId?old.id:`adconn_${randomUUID()}`;
+      id=await this.rowId(accountId);
     }else if(this.provider==='linkedin'){
       accountId=linkedInAccountId(raw.adAccountId)||'';token=typeof raw.accessToken==='string'?raw.accessToken.trim():'';
       if(!accountId)throw new MarketingStoreError('LinkedIn reklam hesabı kimliği yalnız rakamlardan oluşmalı.');
       if(!token||token.length>4096||/[\s\x00]/.test(token))throw new MarketingStoreError('Geçerli bir erişim anahtarı girin.');
-      const old=await this.connection();id=old?.integration_id===accountId?old.id:`adconn_${randomUUID()}`;
+      id=await this.rowId(accountId);
     }else{
       if(!googleAdsConfigured())throw new MarketingStoreError('Google Ads geliştirici anahtarı bu sunucuda yapılandırılmamış.',503);
       const connection=await this.connection();if(!connection)throw new MarketingStoreError('Önce Google ile oturum açarak Google Ads hesabını bağlayın.',409);
@@ -118,7 +121,7 @@ export class ProjectAds{
     return await this.db.transaction(async ()=>{
       await this.authorize('manage');const old=await this.connection();
       const credentials:AdCredentials={accessToken:this.provider==='apple_search'?'':token,refreshToken:refresh,adAccountId:accountId,currency:info.currency,name:info.name,status:info.status,timezone:info.timezone,checkedAt:now,...google,...(apple?{apple}:{})};
-      if(old&&old.id!==id){await this.db.prepare('UPDATE platform_connections SET active=0,updated_at=? WHERE id=?').run(now,old.id);await this.db.prepare('DELETE FROM platform_ad_policies WHERE organization_id=? AND project_id=? AND provider=?').run(...this.args(),this.provider);}
+      if(old?.id!==id){if(old)await this.db.prepare('UPDATE platform_connections SET active=0,updated_at=? WHERE id=?').run(now,old.id);await endAdPermission(this.db,this.scope,this.provider,id,now);}
       await this.db.prepare("INSERT INTO platform_connections(id,organization_id,project_id,provider,integration_id,account_name,encrypted_credentials,active,updated_at) VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(id) DO UPDATE SET account_name=excluded.account_name,encrypted_credentials=excluded.encrypted_credentials,active=1,updated_at=excluded.updated_at").run(id,...this.args(),AD_CONNECTION[this.provider],accountId,info.name,encryptCredentials(credentials,this.key,...this.args(),id),now);
       const policy=await this.policy();if(policy&&policy.currency!==info.currency)await this.db.prepare('DELETE FROM platform_ad_policies WHERE organization_id=? AND project_id=? AND provider=?').run(...this.args(),this.provider);
       await this.audit(`ads.${this.provider}.connect`);return await this.read();
@@ -242,11 +245,13 @@ export class ProjectAds{
   }
   protected async row(id:unknown){const row=typeof id==='string'?await this.db.prepare('SELECT * FROM platform_ad_plans WHERE id=? AND organization_id=? AND project_id=? AND provider=?').get(id,...this.args(),this.provider) as Plan|undefined:undefined;if(!row)throw new MarketingStoreError('Reklam planı bulunamadı.',404);return row;}
   protected async approvedNow(row:Plan){return row.approved_digest===row.digest&&Boolean(row.approved_by&&await this.repo.can(row.approved_by,...this.args(),'campaign.approve'));}
+  // A plan already at the provider is approved again when its approval no longer counts (the account was connected again, or
+  // its approver lost the right); it stays paused there.
   async approve(raw:Record<string,unknown>){
     await this.authorize('campaign.approve');
     return await this.db.transaction(async ()=>{const row=await this.row(raw.id);if(raw.expectedRevision!==row.revision)throw new MarketingStoreError('Reklam planı başka bir sekmede değişti. Yenileyip tekrar deneyin.',409);
-      if(row.state!=='draft')throw new MarketingStoreError('Yalnız taslak planlar onaylanabilir.',409);
-      await this.db.prepare("UPDATE platform_ad_plans SET state='approved',approved_by=?,approved_digest=digest,approved_at=?,revision=revision+1,updated_at=? WHERE id=?").run(this.scope.subject,new Date().toISOString(),new Date().toISOString(),row.id);
+      if(row.state!=='draft'&&!(['created','paused'].includes(row.state)&&!await this.approvedNow(row)))throw new MarketingStoreError('Yalnız taslak planlar ve onayı artık geçerli olmayan duraklatılmış planlar onaylanabilir.',409);
+      await this.db.prepare("UPDATE platform_ad_plans SET state=CASE WHEN state='draft' THEN 'approved' ELSE state END,approved_by=?,approved_digest=digest,approved_at=?,revision=revision+1,updated_at=? WHERE id=?").run(this.scope.subject,new Date().toISOString(),new Date().toISOString(),row.id);
       await this.audit('ads.plan.approve');return await this.read();});
   }
   // Planned spend of plans that are delivering or about to: daily budget × remaining days, within the current month.

@@ -119,3 +119,35 @@ test('cost per result: spend read from every ad account against the latest goal 
   f.db.prepare("UPDATE platform_ad_plans SET currency='EUR' WHERE id=?").run(item.id);const other=(await ads(f,g).savePlan(plan({name:'Second',startDate:day(0)}))).plans.find(row=>row.name==='Second');
   f.db.prepare('UPDATE platform_ad_plans SET spend_minor=100 WHERE id=?').run(other.id);assert.equal((await ads(f,g).read()).results,null);
 }));
+const {ProjectMarketingStore}=load('marketing-store.ts');
+// Three plans of one account: approved here, created on Meta, and running.
+const threePlans=async(f,g)=>{await ready(f,g);process.env.PLATFORM_ADS_ENABLED='1';const by=(snapshot,name)=>snapshot.plans.find(item=>item.name===name);
+  for(const name of ['approved','created','running']){let item=by(await ads(f,g).savePlan(plan({name,dailyBudgetMinor:1000})),name);item=by(await ads(f,g).approve({id:item.id,expectedRevision:item.revision}),name);if(name!=='approved')await ads(f,g).create({id:item.id});if(name==='running')await ads(f,g).start({id:item.id,acknowledged:true});}
+  return {by,state:snapshot=>Object.fromEntries(['approved','created','running'].map(name=>[name,[by(snapshot,name).state,by(snapshot,name).approved]]))};};
+const switched=fn=>coachRun(async f=>{const saved=process.env.PLATFORM_ADS_ENABLED;try{await fn(f);}finally{if(saved===undefined)delete process.env.PLATFORM_ADS_ENABLED;else process.env.PLATFORM_ADS_ENABLED=saved;}});
+test('a new token for the connected ad account keeps its cap and approvals',switched(async f=>{
+  const g=graph(),{state}=await threePlans(f,g),before=await ads(f,g).read(),after=await ads(f,g).connect({adAccountId:'123456',accessToken:TOKEN+'New'});
+  assert.equal(after.account.connectionId,before.account.connectionId);assert.equal(after.policy.dailyCapMinor,5000);assert.deepEqual(state(after),{approved:['approved',true],created:['created',true],running:['active',true]});
+}));
+test('an earlier ad account can be connected again; its cap and approvals do not come back',switched(async f=>{
+  const g=graph(),{by,state}=await threePlans(f,g),first=(await ads(f,g).read()).account.connectionId;
+  let now=await ads(f,g).connect({adAccountId:'222222',accessToken:TOKEN});assert.notEqual(now.account.connectionId,first);assert.equal(now.policy,null);
+  now=await ads(f,g).connect({adAccountId:'123456',accessToken:TOKEN+'New'});
+  assert.equal(now.account.connectionId,first);assert.equal(now.policy,null,'the cap is set again');
+  assert.deepEqual(state(now),{approved:['draft',false],created:['created',false],running:['active',false]});
+  const created=by(now,'created'),starts=()=>g.calls.filter(call=>call.params.status==='ACTIVE').length,before=starts();
+  await ads(f,g).setPolicy({dailyCapMinor:5000,monthlyCapMinor:60000,expectedRevision:0});
+  await assert.rejects(async ()=>await ads(f,g).start({id:created.id,acknowledged:true}),error=>error.status===409,'the earlier approval does not start spending');assert.equal(starts(),before);
+  await assert.rejects(async ()=>await ads(f,g,await f.member('editor')).approve({id:created.id,expectedRevision:created.revision}),error=>error.status===403);
+  now=await ads(f,g).approve({id:created.id,expectedRevision:created.revision});assert.deepEqual(state(now).created,['created',true],'a plan already on Meta is approved again where it is');
+  await assert.rejects(async ()=>await ads(f,g).approve({id:created.id,expectedRevision:by(now,'created').revision}),error=>error.status===409,'a valid approval is not given twice');
+  assert.equal(by(await ads(f,g).start({id:created.id,acknowledged:true}),'created').state,'active');
+  assert.equal(by(await ads(f,g).pause({id:by(now,'running').id}),'running').state,'paused','a running plan can always be paused');
+  assert.ok(f.db.prepare("SELECT approved_by FROM platform_ad_plans WHERE name='running'").get().approved_by,'reading its spend goes on as its approver');
+}));
+test('after a disconnect the same ad account starts without its earlier cap and approvals',switched(async f=>{
+  const g=graph(),{state}=await threePlans(f,g),first=(await ads(f,g).read()).account.connectionId;await new ProjectMarketingStore(f.db,f.scope).revokeConnection(first);
+  let now=await ads(f,g).connect({adAccountId:'123456',accessToken:TOKEN});assert.equal(now.account.connectionId,first);assert.equal(now.policy,null);assert.deepEqual(state(now).approved,['draft',false]);
+  await ads(f,g).setPolicy({dailyCapMinor:5000,monthlyCapMinor:60000,expectedRevision:0});await new ProjectMarketingStore(f.db,f.scope).revokeConnection(first);
+  now=await ads(f,g).connect({adAccountId:'222222',accessToken:TOKEN});assert.equal(now.policy,null,'another account never shows the earlier cap');
+}));

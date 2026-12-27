@@ -136,3 +136,15 @@ test('the plan form offers the project’s mobile apps; other projects see none'
   assert.deepEqual(plain((await ads(f,'tiktok',http()).read()).apps),[{id:app.id,name:'QA Ink',appleId:'1234567890',packageName:'com.example.qaink'}]);
   assert.deepEqual(plain((await ads(f,'tiktok',http(),f.other).read()).apps),[]);
 }));
+test('TikTok, LinkedIn, Apple and Google: the same account is connected again after a disconnect, without its earlier cap and approvals',run(async f=>{
+  const h=http({'GET api.linkedin.com /rest/adAccounts/#':{id:510000001,name:'QA LinkedIn',currency:'USD',status:'ACTIVE'}}),store=()=>new ProjectMarketingStore(f.db,f.scope),apple=appleUser();
+  const google=async token=>{await store().saveConnection({provider:'google_ads',integrationId:'1234567890',accountName:'Google Ads',accessToken:token,refreshToken:'1//fixture-refresh',googleOAuth:true,expiresAt:Date.now()+3600000},KEY);return await ads(f,'google',h).connect({});};
+  const traffic=plan({name:'again',objective:'OUTCOME_TRAFFIC'}),install=plan({name:'again',app:APPLE_APP});
+  for(const [provider,connect,raw] of [['tiktok',async()=>await ads(f,'tiktok',h).connect({adAccountId:'7000000000000001',accessToken:'TikTokFixtureAccessToken'}),traffic],['linkedin',async()=>await ads(f,'linkedin',h).connect({adAccountId:'510000001',accessToken:'AQXFixtureLinkedInToken'}),traffic],
+    ['apple_search',async()=>await ads(f,'apple_search',h).connect(apple),install],['google',async()=>await google('ya29.fixture'),traffic]]){
+    const first=(await connect()).account.connectionId;await ads(f,provider,h).setPolicy({dailyCapMinor:5000,monthlyCapMinor:60000,expectedRevision:0});await approve(f,provider,h,raw);
+    let now=await connect();assert.equal(now.policy.dailyCapMinor,5000,provider+': a new token changes nothing');assert.equal(now.plans[0].approved,true,provider);
+    await store().revokeConnection(first);now=await connect();
+    assert.equal(now.account.connectionId,first,provider);assert.equal(now.policy,null,provider);assert.deepEqual([now.plans[0].state,now.plans[0].approved],['draft',false],provider);
+  }
+}));

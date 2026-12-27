@@ -143,13 +143,14 @@ Tables: `platform_seo_scans`, `platform_seo_scan_pages`, `platform_seo_findings`
 ### Account and budget
 
 - **Account:** the project connects its own Meta ad account with a system-user token. The token is checked against the account and stored encrypted. The currency comes from Meta.
+- **Connecting again** (every ad channel): a new token for the connected account changes nothing. When another account is connected, or the same one after a disconnect, the caps are set again and the account's earlier plans are approved again; running plans keep running and can be paused.
 - **Caps:** daily per plan and monthly total, in the account currency. Setting them needs connection management and approval rights.
 
 ### Plans
 
 - **Objectives:** awareness or traffic, with an optional special ad category.
 - **Limits:** an end date is required (at most 31 days); daily budget ≤ daily cap; daily × days ≤ monthly cap; 1–10 countries; https link.
-- **Approval:** each plan is approved on its exact content. An edit clears the approval.
+- **Approval:** each plan is approved on its exact content. An edit clears the approval. A paused plan already at the provider can be approved again when its approval no longer counts.
 
 ### On Meta
 

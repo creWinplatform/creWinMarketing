@@ -1085,7 +1085,7 @@ export const MESSAGES_EN: Record<string, string> = {
   "Reklam planı sınırına ulaşıldı.": "The ad plan limit has been reached.",
   "Reklam yayınını başlatma bu sunucuda kapalı.": "Starting ads is turned off on this server.",
   "Reklam yönetimi için standart proje erişimi gerekli.": "Ad management needs standard project access.",
-  "Yalnız taslak planlar onaylanabilir.": "Only draft plans can be approved.",
+  "Yalnız taslak planlar ve onayı artık geçerli olmayan duraklatılmış planlar onaylanabilir.": "Only draft plans, and paused plans whose approval no longer counts, can be approved.",
   "Çalışan planlarla birlikte bu ayın planlanan harcaması aylık tavanı aşıyor.": "Together with running plans, this month's planned spend exceeds the monthly cap.",
   "Önce Meta reklam hesabını bağlayın.": "Connect the Meta ad account first.",
   "Önce bu reklam hesabı için bütçe tavanı belirleyin.": "Set budget caps for this ad account first.",
