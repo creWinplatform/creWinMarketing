@@ -264,7 +264,9 @@ WhatsApp has no channel broadcast API. The Cloud API sends messages to individua
   - a phone number ID, a WhatsApp Business account (WABA) ID and a system-user token;
   - the token must see the number, and the number must belong to that WABA;
   - the token is stored encrypted;
-  - replacing the number cancels open batches.
+  - replacing the number cancels open batches;
+  - connecting the same number and WABA again with a new token keeps templates, open batches and the webhook address;
+  - after a disconnect, or with another WABA, the number keeps its webhook address, open batches are cancelled and templates are fetched again.
 - **Templates:** fetched from Meta. Only `APPROVED` marketing or utility templates whose variables are all in the body are kept. Media headers, dynamic buttons and authentication templates are left out.
 
 ### Contacts and consent

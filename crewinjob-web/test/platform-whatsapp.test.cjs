@@ -67,6 +67,40 @@ test('a batch is approved on its exact content; rehearsal never contacts WhatsAp
   const second=(await draft(wa)).batches[0],approved=(await wa.approve({id:second.id,expectedDigest:second.digest})).batches.find(b=>b.id===second.id);
   await assert.rejects(async ()=>await wa.queue({id:approved.id,expectedDigest:approved.digest,mode:'send',acknowledged:true}),error=>error.status===409,'the server switch is off by default');
 }));
+const NEW_TOKEN='EAAFixtureWhatsAppNewToken_not_real',account=(phoneNumberId,accessToken=TOKEN,wabaId='9988776655')=>({phoneNumberId,wabaId,accessToken});
+const rows=f=>f.db.prepare("SELECT id,integration_id,active FROM platform_connections WHERE provider='whatsapp' ORDER BY integration_id").all();
+test('a new token for the connected number keeps its templates, approved batches and webhook',run(async f=>{
+  const {graph,calls}=fakeGraph(),wa=await setup(f,graph),first=(await wa.read()).account.connectionId;
+  const hook=(await wa.setupHooks({appSecret:'ab'.repeat(16)})).snapshot.hook.callbackPath;
+  let batch=(await draft(wa)).batches[0];batch=(await wa.approve({id:batch.id,expectedDigest:batch.digest})).batches[0];
+  const after=await wa.connect(account('1234567890',NEW_TOKEN));
+  assert.equal(after.account.connectionId,first);assert.equal(rows(f).length,1);assert.equal(after.hook.callbackPath,hook,'the address given to Meta goes on working');
+  assert.deepEqual(plain(after.templates.map(t=>t.name)),['gorselli','kampanya_duyuru']);
+  assert.equal(after.batches[0].state,'approved');assert.equal(after.batches[0].approved,true);
+  process.env.PLATFORM_WHATSAPP_SEND_ENABLED='1';await wa.queue({id:batch.id,expectedDigest:batch.digest,mode:'send',acknowledged:true});
+  assert.equal((await wa.process(batch.id)).counts.accepted,3);
+  assert.ok(calls.filter(call=>call.path==='1234567890/messages').every(call=>call.token===NEW_TOKEN),'the messages go with the new token');
+}));
+test('changing the number stops waiting batches, and an earlier number can be connected again',run(async f=>{
+  const {graph}=fakeGraph({'2234567890':()=>({status:200,payload:{display_phone_number:'+90 212 000 00 01',verified_name:'Ryzevo QA 2',quality_rating:'GREEN'}}),'9988776655/phone_numbers':()=>({status:200,payload:{data:[{id:'1234567890'},{id:'2234567890'}]}})}),wa=await setup(f,graph);
+  const first=(await wa.read()).account.connectionId,hook=(await wa.setupHooks({appSecret:'ab'.repeat(16)})).snapshot.hook.callbackPath;
+  let batch=(await draft(wa)).batches[0];batch=(await wa.approve({id:batch.id,expectedDigest:batch.digest})).batches[0];await wa.queue({id:batch.id,expectedDigest:batch.digest,mode:'rehearsal'});
+  const second=await wa.connect(account('2234567890'));
+  assert.notEqual(second.account.connectionId,first);assert.equal(second.batches[0].state,'cancelled');assert.equal(second.batches[0].counts.skipped,3);assert.equal(second.hook,null);assert.equal(second.templates.length,0);
+  assert.equal(f.db.prepare('SELECT encrypted_credentials e FROM platform_connections WHERE id=?').get(first).e,'','the token of the earlier number is gone');
+  const back=await wa.connect(account('1234567890',NEW_TOKEN));
+  assert.equal(back.account.connectionId,first);assert.equal(back.account.displayPhone,'+90 212 000 00 00');assert.equal(back.hook.callbackPath,hook);
+  assert.equal(back.templates.length,0,'templates are fetched again');assert.equal(back.batches[0].state,'cancelled','nothing that was stopped starts again');
+  assert.deepEqual(plain(rows(f).map(row=>[row.integration_id,row.active])),[['1234567890',1],['2234567890',0]]);
+}));
+test('after a disconnect or with another business account the number starts clean',run(async f=>{
+  const {graph}=fakeGraph({'9988776600/phone_numbers':()=>({status:200,payload:{data:[{id:'1234567890'}]}})}),wa=await setup(f,graph),{ProjectMarketingStore}=load('marketing-store.ts');
+  const approved=async()=>{let batch=(await draft(wa)).batches[0];batch=(await wa.approve({id:batch.id,expectedDigest:batch.digest})).batches[0];return batch.id;},state=(snapshot,id)=>snapshot.batches.find(item=>item.id===id).state;
+  let id=await approved();await new ProjectMarketingStore(f.db,f.scope).revokeConnection((await wa.read()).account.connectionId);assert.equal((await wa.read()).account,null);
+  let again=await wa.connect(account('1234567890'));assert.equal(state(again,id),'cancelled');assert.equal(again.templates.length,0);
+  await wa.refreshTemplates();id=await approved();
+  again=await wa.connect(account('1234567890',TOKEN,'9988776600'));assert.equal(again.account.wabaId,'9988776600');assert.equal(state(again,id),'cancelled');assert.equal(again.templates.length,0);assert.equal(rows(f).length,1);
+}));
 test('real sends need the switch, the publish duty and consent at the moment of sending; interrupted sends are never repeated',run(async f=>{
   const {graph,calls}=fakeGraph(),wa=await setup(f,graph);process.env.PLATFORM_WHATSAPP_SEND_ENABLED='1';
   const admin=await f.member('admin'),asAdmin=new ProjectWhatsApp(f.db,admin,KEY,graph);

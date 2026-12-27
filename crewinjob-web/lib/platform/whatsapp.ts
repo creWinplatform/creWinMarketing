@@ -124,12 +124,20 @@ export class ProjectWhatsApp{
     }catch{throw new MarketingStoreError('WhatsApp numarasına erişilemedi. Kimlikleri, anahtarın whatsapp_business_messaging ve whatsapp_business_management izinlerini kontrol edin.',502);}
     if(!Array.isArray(numbers)||!numbers.some(item=>item&&typeof item==='object'&&(item as Record<string,unknown>).id===phoneNumberId))throw new MarketingStoreError('Bu telefon numarası belirtilen WhatsApp Business hesabına ait değil.',409);
     return await this.db.transaction(async ()=>{
-      await this.authorize('connections.manage');const now=new Date().toISOString(),old=await this.connection(),id=`waconn_${randomUUID()}`;
+      await this.authorize('connections.manage');const now=new Date().toISOString(),old=await this.connection();
+      // A project has one row per number: the same number again (a new token, after a disconnect, or back from another
+      // number) keeps its row, so the webhook address given to Meta and the inbox go on working.
+      const known=await this.db.prepare("SELECT id FROM platform_connections WHERE organization_id=? AND project_id=? AND provider='whatsapp' AND integration_id=?").get(...this.args(),phoneNumberId) as {id:string}|undefined,id=known?.id||`waconn_${randomUUID()}`;
+      // Only the token of the connected number is new: its templates and waiting batches stay as they are.
+      let renewed=false;if(old?.id===id)try{renewed=decryptCredentials<Credentials>(old.encrypted_credentials,this.key,...this.args(),id).wabaId===wabaId;}catch{/* an unreadable earlier record: start clean */}
       const credentials:Credentials={accessToken:token,refreshToken:'',phoneNumberId,wabaId,displayPhone:clean(phone.display_phone_number,30)||phoneNumberId,verifiedName:clean(phone.verified_name,120),quality:clean(phone.quality_rating,20)||null,checkedAt:now};
-      if(old)await this.db.prepare("UPDATE platform_connections SET active=0,encrypted_credentials='',updated_at=? WHERE id=?").run(now,old.id);
-      await this.db.prepare("UPDATE platform_whatsapp_batches SET state='cancelled',revision=revision+1,updated_at=? WHERE organization_id=? AND project_id=? AND state IN ('draft','approved','queued')").run(now,...this.args());
-      await this.db.prepare("UPDATE platform_whatsapp_messages SET state='skipped',reason='number_changed',finished_at=? WHERE state='pending' AND batch_id IN (SELECT id FROM platform_whatsapp_batches WHERE organization_id=? AND project_id=?)").run(now,...this.args());
-      await this.db.prepare("INSERT INTO platform_connections(id,organization_id,project_id,provider,integration_id,account_name,encrypted_credentials,active,updated_at) VALUES(?,?,?,'whatsapp',?,?,?,1,?)").run(id,...this.args(),phoneNumberId,(credentials.verifiedName||credentials.displayPhone).slice(0,120),encryptCredentials(credentials,this.key,...this.args(),id),now);
+      if(old&&old.id!==id)await this.db.prepare("UPDATE platform_connections SET active=0,encrypted_credentials='',updated_at=? WHERE id=?").run(now,old.id);
+      if(!renewed){
+        await this.db.prepare("UPDATE platform_whatsapp_batches SET state='cancelled',revision=revision+1,updated_at=? WHERE organization_id=? AND project_id=? AND state IN ('draft','approved','queued')").run(now,...this.args());
+        await this.db.prepare("UPDATE platform_whatsapp_messages SET state='skipped',reason='number_changed',finished_at=? WHERE state='pending' AND batch_id IN (SELECT id FROM platform_whatsapp_batches WHERE organization_id=? AND project_id=?)").run(now,...this.args());
+        await this.db.prepare('DELETE FROM platform_whatsapp_templates WHERE connection_id=? AND organization_id=? AND project_id=?').run(id,...this.args());
+      }
+      await this.db.prepare("INSERT INTO platform_connections(id,organization_id,project_id,provider,integration_id,account_name,encrypted_credentials,active,updated_at) VALUES(?,?,?,'whatsapp',?,?,?,1,?) ON CONFLICT(id) DO UPDATE SET account_name=excluded.account_name,encrypted_credentials=excluded.encrypted_credentials,active=1,updated_at=excluded.updated_at").run(id,...this.args(),phoneNumberId,(credentials.verifiedName||credentials.displayPhone).slice(0,120),encryptCredentials(credentials,this.key,...this.args(),id),now);
       await this.audit('whatsapp.connect');return await this.read();
     });
   }
