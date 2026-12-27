@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { agentModule } from '@/lib/agent-bridge';
 import { platformDatabase } from '@/lib/platform/database';
 import { isRyzevoUnsubscribe,processRyzevoUnsubscribe } from '@/lib/platform/email-safety';
-import { isLegacyUnsubscribe, processLegacyUnsubscribe } from '@/lib/legacy-unsubscribe';
+import { isLegacyUnsubscribe, legacyEmailKey, legacyTokenKey, processLegacyUnsubscribe } from '@/lib/legacy-unsubscribe';
+import { crewinCompanyOptOut } from '@/lib/crewin-iys-email';
 import { readBoundedBodyBytes } from '@/lib/platform/request-json';
 import { MarketingStoreError } from '@/lib/platform/marketing-store';
 import { queueIysUnsubscribe } from '@/lib/platform/email-recipients';
 import { isProspectUnsubscribe, processProspectUnsubscribe } from '@/lib/platform/prospect-outreach';
 import { credentialEncryptionKey } from '@/lib/platform/credential-key';
+import { iysEnabled } from '@/lib/platform/iys-types';
 import { logUnexpected } from '@/lib/platform/server-log';
 const privateHeaders={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow'};
 
@@ -54,8 +56,16 @@ export async function POST(request: NextRequest) {
 
     // The legacy panel's own links (prospects, companies, manual addresses) are handled here, not by the backend.
     if (isLegacyUnsubscribe(token)) {
-      try { return NextResponse.json(await processLegacyUnsubscribe(token), { headers: privateHeaders }); }
+      let done: { unsubscribed: true };
+      try { done = await processLegacyUnsubscribe(token); }
       catch { return NextResponse.json({ error: INVALID_LINK }, { status: 400, headers: privateHeaders }); }
+      // A company registered in İYS: its opt-out is reported there too. The opt-out above stands whatever happens here.
+      if (iysEnabled()) {
+        const key = legacyTokenKey(token);
+        try { await crewinCompanyOptOut(platformDatabase(), credentialEncryptionKey(), email => legacyEmailKey(email) === key); }
+        catch (error) { logUnexpected('api/unsubscribe', error); }
+      }
+      return NextResponse.json(done, { headers: privateHeaders });
     }
 
     const result = await agentModule<Api>('modules/api.js').growthAnalyticsPublicPost('ProcessUnsubscribe', {

@@ -7,7 +7,7 @@ Bu belge Crewin ABP backend ekibi içindir (`api.crewin.org`). Pazarlama panelin
 - **WhatsApp:** +90 numaralar için İYS onayı aranır (`docs/CREWIN-WHATSAPP-CONSENT.md`).
 - **E-posta:**
   - Re-aktivasyon, iş eşleşme ve panelin gönderdiği kampanyalar İYS kapısından geçer.
-  - Kapı uyruğu TR olan ya da bilinmeyen alıcılara uygulanır; şirket ve prospect kitleleri tacir muafiyetiyle dışarıda.
+  - Kapı uyruğu TR olan ya da bilinmeyen alıcılardan onay arar. Şirket ve prospect kitlelerinden onay aranmaz; Türkiye'deki şirketler ilk e-postadan önce panelden İYS'ye kaydedilir ve ret verene gönderilmez (27 Aralık 2026).
   - Kapı şimdilik ölçüm modunda: e-postalar gider, yalnız "İYS zorunlu olsaydı kaç alıcı atlanacaktı" sayılır.
 - **İYS'ye bildirim:** panelin kuyruğu yapar (3 iş günü süresi, yeniden deneme, ekip uyarıları). Backend'in İYS'ye doğrudan bağlanması **gerekmez** (karar: 30 Ekim 2026).
 - **Eksik:** kayıt ve profil ekranında verilen izinler ile backend'deki çıkışlar panele gelmiyor. Bu yüzden İYS'ye bildirilemiyorlar ve e-posta kapısı zorunlu moda geçemiyor.
@@ -90,7 +90,8 @@ Kayıt ve profil için çoğunlukla `HS_WEB` ya da `HS_MOBIL` kullanılır.
 - **Backend'den beklenen:**
   - Bireysel kitlelerde Dispatch, uyruğu TR olan ya da bilinmeyen ve `marketingConsent` durumu `ONAY` olmayan alıcıyı göndermeden atlasın.
   - Atlananlar Dispatch sayaçlarında (`skipped`) görünsün.
-  - Prospect kitlesi tacir muafiyetiyle bu kuralın dışında kalır.
+  - Prospect kitlesi bu kuralın dışında kalır: panel `DispatchCampaign` çağrısından önce adresleri İYS'de denetler ve yalnız gidebilecekleri verir. Backend bu listeye adres eklememeli.
+  - Kayıtlı şirketler (`maritime_businesses`): "Türkiye" beyanından sonra panel kendisi gönderir. Yeniden Dispatch'le gidebilmesi için backend'in hangi şirketlere göndereceğini (adres ve ülke) önceden vermesi gerekir.
 - İYS'deki güncel durum (İYS tarafında verilen retler) panelde tutuluyor. Backend bu kuralı uygulayana kadar panel, zorunlu modda bireysel kitlelerin kampanyalarını Dispatch yerine kendi İYS kontrollü gönderimine yönlendiriyor (yapıldı, 30 Ekim 2026). Bu gönderim tek seferde en çok 500 alıcıyla sınırlı; büyük kampanyalar için backend'in bu kuralı uygulaması gerekiyor.
 - **Soru:** Dispatch dışında backend'in kendiliğinden gönderdiği ticari e-posta var mı (otomatik hatırlatma, bülten …)? Varsa listesi ve aynı kural.
 

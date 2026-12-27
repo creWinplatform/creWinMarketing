@@ -351,12 +351,29 @@ export async function projectOutreachIysState(db: Db, scope: Scope) {
   const rows = await db.prepare("SELECT country FROM platform_prospects WHERE organization_id=? AND project_id=? AND state='approved'").all(...args(scope)) as { country: string | null }[];
   return await outreachIysState(db, scope, rows.map(row => row.country || ''));
 }
+// One İYS sign-in shared by the checks of a whole campaign (İYS allows 100 sign-ins an hour); null when not connected.
+export async function iysClient(db: Db, scope: Scope, key: string, transport: IysTransport = fetchTransport) {
+  const creds = await credentials(db, scope, key); return creds ? new IysClient(creds, transport) : null;
+}
+// An opt-out that reaches the project as a one-way key of the address (the legacy panel's unsubscribe link): finds the
+// marked merchant behind it and queues the rejection for İYS. False when no merchant matches or it is known already.
+export async function queueMerchantOptOut(db: Db, scope: Scope, key: string, matches: (email: string) => boolean, actor: string) {
+  if (await iysScope(db, scope) !== 'tr') return false;
+  const rows = await db.prepare("SELECT m.recipient_key,m.encrypted_recipient,r.status FROM platform_iys_merchants m LEFT JOIN platform_iys_recipients r ON r.organization_id=m.organization_id AND r.project_id=m.project_id AND r.channel=m.channel AND r.recipient_key=m.recipient_key WHERE m.organization_id=? AND m.project_id=? AND m.channel='EPOSTA'").all(...args(scope)) as { recipient_key: string; encrypted_recipient: string; status: IysStatus | null }[];
+  for (const row of rows) {
+    const recipient = decryptCredentials<{ recipient: string }>(row.encrypted_recipient, key, ...args(scope), `iys-merchant:EPOSTA:${row.recipient_key}`).recipient;
+    if (!matches(recipient)) continue;
+    if (row.status === 'RET') return false;
+    return await queueIysConsent(db, scope, key, { channel: 'EPOSTA', recipient, status: 'RET', source: 'HS_WEB', consentDate: new Date().toISOString(), actor }) === 'queued';
+  }
+  return false;
+}
 // Before one sales email to a company in this country: marks the address as a merchant with the evidence (where the
 // company publishes it) and, when its status is older than a day, asks İYS once. Returns why the email may not go, or
 // null. With `register` (only for an email that would otherwise go now) an address İYS has no record of is registered;
 // without it, or when İYS refuses the registration, the answer is iys_unregistered. A company abroad is neither marked,
-// asked about nor registered.
-export async function checkOutreachRecipient(db: Db, scope: Scope, key: string, email: string, country: string, evidence: string, actor: string, transport: IysTransport = fetchTransport, register = false): Promise<IysGateReason | 'needs_exemption' | 'declared_none' | null> {
+// asked about nor registered. `client` shares one sign-in between the emails of a campaign.
+export async function checkOutreachRecipient(db: Db, scope: Scope, key: string, email: string, country: string, evidence: string, actor: string, transport: IysTransport = fetchTransport, register = false, client?: IysClient | null): Promise<IysGateReason | 'needs_exemption' | 'declared_none' | null> {
   const state = await outreachIysState(db, scope, [country]);
   if (state === 'not_required' || state === 'abroad') return null;
   if (state === 'declared_none') return 'declared_none';
@@ -371,8 +388,8 @@ export async function checkOutreachRecipient(db: Db, scope: Scope, key: string, 
   }
   const reason = await iysGate(db, scope, 'EPOSTA', id);
   if (reason !== 'iys_stale' && !(register && reason === 'iys_unregistered')) return reason;
-  const creds = await credentials(db, scope, key); if (!creds) return 'iys_not_connected';
-  try { await checkMerchant(db, scope, key, new IysClient(creds, transport), 'EPOSTA', value, register); }
+  const iys = client || await iysClient(db, scope, key, transport); if (!iys) return 'iys_not_connected';
+  try { await checkMerchant(db, scope, key, iys, 'EPOSTA', value, register); }
   catch (error) {
     console.warn('[ryzevo] İYS check of a sales email:', error instanceof IysError ? error.message : 'failed');
     return error instanceof IysError && error.code === 'rejected' ? 'iys_unregistered' : 'iys_stale';

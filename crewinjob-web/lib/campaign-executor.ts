@@ -11,7 +11,7 @@ import {
 import type { AdPlatform, CreateCampaignRequest } from '@/lib/ads-types';
 import { agentModule } from '@/lib/agent-bridge';
 import { extractPostId } from '@/lib/post-history';
-import { BUSINESS_AUDIENCES } from '@/lib/crewin-iys-email';
+import { BUSINESS_AUDIENCES, companyCountry } from '@/lib/crewin-iys-email';
 
 type JsonObject = Record<string, unknown>;
 
@@ -77,9 +77,10 @@ interface EmailRecipient {
   userId?: number | null;
   unsubscribeUrl?: string | null;
   nationality?: string | null; // İYS: TR ya da bilinmeyen uyrukta İYS onayı aranır
+  country?: string | null; // Şirketin ülkesi: Türkiye'deki ya da ülkesi yazılmayan şirket önce İYS'ye kaydedilir
 }
 
-// Şirket ve prospect kitleleri (BUSINESS_AUDIENCES): tacir muafiyeti, e-postada İYS aranmaz (lib/crewin-iys-email.ts)
+// Şirket ve prospect kitleleri (BUSINESS_AUDIENCES): tacir muafiyeti, onay aranmaz ama İYS kaydı ve ret kontrolü gerekir (lib/crewin-iys-email.ts)
 
 async function loadEmailRecipients(campaign: UnifiedCampaign) {
   const unique = new Map<string, EmailRecipient>();
@@ -88,7 +89,7 @@ async function loadEmailRecipients(campaign: UnifiedCampaign) {
   // backend'de geniş bir aday kitlesine dönüşebilir. CRM endpoint'i gelene
   // kadar yalnızca panelde açıkça verilen şirket adresleri kullanılır.
   if (BUSINESS_AUDIENCES.includes(campaign.audience.audienceType || '')) {
-    const items = Array.from(unique.values()).slice(0, 500);
+    const items = Array.from(unique.values()).slice(0, 500).map(item => ({ ...item, country: companyCountry(campaign.audience, item.email) || null }));
     return { items, totalCount: items.length, hasMore: false };
   }
   const api = agentModule<{ growthAnalyticsGet: (name: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> }>('modules/api.js');
@@ -146,9 +147,12 @@ async function runDelivery(campaign: UnifiedCampaign, delivery: CampaignDelivery
   }
 
   if (channel === 'email') {
+    // Pilot yalnız backend'in test adreslerine gider; panelin gönderimi bu listeyi bilmez ve herkese gönderirdi.
+    if (campaign.maxRecipients) throw new Error('Pilot gönderim yalnız backend üzerinden test adreslerine yapılır; bu kampanyanın backend şablonu yok veya İYS kontrolü gerekiyor. Hiçbir e-posta gönderilmedi; şablon seçin veya pilot gönderimini kapatın.');
     const audience = await loadEmailRecipients(campaign);
     const recipients = audience.items;
     if (!recipients.length) throw new Error('Seçilen segmentlerde e-posta alıcısı bulunamadı');
+    const business = BUSINESS_AUDIENCES.includes(campaign.audience.audienceType || '');
     const text = appendUtm(campaign.content.text, campaign, 'email', 'email');
     // text zaten UTM'li; htmlFromText çıktısına ikinci kez appendUtm uygulanmaz (&amp; içeren URL'ler bozulurdu)
     const html = withUnsubscribeFooter(campaign.content.html ? appendUtm(campaign.content.html, campaign, 'email', 'email') : htmlFromText(text));
@@ -160,7 +164,7 @@ async function runDelivery(campaign: UnifiedCampaign, delivery: CampaignDelivery
       ctaPath: ctaPathFor(campaign),
       // Backend unsubscribe linki olmayan (prospect/şirket/manuel) adreslere mailto ile çıkma bağlantısı
       allowMailtoUnsubscribe: true,
-      business: BUSINESS_AUDIENCES.includes(campaign.audience.audienceType || ''),
+      business,
     });
     const failed = Number(data.failed || 0);
     const deferred = audience.hasMore ? Math.max(0, audience.totalCount - recipients.length) : 0;
@@ -168,7 +172,7 @@ async function runDelivery(campaign: UnifiedCampaign, delivery: CampaignDelivery
     const iysSkipped = Number(iys.skipped || 0);
     if (failed && failed >= recipients.length) throw new Error(String(data.error || 'E-posta gönderimi başarısız'));
     const notes = [failed ? `${failed} alıcıya gönderilemedi` : '', deferred ? `${deferred} alıcı 500 kişilik senkron gönderim sınırının dışında kaldı` : '',
-      iysSkipped ? `${iysSkipped} alıcı İYS onayı olmadığı için atlandı` : '', iys.mode === 'measure' && iys.wouldSkip ? `İYS ölçümü: zorunlu olsaydı ${iys.wouldSkip} alıcı atlanacaktı` : ''].filter(Boolean);
+      iysSkipped ? business ? `${iysSkipped} şirkete gönderilmedi: İYS’de ret vermiş veya İYS’ye kaydedilemedi` : `${iysSkipped} alıcı İYS onayı olmadığı için atlandı` : '', iys.mode === 'measure' && !iysSkipped && iys.wouldSkip ? `İYS ölçümü: zorunlu olsaydı ${iys.wouldSkip} alıcı atlanacaktı` : ''].filter(Boolean);
     return { status: 'succeeded', sentCount: Number(data.sent ?? recipients.length - failed), failedCount: failed + deferred + iysSkipped, error: notes.join(' · ') || undefined };
   }
 

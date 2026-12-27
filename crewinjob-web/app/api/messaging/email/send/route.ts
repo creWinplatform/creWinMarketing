@@ -10,7 +10,7 @@ import {
 } from '@/lib/tracking-signature';
 import { publicAppUrl } from '@/lib/internal-fetch';
 import { legacySuppressed, legacyUnsubscribeUrl } from '@/lib/legacy-unsubscribe';
-import { crewinEmailGate, type CrewinEmailGateResult } from '@/lib/crewin-iys-email';
+import { companyEvidence, crewinEmailGate, type CrewinEmailGateResult } from '@/lib/crewin-iys-email';
 import { iysEnabled } from '@/lib/platform/iys-types';
 import { platformDatabase } from '@/lib/platform/database';
 import { credentialEncryptionKey } from '@/lib/platform/credential-key';
@@ -45,6 +45,7 @@ interface RecipientRef {
   userId?:         number | null;
   unsubscribeUrl?: string | null; // backend'in GetSeafarersByFillBucket ile döndürdüğü opak token'lı link
   nationality?:    string | null; // İYS: TR ya da bilinmeyen uyrukta İYS onayı aranır
+  country?:        string | null; // business: şirketin ülkesi; Türkiye'deki ya da bilinmeyen şirket önce İYS'ye kaydedilir
 }
 
 // İYS'nin bu gönderimdeki payı: zorunlu modda atlananlar, ölçüm modunda "zorunlu olsaydı" sayıları (lib/crewin-iys-email.ts)
@@ -62,7 +63,7 @@ interface SendBody {
   // Backend unsubscribe linki olmayan alıcılar (prospect/şirket/manuel adres) için mailto ile
   // "yanıtla-çık" bağlantısı kullanılsın mı? Yalnızca kampanya yürütücüsü açar.
   allowMailtoUnsubscribe?: boolean;
-  // Şirket ve prospect kitleleri (yalnız kampanya yürütücüsü): tacir muafiyeti, İYS aranmaz.
+  // Şirket ve prospect kitleleri (yalnız kampanya yürütücüsü): tacir muafiyeti, onay aranmaz; İYS kaydı ve ret kontrolü yapılır.
   business?: boolean;
 }
 
@@ -159,13 +160,15 @@ export async function POST(request: NextRequest) {
       const suppressed = await legacySuppressed(all.map(r => r.email));
       const unsuppressed = all.filter(r => !suppressed.has(r.email.trim().toLowerCase()));
       // İYS: zorunlu modda onaysız alıcı atlanır; ölçüm modunda herkese gider ve "zorunlu olsaydı" sayısı döner.
-      const gate = await crewinEmailGate(platformDatabase(), credentialEncryptionKey(), unsuppressed.map(r => ({ email: r.email, nationality: r.nationality, business: body.business === true })));
+      // Şirketler iki modda da aynı: Türkiye'dekiler ilk e-postadan önce kaydedilir, ret verene gitmez. Kayıt yapıldığı için en son denetlenir.
+      if (needsUnsubscribe && unsuppressed.some(recipient => !unsubscribeFor(recipient))) {
+        return NextResponse.json({ error: 'Unsubscribe bağlantısı olmayan alıcılar için marketing e-postası gönderilemez.' }, { status: 400 });
+      }
+      const gate = await crewinEmailGate(platformDatabase(), credentialEncryptionKey(), unsuppressed.map(r => ({ email: r.email, nationality: r.nationality, country: r.country, business: body.business === true })),
+        undefined, { evidence: companyEvidence(campaign) });
       if (gate.block) return NextResponse.json({ error: gate.block }, { status: 409 });
       const refs = unsuppressed.filter(r => gate.allowed.has(r.email.trim().toLowerCase()));
       if (!refs.length) return NextResponse.json({ sent: 0, failed: 0, errors: [], results: [], suppressed: suppressed.size, iys: iysView(gate) });
-      if (needsUnsubscribe && refs.some(recipient => !unsubscribeFor(recipient))) {
-        return NextResponse.json({ error: 'Unsubscribe bağlantısı olmayan alıcılar için marketing e-postası gönderilemez.' }, { status: 400 });
-      }
       const items = refs.map(r => {
         const unsubscribeUrl = unsubscribeFor(r);
         return {

@@ -13,7 +13,7 @@ const KEY='9a'.repeat(32),PASSWORD='crewin-iys-email-fixture-password',CREWIN={s
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'crewin-iys-email-'));let n=0;
 const paths=()=>{n++;return {mode:path.join(dir,`mode-${n}.json`),pending:path.join(dir,`pending-${n}.json`)};};
 const plain=value=>JSON.parse(JSON.stringify(value));
-const TR={email:'Ayse.Kaya@example.com',nationality:'TR'},UNKNOWN={email:'mehmet@example.com'},PH={email:'juan@example.com',nationality:'PH'},FIRM={email:'ops@shipco.example',business:true};
+const TR={email:'Ayse.Kaya@example.com',nationality:'TR'},UNKNOWN={email:'mehmet@example.com'},PH={email:'juan@example.com',nationality:'PH'},FIRM={email:'ops@shipco.example',business:true,country:'NL'},TR_FIRM={email:'ops@denizcilik.example',business:true,country:'Türkiye'};
 function fakeIys(){
  const state={requests:[],register:new Map(),changes:[]};
  const transport=async request=>{
@@ -34,10 +34,11 @@ async function setup(){
 }
 const onay=(fake,email)=>fake.state.register.set(`EPOSTA\n${email}`,{status:'ONAY',consentDate:'2026-10-01 10:00:00',source:'HS_WEB'});
 
-test('İYS applies to recipients whose nationality is TR or unknown, never to company audiences',()=>{
+test('İYS applies to people whose nationality, and companies whose country, is Türkiye or unknown',()=>{
  assert.equal(e.iysAppliesToEmail(TR),true);assert.equal(e.iysAppliesToEmail({...TR,nationality:' tr '}),true);
  assert.equal(e.iysAppliesToEmail(UNKNOWN),true);assert.equal(e.iysAppliesToEmail({email:'x@example.com',nationality:''}),true);
- assert.equal(e.iysAppliesToEmail(PH),false);assert.equal(e.iysAppliesToEmail(FIRM),false);assert.equal(e.iysAppliesToEmail({...TR,business:true}),false);
+ assert.equal(e.iysAppliesToEmail(PH),false);assert.equal(e.iysAppliesToEmail(FIRM),false);assert.equal(e.iysAppliesToEmail(TR_FIRM),true);
+ assert.equal(e.iysAppliesToEmail({email:'x@firm.example',business:true}),true);assert.equal(e.iysAppliesToEmail({...PH,business:true}),true,'a company goes by its country, not by a nationality');
 });
 
 test('measure mode: everyone gets the email; the result says who İYS would stop and unknown recipients are queued encrypted',async()=>{
@@ -87,22 +88,27 @@ test('the worker asks İYS about up to 50 queued addresses once Crewin is connec
  }finally{f.db.close();}
 });
 
-test('the backend Dispatch stays open for company audiences and in measure mode; enforce mode sends individuals through the panel',async()=>{
- const p=paths();
- for(const type of ['seafarers',undefined,'maritime_businesses','company_prospects'])assert.equal((await e.crewinDispatchAllowed(type,p.mode)),true,'measure: '+type);
- await e.setCrewinEmailMode('enforce','legacy-admin',p.mode);
- assert.equal((await e.crewinDispatchAllowed('seafarers',p.mode)),false);assert.equal((await e.crewinDispatchAllowed(undefined,p.mode)),false);
- assert.equal((await e.crewinDispatchAllowed('maritime_businesses',p.mode)),true);assert.equal((await e.crewinDispatchAllowed('company_prospects',p.mode)),true);
+test('the backend Dispatch: individuals until enforce mode, registered companies until the declaration, a prospect list always',async()=>{
+ const f=await setup(),p=paths(),allowed=async()=>{const out={};for(const type of ['seafarers','','maritime_businesses','company_prospects'])out[type||'none']=await e.crewinDispatchAllowed(()=>f.db,type,p.mode);return out;};
+ const needed=(emails,companyCountries)=>e.crewinCompanyCheckNeeded(()=>f.db,{companyCountries},emails,p.mode);
+ try{
+  assert.deepEqual(await allowed(),{seafarers:true,none:true,maritime_businesses:true,company_prospects:true});assert.equal(await needed(['a@b.example']),false,'nothing changes before the declaration');
+  await f.panel.declare({scope:'tr'});assert.deepEqual(await allowed(),{seafarers:true,none:true,maritime_businesses:false,company_prospects:true});
+  assert.equal(await needed(['a@b.example']),true);assert.equal(await needed(['A@b.example'],{'a@b.example':'Almanya'}),false);assert.equal(await needed(['a@b.example','c@d.example'],{'a@b.example':'DE'}),true);
+  await f.panel.declare({scope:'none'});assert.equal((await allowed()).maritime_businesses,true);assert.equal(await needed(['a@b.example']),false);
+  await e.setCrewinEmailMode('enforce','legacy-admin',p.mode);assert.deepEqual(await allowed(),{seafarers:false,none:false,maritime_businesses:true,company_prospects:true});
+ }finally{f.db.close();}
  const dispatch=fs.readFileSync(path.join(__dirname,'..','lib/campaign-dispatch.ts'),'utf8');
- assert.match(dispatch,/canUseBackendDispatch[\s\S]*return await crewinDispatchAllowed\(campaign\.audience\.audienceType\)/,'launch and run-due fall back to the gated send');
- assert.match(dispatch,/createCampaignDispatch[\s\S]*crewinDispatchAllowed[\s\S]*iys_enforce/,'a direct dispatch is refused with a reason');
+ assert.match(dispatch,/canUseBackendDispatch[\s\S]*return await crewinDispatchAllowed\(platformDatabase, campaign\.audience\.audienceType\)/,'launch and run-due fall back to the gated send');
+ assert.match(dispatch,/createCampaignDispatch[\s\S]*crewinDispatchAllowed[\s\S]*throw iysRefusal/,'a direct dispatch is refused with a reason');
  assert.match(dispatch,/action === 'retry' && !\(await crewinDispatchAllowed/,'a retry is a new send');
 });
 
-test('every legacy email path goes through the gate; company campaigns use the merchant exemption',()=>{
+test('every legacy email path goes through the gate; company campaigns say so, with the country',()=>{
  const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
  for(const file of ['app/api/messaging/email/send/route.ts','app/api/messaging/email/send-job-match/route.ts'])assert.match(read(file),/crewinEmailGate\(platformDatabase\(\), credentialEncryptionKey\(\)/,file);
- assert.match(read('lib/campaign-executor.ts'),/business: BUSINESS_AUDIENCES\.includes/);
+ assert.match(read('lib/campaign-executor.ts'),/business = BUSINESS_AUDIENCES\.includes/);assert.match(read('lib/campaign-executor.ts'),/country: companyCountry\(campaign\.audience, item\.email\)/);
+ assert.match(read('app/api/messaging/email/send/route.ts'),/country: r\.country, business: body\.business === true/);
  assert.match(read('app/api/platform/worker/route.ts'),/crewinIysEmailBackfill\(db,credentialEncryptionKey\(\)\)/);
  assert.match(read('app/api/platform/iys/route.ts'),/crewin_email_mode[\s\S]*'connections\.manage'/);
 });

@@ -427,7 +427,7 @@ function ResearchProgressPanel({ progress, lang }: { progress: ResearchProgress;
   </div>;
 }
 
-export default function ProspectFinderPanel({ lang, onUseInCampaign }: { lang: Lang; onUseInCampaign: (emails: string[]) => void }) {
+export default function ProspectFinderPanel({ lang, onUseInCampaign }: { lang: Lang; onUseInCampaign: (leads: { email: string; country?: string }[]) => void }) {
   const t = (tr: string, en: string) => lang === 'tr' ? tr : en;
   const fid = useId();
   const [mode, setMode] = useState<Mode>(() => urlView<Mode>(['research', 'add', 'pool'], 'research', 'section'));
@@ -764,12 +764,12 @@ export default function ProspectFinderPanel({ lang, onUseInCampaign }: { lang: L
     setBusy(true); setError('');
     try {
       await prospectRequest('Preflight', 'POST', { prospectIds: items.map(item => item.id), emails: items.map(item => item.email), channel: 'email' });
-      onUseInCampaign(items.map(item => item.email));
+      onUseInCampaign(items.map(item => ({ email: item.email, country: item.country })));
     } catch (err) { setError(err instanceof Error ? err.message : t('Kampanya ön kontrolü başarısız.', "Campaign preflight didn't pass.")); }
     finally { setBusy(false); }
   };
   const toggleSelected = (id: string) => setSelectedIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
-  const selectedApprovedEmails = approvedLeads.filter(item => selectedIds.length === 0 || selectedIds.includes(item.id)).map(item => item.email);
+  const selectedApproved = approvedLeads.filter(item => selectedIds.length === 0 || selectedIds.includes(item.id)).map(item => ({ email: item.email, country: item.country }));
 
   return <section className="border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg overflow-hidden">
     <div className="p-5 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50">
@@ -789,7 +789,7 @@ export default function ProspectFinderPanel({ lang, onUseInCampaign }: { lang: L
             <input value={search} onChange={event => setSearch(event.target.value)} aria-label={t('Firma, ülke veya e-posta ara', 'Search company, country or email')} className="w-full border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white sm:w-72" placeholder={t('Firma, ülke veya e-posta ara', 'Search company, country or email')} />
             <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)} aria-label={t('Durum filtresi', 'Status filter')} className="w-full border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white sm:w-auto"><option value="all">{t('Tüm durumlar', 'All statuses')}</option>{STATUS_OPTIONS.map(item => <option key={item} value={item}>{label(item, lang)}</option>)}</select>
           </div>
-          <button type="button" onClick={() => onUseInCampaign(selectedApprovedEmails)} disabled={!selectedApprovedEmails.length} className="bg-green-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40">{t('Onaylı lead’leri kampanyaya aktar', 'Use approved leads in campaign')} ({selectedApprovedEmails.length})</button>
+          <button type="button" onClick={() => onUseInCampaign(selectedApproved)} disabled={!selectedApproved.length} className="bg-green-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40">{t('Onaylı lead’leri kampanyaya aktar', 'Use approved leads in campaign')} ({selectedApproved.length})</button>
         </div>
 
         <div className="hidden overflow-x-auto border border-slate-200 dark:border-slate-700 md:block">
@@ -821,7 +821,7 @@ export default function ProspectFinderPanel({ lang, onUseInCampaign }: { lang: L
           {expandedLeadId === item.id && <div className="border border-t-0 border-cyan-200 dark:border-cyan-900"><ProspectDecisionPanel item={item} lang={lang} /></div>}
         </div>)}{!filteredLeads.length && <div className="py-10 text-center text-sm text-slate-600">{t('Henüz prospect yok.', 'No prospects yet.')}</div>}</div>
       </div>}
-      {mode === 'pool' && <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-200 dark:border-slate-700 pt-4"><button type="button" onClick={() => void verifyEmails(leads.filter(item => item.status !== 'rejected'))} disabled={busy || !leads.some(item => item.status !== 'rejected')} className="border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 px-3 py-2 rounded-lg text-xs disabled:opacity-40">{t('Havuzdaki e-postaları doğrula', 'Verify emails in the pool')}</button><button type="button" onClick={() => void checkSuppression(approvedLeads.filter(item => selectedIds.length === 0 || selectedIds.includes(item.id)))} disabled={busy || !selectedApprovedEmails.length} className="border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 px-3 py-2 rounded-lg text-xs disabled:opacity-40">{t('Seçili suppression durumunu kontrol et', 'Check suppression for selected')}</button>{selectedApprovedEmails.length === 1 && <button type="button" onClick={() => void suppressLead(approvedLeads.find(item => item.email === selectedApprovedEmails[0])!)} disabled={busy} className="border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 px-3 py-2 rounded-lg text-xs disabled:opacity-40">{t('Seçili lead’i engelle', 'Suppress selected lead')}</button>}{providerStatus && <span className="text-xs text-slate-500 dark:text-slate-400">{t('Sağlayıcı:', 'Provider:')} {providerStatus}</span>}{sourceCount !== null && <span className="text-xs text-slate-500 dark:text-slate-400">{sourceCount} {t('araştırma kaynağı', 'research sources')}</span>}{operationMessage && <span role="status" className="text-xs text-green-700 dark:text-green-300"><Msg text={operationMessage} /></span>}</div>}
+      {mode === 'pool' && <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-200 dark:border-slate-700 pt-4"><button type="button" onClick={() => void verifyEmails(leads.filter(item => item.status !== 'rejected'))} disabled={busy || !leads.some(item => item.status !== 'rejected')} className="border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 px-3 py-2 rounded-lg text-xs disabled:opacity-40">{t('Havuzdaki e-postaları doğrula', 'Verify emails in the pool')}</button><button type="button" onClick={() => void checkSuppression(approvedLeads.filter(item => selectedIds.length === 0 || selectedIds.includes(item.id)))} disabled={busy || !selectedApproved.length} className="border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 px-3 py-2 rounded-lg text-xs disabled:opacity-40">{t('Seçili suppression durumunu kontrol et', 'Check suppression for selected')}</button>{selectedApproved.length === 1 && <button type="button" onClick={() => void suppressLead(approvedLeads.find(item => item.email === selectedApproved[0].email)!)} disabled={busy} className="border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 px-3 py-2 rounded-lg text-xs disabled:opacity-40">{t('Seçili lead’i engelle', 'Suppress selected lead')}</button>}{providerStatus && <span className="text-xs text-slate-500 dark:text-slate-400">{t('Sağlayıcı:', 'Provider:')} {providerStatus}</span>}{sourceCount !== null && <span className="text-xs text-slate-500 dark:text-slate-400">{sourceCount} {t('araştırma kaynağı', 'research sources')}</span>}{operationMessage && <span role="status" className="text-xs text-green-700 dark:text-green-300"><Msg text={operationMessage} /></span>}</div>}
     </div>
   </section>;
 }

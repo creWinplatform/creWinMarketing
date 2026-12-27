@@ -27,6 +27,7 @@ const NOT_A_MISSING_RECORD = new Set(['H129', 'H268', 'H355']);
 
 export class IysClient {
   private token = '';
+  private signing: Promise<void> | null = null;
   constructor(private credentials: IysCredentials, private transport: IysTransport = fetchTransport) {}
   private url(path: string) { return IYS_BASE[this.credentials.environment] + path; }
   private brandPath(suffix: string) { return `/sps/${encodeURIComponent(this.credentials.iysCode)}/brands/${encodeURIComponent(this.credentials.brandCode)}${suffix}`; }
@@ -43,11 +44,13 @@ export class IysClient {
     if (response.status !== 200 || typeof token !== 'string' || !token) throw new IysError('unavailable', 'İYS oturumu açılamadı.');
     this.token = token;
   }
+  // Requests that run side by side share one sign-in: İYS allows 100 an hour.
+  private signIn() { return this.signing ||= this.login().finally(() => { this.signing = null; }); }
   // One request with the current token; an expired token is renewed once.
   private async call(method: 'GET' | 'POST', path: string, body?: unknown) {
-    if (!this.token) await this.login();
-    let response = await this.send(method, path, body);
-    if (response.status === 401) { await this.login(); response = await this.send(method, path, body); }
+    if (!this.token) await this.signIn();
+    const used = this.token; let response = await this.send(method, path, body);
+    if (response.status === 401) { if (this.token === used) await this.signIn(); response = await this.send(method, path, body); }
     if (response.status >= 500 || response.status === 429) throw new IysError('unavailable', `İYS geçici olarak yanıt vermedi (${response.status}).`);
     return response;
   }

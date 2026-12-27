@@ -1,6 +1,9 @@
 import { agentModule } from '@/lib/agent-bridge';
 import { audienceSegmentFilters, getCampaign, updateCampaign, type CampaignDispatch, type FillBucket, type UnifiedCampaign } from '@/lib/campaigns';
-import { crewinDispatchAllowed } from '@/lib/crewin-iys-email';
+import { companyCountry, companyEvidence, crewinCompanyCheckNeeded, crewinDispatchAllowed, crewinEmailGate } from '@/lib/crewin-iys-email';
+import { legacySuppressed } from '@/lib/legacy-unsubscribe';
+import { platformDatabase } from '@/lib/platform/database';
+import { credentialEncryptionKey } from '@/lib/platform/credential-key';
 
 type MarketingApi = {
   marketingCampaignGet: (name: string, query: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -52,6 +55,10 @@ function api() {
   return agentModule<MarketingApi>('modules/api.js');
 }
 
+const iysRefusal = (campaign: UnifiedCampaign) => new CampaignDispatchError('iys_enforce', campaign.audience.audienceType === 'maritime_businesses'
+  ? 'İYS açıkken kayıtlı şirketlere backend gönderimi kapalı; panel onlara İYS kontrolüyle kendisi gönderir. Bu kampanya daha önce backend ile başladıysa yeni bir kampanya oluşturun.'
+  : 'Zorunlu İYS modunda bireysel kitlelere backend gönderimi kapalı; kampanyayı başlatın, panel İYS kontrolüyle gönderir.');
+
 async function requireCampaign(id: string): Promise<UnifiedCampaign> {
   const campaign = await getCampaign(id);
   if (!campaign) throw new Error('Kampanya bulunamadı');
@@ -74,11 +81,12 @@ function requireActiveDispatchId(campaign: UnifiedCampaign): number {
   return dispatchId;
 }
 
-// Backend Dispatch İYS kapısından geçmez: zorunlu İYS modunda bireysel kitlelerin kampanyaları panelin kapılı
-// gönderimine (lib/campaign-executor.ts → /api/messaging/email/send) düşer; şirket ve prospect kitleleri tacir muafiyetinde.
+// Backend Dispatch İYS kapısından geçmez. Zorunlu İYS modunda bireysel kitleler, İYS beyanından sonra da kayıtlı şirketler
+// panelin kapılı gönderimine (lib/campaign-executor.ts → /api/messaging/email/send) düşer. Prospect listesi backend'de
+// kalır (şablon ve oradaki çıkışlar korunur): panel adresleri önce İYS'de denetler, yalnız gidebilecekleri verir.
 export async function canUseBackendDispatch(campaign: UnifiedCampaign): Promise<boolean> {
   const isProspectCampaign = campaign.audience.audienceType === 'company_prospects';
-  return await crewinDispatchAllowed(campaign.audience.audienceType)
+  return await crewinDispatchAllowed(platformDatabase, campaign.audience.audienceType)
     && campaign.deliveries.length === 1
     && campaign.deliveries[0]?.channel === 'email'
     && Boolean(campaign.backendChannels?.email?.templateId || campaign.content.templateId)
@@ -110,16 +118,34 @@ function audienceRange(buckets: FillBucket[]) {
   return { profileMin: Math.min(...ranges.map(range => range[0])), profileMax: Math.max(...ranges.map(range => range[1])) };
 }
 
+type HeldBack = NonNullable<UnifiedCampaign['heldBack']>;
+/** İYS'nin prospect listesindeki payı: Türkiye'deki şirketler gönderimden hemen önce kaydedilir, ret verenler ayrılır. */
+async function checkedCompanies(campaign: UnifiedCampaign, emails: string[]): Promise<{ send: string[]; heldBack: HeldBack }> {
+  if (!(await crewinCompanyCheckNeeded(platformDatabase, campaign.audience, emails))) return { send: emails, heldBack: [] };
+  if (campaign.launchAt && new Date(campaign.launchAt).getTime() > Date.now()) {
+    throw new CampaignDispatchError('iys_schedule', 'İleri tarihli kampanyada şirketlerin İYS kaydı ve ret durumu gönderimden hemen önce denetlenir. Kampanya zamanı gelince kendiliğinden başlar; hemen göndermek için yayın zamanını kaldırın.');
+  }
+  const gate = await crewinEmailGate(platformDatabase(), credentialEncryptionKey(), emails.map(email => ({ email, business: true, country: companyCountry(campaign.audience, email) })),
+    undefined, { evidence: companyEvidence(campaign.id) });
+  if (gate.block) throw new CampaignDispatchError('iys_companies', gate.block);
+  return { send: emails.filter(email => gate.allowed.has(email)), heldBack: gate.skipped.map(item => ({ email: item.email, reason: 'iys' as const })) };
+}
+
 export async function createCampaignDispatch(id: string): Promise<UnifiedCampaign> {
   const campaign = await requireCampaign(id);
-  if (!(await crewinDispatchAllowed(campaign.audience.audienceType))) throw new CampaignDispatchError('iys_enforce', 'Zorunlu İYS modunda bireysel kitlelere backend gönderimi kapalı; kampanyayı başlatın, panel İYS kontrolüyle gönderir.');
+  if (!(await crewinDispatchAllowed(platformDatabase, campaign.audience.audienceType))) throw iysRefusal(campaign);
   if (!(await canUseBackendDispatch(campaign))) throw new Error('Background dispatch için yalnız e-posta kanalı ve backend şablonu gereklidir.');
   const isProspectCampaign = campaign.audience.audienceType === 'company_prospects';
   const templateId = campaign.backendChannels?.email?.templateId || campaign.content.templateId;
   const integrationId = campaign.maxRecipients ? PILOT_INTEGRATION_ID : campaign.id;
   let result: Record<string, unknown>;
+  let heldBack: HeldBack = [];
   if (isProspectCampaign) {
-    const recipients = Array.from(new Set((campaign.audience.manualEmails || []).map(item => item.trim().toLowerCase()).filter(Boolean)));
+    const listed = Array.from(new Set((campaign.audience.manualEmails || []).map(item => item.trim().toLowerCase()).filter(Boolean)));
+    // Panelin kendi çıkış bağlantısıyla ayrılanları backend bilmez.
+    const optedOut = await legacySuppressed(listed);
+    let recipients = listed.filter(email => !optedOut.has(email));
+    if (!recipients.length) throw new CampaignDispatchError('all_opted_out', 'Listedeki adreslerin hepsi abonelikten çıkmış; hiçbir e-posta gönderilmedi.');
     const preflight = await api().marketingProspectPost('Preflight', {
       prospectIds: [],
       emails: recipients,
@@ -132,6 +158,10 @@ export async function createCampaignDispatch(id: string): Promise<UnifiedCampaig
     if (preflightRoot && (preflightRoot.allowed === false || preflightRoot.canDispatch === false || preflightRoot.valid === false)) {
       throw new Error(String(preflightRoot.error || preflightRoot.message || 'Prospect kampanyası gönderim ön kontrolünden geçemedi.'));
     }
+    const checked = await checkedCompanies(campaign, recipients);
+    recipients = checked.send;
+    heldBack = [...listed.filter(email => optedOut.has(email)).map(email => ({ email, reason: 'opted_out' as const })), ...checked.heldBack];
+    if (!recipients.length) throw new CampaignDispatchError('iys_companies', 'İYS listedeki şirketlerin hiçbirine göndermeye izin vermiyor (ret vermişler veya kaydedilemediler); hiçbir e-posta gönderilmedi.');
     result = await api().marketingProspectPost('DispatchCampaign', {
       campaignId: campaign.backendId || null,
       campaignIntegrationId: integrationId,
@@ -172,6 +202,7 @@ export async function createCampaignDispatch(id: string): Promise<UnifiedCampaig
   const newActiveDispatchId = activeDispatchId(result);
   return (await updateCampaign(id, {
     dispatch,
+    ...(isProspectCampaign ? { heldBack } : {}),
     ...(newActiveDispatchId !== undefined ? { activeDispatchId: newActiveDispatchId } : {}),
     status: dispatch.status === 'completed' ? 'completed' : 'running',
     launchedAt: campaign.launchedAt || new Date().toISOString(),
@@ -209,8 +240,15 @@ export async function mutateCampaignDispatch(id: string, action: 'cancel' | 'ret
     ? (campaign.dispatch?.dispatchId || campaign.activeDispatchId)
     : (campaign.activeDispatchId ?? campaign.dispatch?.dispatchId);
   if (!dispatchId) throw new Error('Dispatch bulunamadı');
-  // Durdurmak her zaman serbest; yeniden denemek yeni gönderimdir ve zorunlu İYS modunda bireysel kitlelere kapalıdır.
-  if (action === 'retry' && !(await crewinDispatchAllowed(campaign.audience.audienceType))) throw new CampaignDispatchError('iys_enforce', 'Zorunlu İYS modunda bireysel kitlelere backend gönderimi kapalı; kampanyayı başlatın, panel İYS kontrolüyle gönderir.');
+  // Durdurmak her zaman serbest; yeniden denemek yeni gönderimdir ve İYS'nin backend gönderimini kapattığı kitlelere kapalıdır.
+  if (action === 'retry' && !(await crewinDispatchAllowed(platformDatabase, campaign.audience.audienceType))) throw iysRefusal(campaign);
+  if (action === 'retry' && isProspectCampaign) {
+    // Backend'in elindeki liste değiştirilemez: verilen adreslerden biri artık gönderilemiyorsa yeniden deneme de olmaz.
+    const left = new Set((campaign.heldBack || []).map(item => item.email));
+    const given = Array.from(new Set((campaign.audience.manualEmails || []).map(item => item.trim().toLowerCase()).filter(email => email && !left.has(email))));
+    const refused = (await legacySuppressed(given)).size || (await checkedCompanies({ ...campaign, launchAt: undefined }, given)).heldBack.length;
+    if (refused) throw new CampaignDispatchError('iys_companies', `${refused} şirket ilk gönderimden sonra çıktı veya İYS’de ret verdi; bu gönderim yeniden denenemez. Kalan adreslerle yeni bir kampanya oluşturun.`);
+  }
   const post = (name: string, body: Record<string, unknown>) => isProspectCampaign
     ? api().marketingProspectPost(name, body)
     : api().marketingCampaignPost(name, body);

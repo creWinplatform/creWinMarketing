@@ -11,7 +11,7 @@ Setting it to `1` and restarting turns everything below back on (a production bu
 
 ## Decisions
 - **Duty:** İYS is mandatory for a project that declares "we send commercial messages to recipients in Turkey". Without a declaration, live email and WhatsApp stay closed; rehearsals work. A "no" is recorded with who and when.
-- **Scope:** Ryzevo projects, and Crewin's own WhatsApp and email senders. Crewin declares and connects on its own project. Its WhatsApp gate applies to Turkish (+90) numbers; its email gate applies to recipients whose nationality is TR or unknown, skips company audiences (merchant exemption) and starts in measure mode (`docs/CREWIN-WHATSAPP-CONSENT.md`).
+- **Scope:** Ryzevo projects, and Crewin's own WhatsApp and email senders. Crewin declares and connects on its own project. Its WhatsApp gate applies to Turkish (+90) numbers; its email gate asks for a consent from recipients whose nationality is TR or unknown and starts in measure mode, and it registers the companies of its company campaigns (`docs/CREWIN-WHATSAPP-CONSENT.md`).
 - **Recipients:** treated as individuals (BIREYSEL). The merchant (tacir/esnaf) exemption is off unless the project turns it on (schema 77, below).
 - **Channels:** email is EPOSTA; WhatsApp is MESAJ.
 - **Deadline:** three business days (`iysDueAt`).
@@ -83,7 +83,7 @@ Commercial messages to merchants and tradespeople (tacir/esnaf) need no prior co
 
 - Recipient or connection managers mark email addresses or phones as merchants, with an evidence note such as a trade name or tax number (`addMerchants`, `removeMerchant`).
 - Marking needs the exemption on.
-- The list is stored in `platform_iys_merchants`, encrypted and masked, with at most 2,000 per project.
+- The list is stored in `platform_iys_merchants`, encrypted and masked, with at most 20,000 per project (2,000 until 27 December 2026).
 
 **The gate for a marked recipient**
 
@@ -114,6 +114,7 @@ The regulation on commercial electronic messages (Art. 6/6) asks for two steps b
 | Channel | When |
 |---|---|
 | Sales emails to companies in Türkiye, or without a known country | right before the first email, after the other checks; an approval alone, or an email that still waits, registers nobody |
+| Crewin's company and prospect campaigns: companies in Türkiye, or without a country in the list | when the campaign starts, before its first email (`lib/crewin-iys-email.ts`) |
 | Marked merchants of email pilots and WhatsApp | when the team presses "Check recipients in IYS"; until then the gate answers `iys_unregistered` |
 
 **What is sent** (`checkMerchant` in `lib/platform/iys.ts`): `POST .../consents` with the recipient, the channel, `status: ONAY` and `recipientType: TACIR`. There is no source and no date: İYS asks for them only when a consent was given, and here none was.
@@ -127,6 +128,7 @@ The regulation on commercial electronic messages (Art. 6/6) asks for two steps b
 - After connecting an İYS account (also from the sandbox to the live one), every merchant is looked up again and registered there when needed.
 - `H174` (İYS already holds this status) counts as done. `H175` for an opt-out (İYS has no record to reject) needs no report: the opt-out holds in Ryzevo.
 - Each registration is written to the audit log (`iys.merchant.register`).
+- A campaign shares one İYS sign-in (`iysClient`) and sends at most 8 requests a second. İYS allows 10 a second, 1,000 status queries and 100 sign-ins an hour per IP address.
 
 **Panel:** the merchant list shows "registered in IYS", "rejected in IYS" or "no record in IYS" for each address.
 
@@ -176,6 +178,24 @@ Every other country uses the one zone most of its companies are in. "Weekdays" i
 
 Tests: `test/platform-prospect-abroad.test.cjs`.
 
+## Access to İYS's API: usually through an authorised integrator (checked 27 December 2026)
+
+The software alone is not enough. Its requests go straight to İYS's own API (`api.iys.org.tr`), and İYS opens that API to few companies:
+
+| Rule | Source |
+|---|---|
+| A company may record consents and rejections itself or through an integrator; nobody without the ministry's authorisation may do it for others | Communiqué on İYS integrators, Art. 4 and 7 (`https://www.resmigazete.gov.tr/eskiler/2024/09/20240918-6.htm`) |
+| A company may connect its own systems to İYS, under a contract | the same, Art. 14 |
+| With fewer than 250,000 addresses, a company reaches the integration (API) services only through an integrator it authorises in İYS; above that it contacts İYS | `https://iys.org.tr/hizmet-saglayici/kurumsal-hizmetler` |
+| Adding, changing and looking up records by hand on İYS's website is free, without a limit on addresses | the same page |
+
+What this means here:
+
+- **Before switching İYS on, choose the way in.** Either İYS gives the company its own API user, or an integrator from İYS's list (`https://iys.org.tr/is-ortaklari`) does the exchange. Then `lib/platform/iys-client.ts` has to speak that integrator's API: not built, and each integrator has its own.
+- **What stays the same:** the declaration, the registration before the first message, the rejection check, the gate and the queue do not depend on which way is used. Only `IysClient` (sign-in, status, register, change feed) is replaced.
+- **Ryzevo for its customers:** registering the recipients of other companies may count as an integrator's service, which needs the ministry's authorisation. Ask a legal adviser and İYS before offering it; working through an authorised integrator avoids the question.
+- **The company itself** needs an İYS membership and its brand in İYS in every case.
+
 ## Open points
 - **API details:** the paths, fields and error codes were compared with İYS's own documentation (`https://apidocs.iys.org.tr`, version 3.2.4 of 9 November 2026) on 27 December 2026:
   - `POST /oauth2/token`;
@@ -183,13 +203,14 @@ Tests: `test/platform-prospect-abroad.test.cjs`.
   - `POST /sps/{iysCode}/brands/{brandCode}/consents`;
   - `POST .../consents/status`;
   - `GET .../consents/changes?after=`.
-  - The live server allows, per IP address, 10 requests a second, 1,000 status queries an hour and 100 sign-ins an hour. Each look-up for a sales email signs in once.
+  - The live server allows, per IP address, 10 requests a second, 1,000 status queries an hour and 100 sign-ins an hour. Each look-up for a sales email signs in once; a Crewin company campaign signs in once in all.
   - Still to try in the sandbox before going live: the answer for an address without a record (above) and the paging of the change feed.
 - **Not built yet:**
   - SMS;
   - religious holidays for 2028 onwards (add them to `TR_RELIGIOUS_HOLIDAYS` when Diyanet publishes the dates);
   - Reporting Crewin's sign-up email consents (ONAY) and backend opt-outs (RET): the panel's queue will report them once the backend exposes consent changes (`docs/CREWIN-BACKEND-IYS.md`).
-  - Crewin campaigns sent by the backend's own Dispatch are not measured. In enforce mode the panel sends individual audiences itself, through the gate, until the backend applies the same rule.
+  - a connection through an authorised integrator (above);
+  - Crewin campaigns to individuals sent by the backend's own Dispatch are not measured. In enforce mode the panel sends individual audiences itself, through the gate, until the backend applies the same rule. Company campaigns are covered (`docs/CREWIN-WHATSAPP-CONSENT.md`).
   - Turkish recipients only: Crewin applies its gates to +90 numbers and to TR or unknown nationalities; Ryzevo projects still apply them to every recipient of a campaign, a pilot or a WhatsApp message (sales emails follow the company's country, above).
 
 ## Tests

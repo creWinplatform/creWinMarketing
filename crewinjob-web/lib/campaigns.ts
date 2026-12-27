@@ -36,6 +36,8 @@ export interface CampaignAudience {
   activity?: 'all' | 'active' | 'inactive';
   reachableChannels?: Array<'email' | 'whatsapp' | 'telegram' | 'push'>;
   manualEmails?: string[];
+  /** Şirket kitleleri: küçük harfli e-posta → listede yazan ülke. Yazılmayan şirket İYS için Türkiye'de sayılır. */
+  companyCountries?: Record<string, string>;
   whatsappNumbers?: string[];
   telegramChatIds?: Array<string | number>;
   consentConfirmed?: boolean;
@@ -145,6 +147,8 @@ export interface UnifiedCampaign {
   };
   deliveries: CampaignDelivery[];
   dispatch?: CampaignDispatch;
+  /** Prospect gönderiminde backend'e verilmeyen adresler: panelden çıkmış ya da İYS göndermeye izin vermiyor. */
+  heldBack?: { email: string; reason: 'opted_out' | 'iys' }[];
   createdAt: string;
   updatedAt: string;
   launchedAt?: string;

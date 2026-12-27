@@ -42,6 +42,9 @@ export function legacyUnsubscribeUrl(email: string, baseUrl: string): string | n
   return `${baseUrl}/unsubscribe?token=${encodeURIComponent(`${PREFIX}${key}.${expires}.${signature(key, expires, value)}`)}`;
 }
 
+/** The address key a link carries; compare it with legacyEmailKey(address). Null when it is not one of these links. */
+export const legacyTokenKey = (token: string) => TOKEN_RE.exec(token)?.[1] || null;
+
 /** Verifies the token and records the opt-out. Repeating it is harmless. Throws on an invalid or expired link. */
 export async function processLegacyUnsubscribe(token: string, file = LEGACY_SUPPRESSIONS_FILE): Promise<{ unsubscribed: true }> {
   const value = secret(), match = TOKEN_RE.exec(token);

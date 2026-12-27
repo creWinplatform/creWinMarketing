@@ -18,6 +18,8 @@ import type {
   UnifiedCampaign,
 } from '@/lib/campaigns';
 import type { SavedAudience } from '@/lib/saved-audiences';
+import { companyAudience, companyLines, parseCompanyLines, type CompanyRow } from '@/lib/company-emails';
+import { iysEnabled } from '@/lib/platform/iys-types';
 import type { AdPlatform } from '@/lib/ads-types';
 import { urlView } from '@/lib/url-view';
 import ProjectSocialInbox from '@/components/platform/ProjectSocialInbox';
@@ -203,6 +205,8 @@ const STATUS_STYLE: Record<CampaignStatus, string> = {
   failed: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
   cancelled: 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400',
 };
+
+const heldBack = (campaign: UnifiedCampaign, reason: 'opted_out' | 'iys') => (campaign.heldBack || []).filter(item => item.reason === reason).length;
 
 function splitLines(value: string): string[] {
   return value.split(/[\n,]/).map(item => item.trim()).filter(Boolean);
@@ -469,6 +473,9 @@ export default function CampaignHubTab() {
     setter(items.includes(item) ? items.filter(value => value !== item) : [...items, item]);
   };
 
+  // Şirket kitlelerinde adresle birlikte ülkesi de saklanır (kutudaki "adres; ülke" satırları ve CSV).
+  const companies = useMemo(() => audienceType === 'seafarers' ? null
+    : companyAudience([...parseCompanyLines(manualEmails), ...(audienceType === 'company_prospects' ? prospectRows : [])]), [audienceType, manualEmails, prospectRows]);
   const currentAudience = useCallback((): CampaignAudience => ({
     fillBuckets: buckets,
     audienceType,
@@ -479,13 +486,12 @@ export default function CampaignHubTab() {
     positions: splitLines(positions),
     activity,
     reachableChannels,
-    manualEmails: audienceType === 'company_prospects'
-      ? Array.from(new Set([...splitLines(manualEmails), ...prospectRows.map(row => row.email)]))
-      : splitLines(manualEmails),
+    manualEmails: companies ? companies.emails : splitLines(manualEmails),
+    companyCountries: companies?.countries,
     whatsappNumbers: splitLines(whatsappNumbers),
     telegramChatIds: splitLines(telegramIds),
     consentConfirmed: consent,
-  }), [activity, audienceType, buckets, consent, countries, manualEmails, nationalities, positions, prospectCompanyTypes, prospectRows, prospectSource, reachableChannels, telegramIds, whatsappNumbers]);
+  }), [activity, audienceType, buckets, companies, consent, countries, manualEmails, nationalities, positions, prospectCompanyTypes, prospectSource, reachableChannels, telegramIds, whatsappNumbers]);
 
   const clearAudiencePreview = () => {
     setAudienceCount(null);
@@ -599,7 +605,7 @@ export default function CampaignHubTab() {
     setPositions((campaign.audience.positions || []).join(', '));
     setActivity(campaign.audience.activity || 'all');
     setReachableChannels(campaign.audience.reachableChannels || []);
-    setManualEmails((campaign.audience.manualEmails || []).join('\n'));
+    setManualEmails(companyLines(campaign.audience.manualEmails || [], campaign.audience.companyCountries));
     setProspectSource(campaign.audience.prospectSource || 'manual');
     setProspectCompanyTypes((campaign.audience.prospectCompanyTypes || []).join(', '));
     setWhatsappNumbers((campaign.audience.whatsappNumbers || []).join('\n'));
@@ -654,7 +660,8 @@ export default function CampaignHubTab() {
     clearAudiencePreview();
   };
 
-  const useProspectsInCampaign = async (emails: string[]) => {
+  const useProspectsInCampaign = async (leads: CompanyRow[]) => {
+    const emails = leads.map(lead => lead.email);
     const preflight = await fetch('/api/prospects/Preflight', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -673,7 +680,8 @@ export default function CampaignHubTab() {
     setAudienceType('company_prospects');
     setBuckets([]);
     setCountries('');
-    setManualEmails(emails.join('\n'));
+    const list = companyAudience(leads);
+    setManualEmails(companyLines(list.emails, list.countries));
     setProspectSource('manual');
     clearAudiencePreview();
   };
@@ -792,7 +800,8 @@ export default function CampaignHubTab() {
   };
 
   const channelCount = social.length + paid.length + Number(email) + Number(whatsapp) + Number(telegram);
-  const audienceEmailCount = new Set([...splitLines(manualEmails), ...prospectRows.map(row => row.email)].map(item => item.toLowerCase())).size;
+  const audienceEmailCount = companies ? companies.emails.length : new Set(splitLines(manualEmails).map(item => item.toLowerCase())).size;
+  const companiesWithoutCountry = companies ? companies.emails.length - Object.keys(companies.countries || {}).length : 0;
   // Bitişik olmayan segmentler (ör. %0 + %80+) yalnızca backend e-posta dispatch'inde (tek kanal e-posta + şablon) sorun:
   // dispatch tek aralık gönderir, sunucu bu seçimi reddeder → formda baştan gösterilir ve kaydetme engellenir.
   const nonContiguousBuckets = audienceType === 'seafarers' && buckets.length > 1 && !bucketsAreContiguous(buckets);
@@ -988,7 +997,7 @@ export default function CampaignHubTab() {
                     <div><label htmlFor={`${fid}-nationalities`} className="text-xs text-slate-500 block mb-1">{t('Uyruklar', 'Nationalities')}</label><input id={`${fid}-nationalities`} value={nationalities} onChange={e => { setNationalities(e.target.value); clearAudiencePreview(); }} className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white rounded-lg px-3 py-2" placeholder={t('Türk, Filipinli', 'Turkish, Filipino')} /></div>
                     <div><label htmlFor={`${fid}-positions`} className="text-xs text-slate-500 block mb-1">{t('Pozisyonlar', 'Positions')}</label><input id={`${fid}-positions`} value={positions} onChange={e => { setPositions(e.target.value); clearAudiencePreview(); }} className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white rounded-lg px-3 py-2" placeholder={t('Kaptan, Baş Mühendis', 'Captain, Chief Engineer')} /></div>
                     <div className="grid sm:grid-cols-2 gap-3"><label className="text-xs text-slate-500">{t('Aktivite', 'Activity')}<select value={activity} onChange={e => { setActivity(e.target.value as CampaignAudience['activity']); clearAudiencePreview(); }} className="mt-1 w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white rounded-lg px-3 py-2 text-sm"><option value="all">{t('Tümü', 'All')}</option><option value="active">{t('Aktif', 'Active')}</option><option value="inactive">{t('Pasif', 'Inactive')}</option></select></label><div role="group" aria-labelledby={`${fid}-reachable`}><span id={`${fid}-reachable`} className="text-xs text-slate-500 block mb-1">{t('Ulaşılabilir kanal', 'Reachable channel')}</span><div className="grid grid-cols-2">{(['email', 'whatsapp', 'telegram', 'push'] as const).map(item => <Check key={item} checked={reachableChannels.includes(item)} onChange={() => { toggle(reachableChannels, item, setReachableChannels); clearAudiencePreview(); }} label={item === 'email' ? t('E-posta', 'Email') : item[0].toUpperCase() + item.slice(1)} />)}</div></div></div>
-                    <div><label htmlFor={`${fid}-manual-emails`} className="text-xs text-slate-500 block mb-1">{audienceType === 'maritime_businesses' ? t('Kayıtlı şirket e-postaları', 'Registered company emails') : audienceType === 'company_prospects' ? t('Ek prospect e-postaları', 'Additional prospect emails') : t('Ek e-postalar', 'Additional emails')}</label><textarea id={`${fid}-manual-emails`} value={manualEmails} onChange={e => { setManualEmails(e.target.value); clearAudiencePreview(); }} rows={3} className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white rounded-lg px-3 py-2 text-sm" placeholder={audienceType === 'maritime_businesses' ? t('Crewinjob’a kayıtlı şirket e-postaları; her satıra bir tane', 'Registered Crewinjob company emails; one per line') : audienceType === 'company_prospects' ? t('CSV dışında eklemek istediğin lead e-postaları', 'Lead emails to add beyond the CSV') : t('Her satıra bir e-posta', 'One email per line')} /></div>
+                    <div><label htmlFor={`${fid}-manual-emails`} className="text-xs text-slate-500 block mb-1">{audienceType === 'maritime_businesses' ? t('Kayıtlı şirket e-postaları', 'Registered company emails') : audienceType === 'company_prospects' ? t('Ek prospect e-postaları', 'Additional prospect emails') : t('Ek e-postalar', 'Additional emails')}</label><textarea id={`${fid}-manual-emails`} value={manualEmails} onChange={e => { setManualEmails(e.target.value); clearAudiencePreview(); }} rows={3} className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white rounded-lg px-3 py-2 text-sm" placeholder={audienceType === 'maritime_businesses' ? t('Crewinjob’a kayıtlı şirket e-postaları; her satıra bir tane', 'Registered Crewinjob company emails; one per line') : audienceType === 'company_prospects' ? t('CSV dışında eklemek istediğin lead e-postaları', 'Lead emails to add beyond the CSV') : t('Her satıra bir e-posta', 'One email per line')} />{companies && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{t('Şirketin ülkesini noktalı virgülden sonra yazabilirsin: ops@shipco.com; Yunanistan', "You can add the company's country after a semicolon: ops@shipco.com; Greece")}{iysEnabled() && companiesWithoutCountry > 0 ? ` · ${t(`Ülkesi yazılmayan ${companiesWithoutCountry} şirket İYS için Türkiye’de sayılır.`, `Companies without a country: ${companiesWithoutCountry}. For IYS they count as being in Turkey.`)}` : ''}</p>}</div>
                   </div>
                   </div>
                 </div>}
@@ -1076,7 +1085,11 @@ export default function CampaignHubTab() {
                       <div className="mt-4 flex items-center gap-3"><div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700"><div className="h-2 rounded-full bg-cyan-500 transition-all" style={{ width: `${Math.min(100, Math.max(0, campaign.dispatch.progressPercent || 0))}%` }} /></div><span className="text-sm font-semibold text-slate-700 dark:text-slate-200">{percentText(Math.round(campaign.dispatch.progressPercent || 0), lang)}</span></div>
                       <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-5 xl:grid-cols-10">{[[t('Toplam', 'Total'), campaign.dispatch.totalRecipients ?? campaign.dispatch.estimatedRecipients], [t('Kuyruk', 'Queued'), campaign.dispatch.queued], [t('İşleniyor', 'Processing'), campaign.dispatch.processing], [t('Gönderildi', 'Sent'), campaign.dispatch.sent], [t('Teslim', 'Delivered'), campaign.dispatch.delivered], [t('Açıldı', 'Opened'), campaign.dispatch.opened], [t('Tıklandı', 'Clicked'), campaign.dispatch.clicked], [t('İşlenen', 'Processed'), campaign.dispatch.processed], [t('Başarısız', 'Failed'), campaign.dispatch.failed], [t('Atlandı', 'Skipped'), campaign.dispatch.skipped]].map(([label, value]) => <div key={String(label)}><span className="block text-slate-600">{label}</span><b className="mt-1 block text-slate-800 dark:text-slate-100">{typeof value === 'number' ? value.toLocaleString(localeTag(lang)) : value ?? '–'}</b></div>)}</div>
                       {campaign.dispatch.lastError && <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400"><Msg text={campaign.dispatch.lastError} /></p>}
-                      <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">{t('Backend gönderimi (Dispatch) İYS ölçümüne ve kontrolüne girmez; zorunlu İYS modunda bireysel kitlelere panel kendi İYS kontrollü gönderimiyle gönderir.', 'Backend sends (Dispatch) are not part of the IYS measurement or check; in IYS enforce mode the panel sends to individual audiences with its own IYS-checked send.')}</p>
+                      {heldBack(campaign, 'opted_out') > 0 && <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{t(`${heldBack(campaign, 'opted_out')} şirkete gönderilmedi: abonelikten çıkmış.`, `Companies not emailed: ${heldBack(campaign, 'opted_out')} (unsubscribed).`)}</p>}
+                      {heldBack(campaign, 'iys') > 0 && <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{t(`${heldBack(campaign, 'iys')} şirkete gönderilmedi: İYS’de ret vermiş veya İYS’ye kaydedilemedi.`, `Companies not emailed: ${heldBack(campaign, 'iys')} (rejected in IYS or could not be registered there).`)}</p>}
+                      <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">{campaign.audience.audienceType === 'company_prospects'
+                        ? t('İYS açıkken Türkiye’deki şirketler, liste backend’e verilmeden önce İYS’ye kaydedilir; ret verenler listeden çıkarılır.', 'While IYS is on, companies in Turkey are registered in IYS before the backend gets the list; those that rejected are left out.')
+                        : t('Backend gönderimi (Dispatch) İYS ölçümüne ve kontrolüne girmez; zorunlu İYS modunda bireysel kitlelere, İYS beyanından sonra da kayıtlı şirketlere panel kendi İYS kontrollü gönderimiyle gönderir.', 'Backend sends (Dispatch) are not part of the IYS measurement or check. The panel sends with its own IYS-checked send to individual audiences in IYS enforce mode, and to registered companies after the IYS declaration.')}</p>
                     </section>}
                     <div className="border-y border-slate-200 dark:border-slate-700 py-3">
                       <div className="flex items-center gap-2 mb-3"><span className="text-sm font-semibold text-slate-700 dark:text-slate-200">{t('Kampanya dönüşümü', 'Campaign conversion')}</span>{conversionLoading && <span className="text-xs text-slate-600">{t('Yükleniyor…', 'Loading…')}</span>}</div>

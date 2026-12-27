@@ -52,7 +52,7 @@ CrewinJob kullanıcılarının (denizciler) pazarlama izinlerini İYS (İleti Y�
    - `marketingConsent: { status: "ONAY" | "RET" | null, at }`.
 7. **Dispatch:**
    - Bireysel kitlelerde, uyruğu `TR` olan ya da bilinmeyen ve son izni `ONAY` olmayan alıcı gönderilmeden atlanır; Dispatch sayaçlarındaki `skipped` artar.
-   - Prospect ve şirket kitleleri (tacir muafiyeti) bu kuralın dışındadır.
+   - Prospect kitlesi bu kuralın dışındadır: panel adresleri önceden İYS'de denetler. Backend, `DispatchCampaign` ile gelen listeye adres eklemez.
    - Dispatch dışında backend'in kendiliğinden gönderdiği ticari e-posta varsa listesini çıkarın; aynı kural ona da uygulanır.
 8. **Hukuk raporu (tek seferlik):** kaynak ve yıl kırılımında izinli, izinsiz ve çıkmış kullanıcı sayıları. Uyruğu `TR` olan ya da bilinmeyenler ayrıca sayılır. Adres ve kimlik içermez.
 

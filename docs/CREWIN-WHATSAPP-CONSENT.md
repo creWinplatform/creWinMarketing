@@ -56,7 +56,7 @@ Kod: `lib/crewin-iys-email.ts`; şema değişikliği yok.
 - **Kapsam:**
   - Re-aktivasyon, iş eşleşme ve kampanya e-postaları (`/api/messaging/email/send`, `/send-job-match`) ticari ileti sayılır.
   - İYS onayı, uyruğu TR olan ya da uyruğu bilinmeyen alıcılardan aranır.
-  - Şirket ve prospect kitleleri (`maritime_businesses`, `company_prospects`) tacir muafiyetiyle dışarıda kalır. Abonelikten çıkış listesi ve çıkış bağlantısı onlar için de zorunlu.
+  - Şirket ve prospect kitlelerinden (`maritime_businesses`, `company_prospects`) onay aranmaz (tacir muafiyeti), ama İYS kaydı ve ret kontrolü yapılır; aşağıdaki "Şirket kampanyaları" bölümü. Abonelikten çıkış listesi ve çıkış bağlantısı onlar için de zorunlu.
 - **Ölçüm modu (varsayılan):**
   - E-postalar gider.
   - Her gönderim sonucu "İYS zorunlu olsaydı kaç alıcı atlanacaktı" bilgisini nedenleriyle verir.
@@ -71,17 +71,37 @@ Kod: `lib/crewin-iys-email.ts`; şema değişikliği yok.
 - **Kampanyalar:** atlanan alıcılar ve ölçüm sonucu teslimat notuna yazılır.
 - **ONAY ve RET bildirimi:**
   - Kayıttaki e-posta izinleri ve backend çıkışları İYS'ye panelin kuyruğuyla bildirilecek. Bunun için backend izin değişikliklerini bir uçtan verecek (`docs/CREWIN-BACKEND-IYS.md`); o uç hazır olana kadar bu izinler bildirilemiyor.
-  - Panelin kendi çıkış bağlantısı (prospect, şirket, elle girilen adres) adresi değil yalnız tek yönlü anahtarı taşıdığı için İYS'ye bildirilemez; yerel olarak her zaman uygulanır.
+  - Panelin kendi çıkış bağlantısı adresi değil yalnız tek yönlü anahtarı taşır. Anahtar İYS'ye kaydedilmiş bir şirketinse çıkış İYS'ye de bildirilir (`crewinCompanyOptOut`). Elle girilen diğer adresler için bildirilemez. Çıkış yerel olarak her zaman uygulanır.
 - **Backend Dispatch:** e-posta tek kanallı ve backend şablonu olan kampanyalar normalde backend'in Dispatch'iyle gider (`lib/campaign-dispatch.ts`). Bu gönderimler İYS kapısından geçmez.
   - **Ölçüm modu:** Dispatch aynen çalışır; bu gönderimler ölçüme girmez (kampanya ekranında not var).
   - **Zorunlu mod:** bireysel kitlelerin kampanyaları Dispatch yerine panelin İYS kontrollü gönderimine düşer (`crewinDispatchAllowed`). Doğrudan Dispatch ve yeniden deneme `iys_enforce` hatasıyla reddedilir. Panel tek seferde en çok 500 alıcıya gönderir; fazlası teslimat notunda yazar.
-  - Şirket ve prospect kitleleri tacir muafiyetinde olduğu için Dispatch'le gitmeye devam eder.
+  - **Prospect kitlesi:** Dispatch'le gitmeye devam eder, böylece şablon ve backend'deki çıkışlar korunur. Panel adresleri önce İYS'de denetler ve backend'e yalnız gidebilecekleri verir.
+  - **Kayıtlı şirketler:** "Türkiye" beyanından sonra Dispatch yerine panelin gönderimine düşer, çünkü backend alıcıları kendisi seçer. Panel yalnız kampanyaya yazılan adreslere gönderir.
   - Backend aynı kuralı uygulayınca (`docs/CREWIN-BACKEND-IYS.md` madde 6) bu yönlendirme kaldırılabilir.
 - **Zorunlu moda geçmeden önce:** ölçüm çoğunlukla "İYS onayı yok" gösteriyorsa önce mevcut kullanıcılardan izin yenilemesi gerekir (backend, uygulama içinde). 3 iş gününden eski izinler API ile yüklenemiyor.
+- **Şirket kampanyaları (27 Aralık 2026):** Yönetmelik m. 6/6, tacire onaysız yazılabilmesi için adresin önce İYS'ye kaydedilmesini ve reddin denetlenmesini istiyor (`docs/SAAS-IYS.md`). Ölçüm ve zorunlu mod burada fark etmez:
+
+  | Durum | Sonuç |
+  |---|---|
+  | İYS kapalı ya da beyan "Hayır" | İYS'ye sorulmaz, herkese gider |
+  | Beyan yok | ölçüm modunda herkese gider; zorunlu modda hiçbir e-posta gitmez |
+  | Beyan "Türkiye", şirket yurt dışında | İYS'ye sorulmaz, gider |
+  | Beyan "Türkiye", şirket Türkiye'de ya da ülkesi yazılmamış | ilk e-postadan önce TACIR olarak kaydedilir; İYS'de ret varsa ya da İYS kaydı kabul etmezse o şirkete gitmez |
+  | Bağlantı ya da tacir istisnası yok, İYS'ye ulaşılamıyor | kampanyanın hiçbir e-postası gitmez, nedeni yazılır |
+
+  - **Neden hepsi durur:** yarım kalan bir kampanya yeniden başlatılınca aynı şirkete iki kez gönderirdi. Kaydedilenler hatırlanır; sonraki başlatma kaldığı yerden devam eder.
+  - **Süre:** kampanya başına en çok 150 saniye. Kayıtlar yetişmezse kaç şirketin hazır olduğu yazılır ve kampanya yeniden başlatılır.
+  - **Ülke:** CSV'nin `country` sütunundan, prospect havuzundan ya da adres kutusundaki `ops@shipco.com; Yunanistan` satırından gelir; kampanyada `audience.companyCountries` alanında durur.
+  - **İleri tarihli kampanya:** kontrol zamanı gelince yapılır; önceden backend'e verilmez (`iys_schedule`).
+  - **Yeniden deneme:** backend'e verilmiş bir şirket sonradan çıktıysa ya da ret verdiyse reddedilir; yeni kampanya gerekir.
+  - **Gönderilmeyenler:** kampanya kartında sayılarıyla yazar (`heldBack`: çıkmış / İYS).
+  - **Açık nokta:** backend'in çıkış bağlantısıyla ayrılan kayıtlı şirketleri panelin gönderimi görmez; backend izin değişikliklerini verince (`docs/CREWIN-BACKEND-IYS.md` madde 4) kapanır.
+- **Prospect listesi ve çıkışlar:** panelin kendi bağlantısından çıkanlar, İYS kapalıyken de backend'e verilmez (27 Aralık 2026'ya kadar veriliyordu).
+- **Pilot gönderim:** yalnız backend'in test adreslerine gider. Panelin kendi gönderimine düşen bir pilot (şablonsuz ya da İYS nedeniyle) başlamaz; önceden bütün listeye giderdi.
 - **Hukuki teyit:** tacir muafiyeti, uyruğun "Türkiye'deki alıcı" ölçütü olarak kullanılması, iş eşleşme e-postalarının ticari ileti sayılması.
 
 ## Testler
-İYS kısmı: `test/crewin-iys.test.cjs` (sahte İYS taşıyıcısı). `test/legacy-whatsapp-consent.test.cjs`, `npm run test:platform` ile birlikte çalışır (tek başına: `npm run test:legacy:whatsapp`). Geçici dosya ve sahte gönderici kullanır; ağa çıkmaz. Kapsadıkları:
+İYS kısmı: `test/crewin-iys.test.cjs`, `test/crewin-iys-email.test.cjs` ve `test/crewin-company-campaigns.test.cjs` (sahte İYS, sahte backend). `test/legacy-whatsapp-consent.test.cjs`, `npm run test:platform` ile birlikte çalışır (tek başına: `npm run test:legacy:whatsapp`). Geçici dosya ve sahte gönderici kullanır; ağa çıkmaz. Kapsadıkları:
 - numara biçimleri;
 - kanıt ve tarih kuralları;
 - kapının üç modu;
