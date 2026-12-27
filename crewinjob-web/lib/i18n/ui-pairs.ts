@@ -107,6 +107,7 @@ export const UI_PAIRS: Record<string, string> = {
   "Bu randevu sayfası kapalı veya bağlantı eksik.": "This booking page is closed or the link is incomplete.",
   "Bu rapor bağlantısı geçersiz, süresi dolmuş veya kapatılmış. Raporu paylaşan kişiden yeni bir bağlantı isteyin.": "This report link is invalid, has expired or was turned off. Ask the person who shared it for a new link.",
   "Bu referans numarası zaten kayıtlı.": "This reference number is already recorded.",
+  "Bu sayfanın bir bölümü yanıt alamadı; eksik veya eski bilgi görebilirsiniz.": "A part of this page got no answer; some information may be missing or old.",
   "Bu sipariş zaten onaylanmış ya da bu referans numarası daha önce kaydedilmiş.": "This order is already approved, or this reference number was already recorded.",
   "Bu tarayıcı değer üretemedi; güncel bir tarayıcıda deneyin.": "This browser could not make the value; try a current browser.",
   "Bu tarayıcı telefon bildirimlerini desteklemiyor. iPhone’da önce Ryzevo’yu Ana Ekrana ekleyin.": "This browser does not support phone notifications. On iPhone, add Ryzevo to the Home Screen first.",

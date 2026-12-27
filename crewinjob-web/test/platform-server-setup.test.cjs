@@ -39,6 +39,7 @@ test('valid settings are ready; the worker card follows its last successful run'
   const now=Date.parse('2026-10-29T12:00:00Z'),run=at=>db.prepare("INSERT INTO platform_worker_observations(component,run_id,first_observed_at,started_at,finished_at,outcome,last_success_at) VALUES('platform-worker','r',?,?,?,'completed',?) ON CONFLICT(component) DO UPDATE SET last_success_at=excluded.last_success_at").run(at,at,at,at);
   let guide=await serverSetup(db,LOCAL,env,now);
   assert.deepEqual(plain(guide.sections.filter(item=>item.group==='connections').map(item=>item.state)),['ready','ready','ready','missing']);for(const id of ['google','meta','gemini'])assert.deepEqual(plain(section(guide,id).problems),[]);
+  assert.equal(section(guide,'gemini').verify.href,'/?tab=seo&seoView=visibility','the AI visibility tab, not the first one');
   run(new Date(now-5*60_000).toISOString());guide=await serverSetup(db,LOCAL,env,now);assert.equal(section(guide,'worker').state,'ready');assert.equal(section(guide,'worker').env,null,'CRON_SECRET is set: no line to add');
   run(new Date(now-3*3600_000).toISOString());guide=await serverSetup(db,LOCAL,env,now);assert.equal(section(guide,'worker').state,'stale');assert.match(section(guide,'worker').problems[0].tr,/180 dakika önce/);
 }));

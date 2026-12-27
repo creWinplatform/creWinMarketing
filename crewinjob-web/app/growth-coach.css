@@ -231,6 +231,10 @@
 @media (max-width:640px){.automation-center .studio-draft-top{flex-direction:column;align-items:stretch;gap:10px}}
 /* Faz 5 · B2B prospects */
 .prospect-center>*+*{margin-top:12px}
+/* The page’s message stays under the header while a long list is scrolled. */
+.prospect-message{position:sticky;top:78px;z-index:20;display:flex;align-items:center;gap:6px;background:var(--studio-surface);border-radius:8px;box-shadow:0 6px 20px #0003}
+.prospect-message>p{flex:1;min-width:0;margin:0;padding:10px 12px}.prospect-message>.studio-error{border:0;background:none}.prospect-message>button{margin-right:6px}.coach-note.prospect-partial{align-items:center;flex-wrap:wrap}
+@media (max-width:640px){.prospect-message{top:68px}}
 .prospect-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .prospect-link,.prospect-evidence a{display:inline-flex;align-items:center;gap:5px;color:var(--studio-accent);font-size:12px;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
 .prospect-evidence{border-left:3px solid var(--studio-accent);padding:6px 10px;margin:8px 0;display:grid;gap:4px;font-size:13px}

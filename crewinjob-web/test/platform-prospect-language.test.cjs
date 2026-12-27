@@ -68,6 +68,23 @@ test('the team can pick the language per draft; saving, sending and the follow-u
   due(f,home);await deliverDueOutreach(f.db,KEY,{deliver:f.deliver,anyTime:true});assert.match(f.mails[1].subject,/^Re: /);assert.match(f.mails[1].text,/If you prefer not to receive/);
 }));
 
+test('only what the site lacks is called an opening; something it already has never is',()=>withSales(async f=>{
+  const home=await f.prospect(...GULUS,'TR'),abroad=await f.prospect(...ZAHN,'Almanya'),sales=f.sales();
+  const see=(id,signals)=>f.db.prepare('UPDATE platform_prospect_insights SET signals_json=? WHERE prospect_id=?').run(JSON.stringify(Object.entries(signals).map(([key,present])=>({key,present,evidence:''}))),id);
+  const draft=async id=>{const item=plain(await sales.draft({id,mode:'template'})).outreach[id];return {first:item.steps[0].body,all:[...item.steps.map(step=>step.body),item.linkedin,item.whatsapp].join('\n')};};
+  // Ad management is sold to companies that already measure their ads.
+  await new ProspectFinder(f.db,f.scope).saveSettings({signals:{meta_pixel:'present',online_booking:'missing'}});await sales.saveSettings({fromName:'Ryzevo',signature:'',calendarUrl:'',followUpDays:[3,7,7]});
+  for(const id of [home,abroad])see(id,{meta_pixel:true,https:true});
+  let tr=await draft(home),en=await draft(abroad);
+  assert.match(tr.first,/şunlar dikkatimizi çekti: Meta reklam ölçümü \(piksel\) kurulu\./);assert.match(en.first,/this caught our eye: Meta ad measurement \(pixel\) is installed\./);
+  assert.doesNotMatch(tr.all,/fırsat gördük|fırsat fark|düzeltmek/);assert.doesNotMatch(en.all,/openings|fixing/);
+  // Both kinds in one sentence stay neutral; the other texts may speak of openings, there is one.
+  for(const id of [home,abroad])see(id,{online_booking:false,meta_pixel:true});tr=await draft(home);en=await draft(abroad);
+  assert.match(tr.first,/dikkatimizi çekti: ana sayfada .+ görmedik; Meta reklam ölçümü/);assert.match(en.first,/caught our eye: we did not see .+; Meta ad measurement/);assert.match(tr.all,/küçük fırsat/);assert.match(en.all,/small openings/);
+  for(const id of [home,abroad])see(id,{online_booking:false,meta_pixel:false});tr=await draft(home);en=await draft(abroad);
+  assert.match(tr.first,/birkaç küçük fırsat gördük: ana sayfada/);assert.match(en.first,/a few small openings: we did not see/);assert.match(tr.all,/ilk bulguyu düzeltmek/);assert.match(en.all,/fixing the first finding/);
+}));
+
 test('AI writes to the company in its language and to the team in the project’s',()=>withSales(async f=>{
   process.env.PLATFORM_PROSPECT_EMAIL_ENABLED='1';process.env.PLATFORM_GEMINI_API_KEY='qa';process.env.PLATFORM_GEMINI_MODEL='qa';await bookingPage(f);brief(f,{language:'tr',positioning:'Klinikler için online randevu yazılımı'});
   const id=await f.prospect(...ZAHN,'Almanya'),sales=f.sales();

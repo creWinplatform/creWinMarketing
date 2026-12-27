@@ -93,7 +93,7 @@ function gemini(env: Env, isLocal: boolean): SetupSection {
       envFile(isLocal), restart(isLocal),
     ],
     env: `PLATFORM_GEMINI_API_KEY=<Google AI Studio API anahtarı>\nPLATFORM_GEMINI_MODEL=${TEXT_MODEL}`,
-    verify: { text: l('“Dene” anahtarın ve modelin çalıştığını doğrular; içerik üretmez ve arama yapmaz. Sonra SEO & Blog → AI görünürlüğü’nde bir soru ekleyip tek bir soruyla deneyin.', '“Check” confirms the key and model work; it generates nothing and runs no search. Then add one question in SEO & Blog → AI visibility and try it.'), href: '/?tab=seo&view=visibility', probe: 'gemini' } };
+    verify: { text: l('“Dene” anahtarın ve modelin çalıştığını doğrular; içerik üretmez ve arama yapmaz. Sonra SEO & Blog → AI görünürlüğü’nde bir soru ekleyip tek bir soruyla deneyin.', '“Check” confirms the key and model work; it generates nothing and runs no search. Then add one question in SEO & Blog → AI visibility and try it.'), href: '/?tab=seo&seoView=visibility', probe: 'gemini' } };
 }
 
 async function worker(db: Db, env: Env, origin: string, isLocal: boolean, now: number): Promise<SetupSection> {

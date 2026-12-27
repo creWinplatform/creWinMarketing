@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Building2, CalendarPlus, Check, Globe, Pencil, Plus, Sparkles, Trash2, Undo2, X } from 'lucide-react';
 import type { Locale } from '@/lib/platform/catalog';
-import { projectRequest } from '@/lib/platform/client';
+import { isTimeout, projectRequest } from '@/lib/platform/client';
 import { localeTag } from '@/lib/i18n/shared';
 import { isNoSite, type ProspectState, type ProspectsSnapshot, type ProspectView } from '@/lib/platform/prospect-types';
 import Msg from '@/components/Msg';
@@ -38,11 +38,15 @@ export default function ProjectProspects({lang}:{lang:Locale}){
   const [sales,setSales]=useState<SalesSnapshot|null>(null),[sources,setSources]=useState<SourcesSnapshot|null>(null);
   // Customer groups (schema 84), the group a search is made for, and the person picked as a company's recipient.
   const [segments,setSegments]=useState<SegmentsSnapshot|null>(null),[preset,setPreset]=useState<FinderPreset|null>(null),[picked,setPicked]=useState<Record<string,string>>({});
-  // Companies in PortFifty, for a team that uses it as well. A refresh that fails keeps what is on the screen.
+  // A refresh that fails keeps what is on the screen. partial: a part got no usable answer (too slow, no connection),
+  // so something may be missing; an answer that refuses a part (a role, a missing table) leaves it out on purpose.
+  const [partial,setPartial]=useState(false);
+  const failed=useCallback((reason:unknown)=>{if(isTimeout(reason)||reason instanceof TypeError||reason instanceof SyntaxError)setPartial(true);},[]);
+  // Companies in PortFifty, for a team that uses it as well.
   const [handover,setHandover]=useState<HandoverSnapshot|null>(null);
-  const loadHandover=useCallback(()=>{projectRequest<HandoverSnapshot>('/api/platform/prospects/handover').then(setHandover).catch(()=>undefined);},[]);
-  const loadSegments=useCallback(()=>{projectRequest<SegmentsSnapshot>('/api/platform/prospects/segments').then(setSegments).catch(()=>setSegments(null));},[]);
-  const load=useCallback(()=>{projectRequest<ProspectsSnapshot>('/api/platform/prospects').then(setData).catch(reason=>setError(reason.message));projectRequest<FinderSnapshot>('/api/platform/prospects/finder').then(setFinder).catch(()=>setFinder(null));projectRequest<SalesSnapshot>('/api/platform/prospects/outreach').then(setSales).catch(()=>setSales(null));projectRequest<SourcesSnapshot>('/api/platform/prospects/sources').then(setSources).catch(()=>setSources(null));loadSegments();loadHandover();},[loadSegments,loadHandover]);
+  const loadHandover=useCallback(()=>{projectRequest<HandoverSnapshot>('/api/platform/prospects/handover').then(setHandover).catch(failed);},[failed]);
+  const loadSegments=useCallback(()=>{projectRequest<SegmentsSnapshot>('/api/platform/prospects/segments').then(setSegments).catch(failed);},[failed]);
+  const load=useCallback(()=>{setPartial(false);projectRequest<ProspectsSnapshot>('/api/platform/prospects').then(setData).catch(reason=>setError(reason.message));projectRequest<FinderSnapshot>('/api/platform/prospects/finder').then(setFinder).catch(failed);projectRequest<SalesSnapshot>('/api/platform/prospects/outreach').then(setSales).catch(failed);projectRequest<SourcesSnapshot>('/api/platform/prospects/sources').then(setSources).catch(failed);loadSegments();loadHandover();},[loadSegments,loadHandover,failed]);
   useEffect(()=>{load();},[load]);
   const finderPost=async<T,>(key:string,body:Record<string,unknown>,message?:string):Promise<T|null>=>{if(busy)return null;setBusy(key);setError('');setNotice('');
     try{const value=await projectRequest<Record<string,unknown>>('/api/platform/prospects/finder',{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(65000)});const snapshot=('snapshot' in value?value.snapshot:value) as FinderSnapshot;setFinder(snapshot);
@@ -129,8 +133,10 @@ export default function ProjectProspects({lang}:{lang:Locale}){
     <nav className="studio-settings-tabs grouped-tabs-items prospect-sections" aria-label={tr?'Satış asistanı bölümleri':'Sales assistant sections'}>
       {([['list',tr?`Firmalar (${data.prospects.length})`:`Companies (${data.prospects.length})`],...(finder?[['find',tr?'Firma bul':'Find companies']]:[]),...(sales?[['network',tr?'Tanıdıklar':'Connections']]:[]),...(sales?[['settings',tr?'Satış ayarları':'Sales settings']]:[])] as [typeof current,string][]).map(([id,label])=><button key={id} type="button" aria-current={current===id?'page':undefined} onClick={()=>setSection(id)}>{label}</button>)}
     </nav>
-    {error&&<p className="studio-error" role="alert"><Msg text={error}/></p>}
-    {notice&&<p className="coach-note" role="status">{notice}</p>}
+    {/* Stays in view: the button that was pressed can be far down a long list. */}
+    {(error||notice)&&<div className="prospect-message">{error?<p className="studio-error" role="alert"><Msg text={error}/></p>:<p className="coach-note" role="status">{notice}</p>}
+      <button type="button" className="icon-button" aria-label={tr?'Mesajı kapat':'Close the message'} onClick={()=>{setError('');setNotice('');}}><X size={15}/></button></div>}
+    {partial&&<p className="coach-note prospect-partial" role="status">{tr?'Bu sayfanın bir bölümü yanıt alamadı; eksik veya eski bilgi görebilirsiniz.':'A part of this page got no answer; some information may be missing or old.'} <button type="button" className="studio-text-button" onClick={load}>{tr?'Yeniden yükle':'Load again'}</button></p>}
     {current==='find'&&segments&&<SegmentsPanel tr={tr} data={segments} busy={busy} post={segmentsPost} onSearch={segment=>setPreset({segmentId:segment.id,name:segment.name,sector:segment.keyword,nonce:Date.now()})}/>}
     {current==='find'&&finder&&<ProspectFinderPanel tr={tr} data={finder} busy={busy} post={finderPost} preset={preset} onClearPreset={()=>setPreset(null)}/>}
     {current==='find'&&finder&&sources&&<ProspectSourcesPanel tr={tr} data={sources} busy={busy} post={sourcesPost} finderPost={finderPost} mapsReady={finder.mapsConfigured&&Boolean(finder.termsAccepted)&&!finder.maps.blocked}/>}
