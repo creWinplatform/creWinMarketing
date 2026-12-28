@@ -77,9 +77,10 @@ export class BudgetPlanner{
     const money=(value:unknown)=>{if(typeof value!=='number'||!Number.isFinite(value)||value<0||value>MAX)throw bad();return value;};
     const range=(value:unknown,min:number,max:number,positive=false)=>{const item=value&&typeof value==='object'?value as Record<string,unknown>:{},result={low:Number(item.low),high:Number(item.high)};if(!validRange(result,min,max)||positive&&result.low<=0)throw bad();return result;};
     const optional=(value:unknown)=>value===null||value===undefined?null:range(value,0,1);
-    const value=input.value===null||input.value===undefined?null:money(input.value);
-    const inputs:PaidInputs|SeoInputs=kind==='paid'?{budget:money(input.budget),cpc:range(input.cpc,0,MAX,true),conversion:range(input.conversion,0,1),close:optional(input.close),value}
-      :{hours:money(input.hours),hourlyRate:money(input.hourlyRate),tools:money(input.tools),pieces:money(input.pieces),pieceCost:money(input.pieceCost),clicks:money(input.clicks),growth:range(input.growth,-1,10),conversion:range(input.conversion,0,1),close:optional(input.close),value};
+    const value=input.value===null||input.value===undefined?null:money(input.value),margin=input.margin===null||input.margin===undefined?null:money(input.margin);
+    if(margin!==null&&!(margin>0&&margin<=1))throw bad();
+    const inputs:PaidInputs|SeoInputs=kind==='paid'?{budget:money(input.budget),cpc:range(input.cpc,0,MAX,true),conversion:range(input.conversion,0,1),close:optional(input.close),value,margin}
+      :{hours:money(input.hours),hourlyRate:money(input.hourlyRate),tools:money(input.tools),pieces:money(input.pieces),pieceCost:money(input.pieceCost),clicks:money(input.clicks),growth:range(input.growth,-1,10),conversion:range(input.conversion,0,1),close:optional(input.close),value,margin};
     const sources:Record<string,string>={};
     for(const [key,label] of Object.entries(raw.sources&&typeof raw.sources==='object'?raw.sources as Record<string,unknown>:{}).slice(0,12))if(/^[a-zA-Z]{1,20}$/.test(key)&&typeof label==='string'&&label.length<=160&&!/[\x00-\x1f]/.test(label))sources[key]=label;
     return {name,kind,currency,inputs,sources};

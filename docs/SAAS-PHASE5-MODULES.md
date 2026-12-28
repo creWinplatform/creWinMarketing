@@ -178,7 +178,7 @@ Answers questions such as "roughly what would SEO or Meta ads cost, and how many
 
 ### Views
 
-- **Ads (Meta):** budget, cost per click and click-to-lead conversion; optionally lead-to-customer rate and revenue per customer (for ROAS). Clicks = budget ÷ CPC.
+- **Ads (Meta):** budget, cost per click and click-to-lead conversion; optionally lead-to-customer rate, revenue per customer (for ROAS) and profit margin. Clicks = budget ÷ CPC.
 - **SEO:** monthly hours × hourly rate, tools, and content pieces × cost per piece; today's monthly organic clicks and a change range. Clicks = today's clicks × (1 + change).
 - **Budget from a goal:** the ad budget a lead target needs under the CPC and conversion ranges.
 
@@ -190,6 +190,9 @@ Answers questions such as "roughly what would SEO or Meta ads cost, and how many
   - **Middle:** uses the midpoints.
   - **Best:** combines the best ends.
 - **Never shown:** customers and ROAS are left out unless their rates are given. A cost per lead or customer is shown as "—" when there is nothing to divide by.
+- **Profit (28 December 2026):** with a profit margin, the table adds the profit after the budget (revenue × margin − cost) and the profit per customer. One sentence says which scenarios lose money and gives the break-even point: ROAS at least 1 ÷ margin, cost per customer at most revenue × margin.
+  - The margin is what is left of a sale after product, service, shipping and commission costs, without the ad or SEO budget. It is one number, optional, above 0 and up to 100%.
+  - Example: a budget of 10,000 with ROAS 2 and a 30% margin loses 4,000.
 - **Sensitivity:** the planner names the assumption that moves the middle lead count most (each range swung alone), so the team knows what to measure first.
 
 ### Calibration with measured data

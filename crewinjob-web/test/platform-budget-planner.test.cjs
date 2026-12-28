@@ -17,6 +17,18 @@ test('paid scenarios use only the given ranges: worst case, middle and best case
   close(full.expected.customers,4);close(full.expected.costPerCustomer,2500);close(full.expected.revenue,12000);close(full.expected.roas,1.2);
   const none=paidScenario({budget:500,cpc:{low:5,high:5},conversion:{low:0,high:0}});assert.equal(none.expected.costPerLead,null,'zero leads never divides');
 });
+test('a profit margin turns revenue into profit after the budget, with the break-even point',()=>{
+  const base={budget:10000,cpc:{low:5,high:5},conversion:{low:0.02,high:0.02},close:{low:0.1,high:0.1},value:5000};
+  // 4 customers, 20,000 revenue: ROAS 2 looks good, but a 30% margin leaves 6,000 for a 10,000 budget.
+  const loss=paidScenario({...base,margin:0.3});close(loss.expected.roas,2);close(loss.expected.profit,-4000);close(loss.expected.profitPerCustomer,-1000);
+  close(loss.breakEven.roas,1/0.3);close(loss.breakEven.costPerCustomer,1500);
+  // At the break-even margin of that ROAS nothing is won or lost.
+  close(paidScenario({...base,margin:0.5}).expected.profit,0);
+  const range=paidScenario({...base,cpc:{low:2,high:10},close:{low:0,high:0.2},margin:0.5});
+  assert.ok(range.low.profit<range.expected.profit&&range.expected.profit<range.high.profit);assert.equal(range.low.profit,-10000,'no customer: the budget is lost');assert.equal(range.low.profitPerCustomer,null);
+  for(const missing of [base,{...base,margin:null},{...base,value:null,margin:0.3},{...base,close:null,margin:0.3}]){const s=paidScenario(missing);assert.equal(s.expected.profit,null);assert.equal(s.breakEven,null,'nothing is assumed');}
+  const seo=seoScenario({hours:10,hourlyRate:500,tools:0,pieces:0,pieceCost:0,clicks:1000,growth:{low:0,high:0},conversion:{low:0.02,high:0.02},close:{low:0.5,high:0.5},value:1000,margin:0.6});close(seo.expected.profit,1000);close(seo.breakEven.costPerCustomer,600);
+});
 test('SEO scenarios cost work and content, and start from today’s organic clicks',()=>{
   const s=seoScenario({hours:20,hourlyRate:500,tools:1000,pieces:4,pieceCost:1500,clicks:600,growth:{low:0,high:0.3},conversion:{low:0.01,high:0.03}});
   assert.equal(s.cost,17000);close(s.low.leads,6);close(s.high.clicks,780);close(s.high.leads,23.4);close(s.expected.leads,600*1.15*0.02);
@@ -56,10 +68,12 @@ test('measured values come from this project’s records with source and period;
   f.db.prepare("UPDATE platform_measurement_bindings SET goal_signature='old-goal' WHERE id='b-key'").run();assert.equal((await new BudgetPlanner(f.db,f.scope).read()).measured.conversions.length,0);
   f.db.prepare("UPDATE platform_measurement_bindings SET goal_signature=? WHERE id='b-key'").run(signature);
   const planner=new BudgetPlanner(f.db,f.scope),input={name:'Meta deneme',kind:'paid',currency:'TRY',inputs:{budget:10000,cpc:{low:3,high:5},conversion:{low:0.02,high:0.03},close:null,value:null},sources:{cpc:'Meta, 1–10 Eki'}};
-  for(const bad of [{inputs:{...input.inputs,cpc:{low:0,high:5}}},{inputs:{...input.inputs,conversion:{low:0.5,high:0.2}}},{inputs:{...input.inputs,budget:-1}},{currency:'lira'},{kind:'tv'}])await assert.rejects(async ()=>await planner.save({...input,...bad}),JSON.stringify(bad));
+  for(const bad of [{inputs:{...input.inputs,cpc:{low:0,high:5}}},{inputs:{...input.inputs,conversion:{low:0.5,high:0.2}}},{inputs:{...input.inputs,budget:-1}},{inputs:{...input.inputs,value:100,margin:0}},{inputs:{...input.inputs,value:100,margin:30}},{inputs:{...input.inputs,value:100,margin:'0.3'}},{currency:'lira'},{kind:'tv'}])await assert.rejects(async ()=>await planner.save({...input,...bad}),JSON.stringify(bad));
   snapshot=await planner.save(input);assert.equal(snapshot.scenarios.length,1);assert.deepEqual(plain(snapshot.scenarios[0].sources),{cpc:'Meta, 1–10 Eki'});
   const saved=snapshot.scenarios[0];await assert.rejects(async ()=>await planner.save({...input,id:saved.id,expectedRevision:saved.revision+1}),error=>error.status===409);
   assert.equal((await planner.save({...input,name:'v2',id:saved.id,expectedRevision:saved.revision})).scenarios[0].name,'v2');
+  const priced=(await planner.save({...input,name:'marj',inputs:{...input.inputs,close:{low:0.1,high:0.2},value:500,margin:0.3}})).scenarios.find(item=>item.name==='marj');assert.equal(priced.inputs.margin,0.3);
+  assert.equal((await planner.read()).scenarios.find(item=>item.name==='v2').inputs.margin,null);await planner.remove({id:priced.id});
   const viewer=await f.member('viewer');assert.equal((await new BudgetPlanner(f.db,viewer).read()).scenarios.length,1);await assert.rejects(async ()=>await new BudgetPlanner(f.db,viewer).save(input),error=>error.status===403);
   assert.equal((await new BudgetPlanner(f.db,f.other).read()).scenarios.length,0,'other projects see nothing');
   assert.equal((await planner.remove({id:saved.id})).scenarios.length,0);
