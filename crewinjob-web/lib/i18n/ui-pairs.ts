@@ -364,7 +364,6 @@ export const UI_PAIRS: Record<string, string> = {
   "Prova durumu güncellendi.": "Rehearsal status updated.",
   "Prova kuyruğa alındı.": "Rehearsal queued.",
   "Randevu alınamadı. Lütfen tekrar deneyin.": "The booking failed. Please try again.",
-  "Randevu sayfası": "Booking page",
   "Rapor alınamadı.": "Could not load the report.",
   "Reddedildi": "Rejected",
   "Reddet": "Reject",

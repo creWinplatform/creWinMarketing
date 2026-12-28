@@ -26,6 +26,7 @@ import { countryCode, inTurkiye } from './country-code';
 import { sendTimeZones } from './country-time-zone';
 import { countryLanguage, pickedLanguage, projectLanguage, type SalesLanguage } from './prospect-language';
 import { bookingLinkIn, bookingUrlFor } from './prospect-workflow';
+import { BOOKING_LIMITS } from './prospect-workflow-types';
 import { OutreachDomain, markSalesDomainUsed, salesSender } from './outreach-domain';
 import { segmentOf } from './prospect-segments';
 import { isNoSite } from './prospect-types';
@@ -928,7 +929,9 @@ export async function processProspectUnsubscribe(db: Db, token: string, inspect:
 }
 export async function pruneProspectOptOutTokens(db: Db) { return (await db.prepare('DELETE FROM platform_prospect_optout_tokens WHERE expires_at<?').run(new Date(Date.now() - 30 * DAY).toISOString())).changes; }
 // Team alerts: mini analyses opened in the last 3 days while the company is being contacted, reminders that are due,
-// LinkedIn/WhatsApp touches without an answer for 5 days, and paused sending.
+// LinkedIn/WhatsApp touches without an answer for 5 days, and paused sending. A booking is told as soon as it is made
+// (the visitor waits for the details by email) and, once it is no longer new, again two days before the meeting: it is
+// in one of the two lists, never in both.
 export async function salesAttention(db: Db, scope: { organizationId: string; projectId: string }, now = Date.now()) {
   const args = [scope.organizationId, scope.projectId] as const, since = new Date(now - 3 * DAY).toISOString(), at = new Date(now).toISOString();
   const viewed = await db.prepare("SELECT r.prospect_id,r.views,r.last_viewed_at FROM platform_prospect_reports r JOIN platform_prospect_outreach o ON o.prospect_id=r.prospect_id WHERE r.organization_id=? AND r.project_id=? AND r.last_viewed_at>? AND o.sent_steps>0 AND (o.reply_kind IS NULL OR o.reply_kind='auto_reply')").all(...args, since) as { prospect_id: string; views: number; last_viewed_at: string }[];
@@ -938,15 +941,17 @@ export async function salesAttention(db: Db, scope: { organizationId: string; pr
   const open = await db.prepare("SELECT prospect_id,stage,stage_changed_at,updated_at,next_step_at FROM platform_prospect_pipeline WHERE organization_id=? AND project_id=? AND stage IN ('replied','meeting','proposal')").all(...args) as Json[];
   const stale = open.filter(row => isStale(row, now)).map(row => ({ prospect_id: String(row.prospect_id), since: String(row.stage_changed_at || row.updated_at) }));
   const nextSteps = (await db.prepare("SELECT prospect_id,next_step_at FROM platform_prospect_pipeline WHERE organization_id=? AND project_id=? AND next_step_at<=? AND stage NOT IN ('won','lost')").all(...args, at) as { prospect_id: string; next_step_at: string }[]);
-  let bookings: { id: string; starts_at: string }[] = [];
-  try { bookings = await db.prepare("SELECT id,starts_at FROM platform_bookings WHERE organization_id=? AND project_id=? AND state='booked' AND starts_at>? AND starts_at<? ORDER BY starts_at").all(...args, at, new Date(now + 2 * DAY).toISOString()) as { id: string; starts_at: string }[]; } catch { bookings = []; }
+  const fresh = new Date(now - BOOKING_LIMITS.newDays * DAY).toISOString();
+  let booked: { id: string; starts_at: string; created_at: string }[] = [];
+  try { booked = await db.prepare("SELECT id,starts_at,created_at FROM platform_bookings WHERE organization_id=? AND project_id=? AND state='booked' AND starts_at>? AND (starts_at<? OR created_at>=?) ORDER BY starts_at,id").all(...args, at, new Date(now + 2 * DAY).toISOString(), fresh) as typeof booked; } catch { booked = []; }
+  const newBookings = booked.filter(row => row.created_at >= fresh), bookings = booked.filter(row => row.created_at < fresh);
   // Follow-ups due within a day: replies arrive in the team's own mailbox, so a reply that was not recorded here would
   // not stop them. The team checks first.
   const followUps = await db.prepare("SELECT prospect_id,next_due_at FROM platform_prospect_outreach WHERE organization_id=? AND project_id=? AND state='active' AND sent_steps>0 AND next_due_at<=?").all(...args, new Date(now + DAY).toISOString()) as { prospect_id: string; next_due_at: string }[];
   // Replies that came back (managed service) and still wait for the team to decide what they mean.
   let inbound: { id: string; prospect_id: string; received_at: string }[] = [];
   try { inbound = await db.prepare("SELECT i.id,i.prospect_id,i.received_at FROM platform_outreach_inbound i JOIN platform_prospect_outreach o ON o.id=i.outreach_id WHERE i.organization_id=? AND i.project_id=? AND o.reply_kind IS NULL AND i.state<>'failed'").all(...args) as typeof inbound; } catch { inbound = []; }
-  return { viewed, reminders, bookings, stale, nextSteps, followUps, inbound, touches: touches.filter(item => now - Date.parse(item.at) >= LIMITS.channelRemindDays * DAY && now - Date.parse(item.at) < 30 * DAY), paused: paused || null };
+  return { viewed, reminders, newBookings, bookings, stale, nextSteps, followUps, inbound, touches: touches.filter(item => now - Date.parse(item.at) >= LIMITS.channelRemindDays * DAY && now - Date.parse(item.at) < 30 * DAY), paused: paused || null };
 }
 // The monthly report: counts only, never a company name or an address.
 export async function salesMonth(db: Db, scope: { organizationId: string; projectId: string }, from: string, to: string) {

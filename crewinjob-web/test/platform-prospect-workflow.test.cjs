@@ -1,4 +1,4 @@
-const assert=require('node:assert/strict'),{test}=require('node:test');
+const assert=require('node:assert/strict'),{test}=require('node:test'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {load}=require('./platform-loader.cjs'),{coachRun,plain}=require('./coach-fixture.cjs');
 const {ProspectBooking,ProspectProposals,bookingSlots,publicBooking,bookMeeting,openProposal}=load('prospect-workflow.ts');
 const {ProspectOutreach,autoAssignProspect,pruneStaleProspects,suppressProspectHost,prospectSuppressed}=load('prospect-outreach.ts');
@@ -43,6 +43,54 @@ test('the booking page: settings by an approver, a booking makes a task and move
   assert.ok(f.db.prepare("SELECT 1 FROM platform_work_items WHERE organization_id=? AND project_id=? AND title='Randevu: Mehmet Er'").get(f.a.organizationId,f.a.projectId));
   await booking.save({enabled:false,durationMin:30,weekdays:[1],startHour:10,endHour:12,noticeHours:1,horizonDays:7});assert.equal(await publicBooking(f.db,key),null);
 }));
+
+test('a booking alerts the team as soon as it is made, and again before the meeting once it is no longer new',withOrigin(async f=>{
+  const {teamAlerts,alertMessage}=load('team-alerts.ts'),DAY=86400000,CARD='/?tab=campaigns&campaignView=prospects&section=booking';
+  const booking=new ProspectBooking(f.db,f.scope,KEY),{link}=await booking.save({enabled:true,title:'Tanışma',durationMin:60,weekdays:[0,1,2,3,4,5,6],startHour:6,endHour:23,noticeHours:1,horizonDays:14}),key=/#k=(rzb_[A-Za-z0-9_-]{24})$/.exec(link)[1];
+  const alerts=async(now=Date.now(),scope=f.scope)=>plain(await teamAlerts(f.db,scope,now)).filter(item=>['new_booking','sales_follow_up'].includes(item.kind)),slots=plain(await publicBooking(f.db,key)).slots;
+  const book=async(start,name)=>{await bookMeeting(f.db,key,{start,name,email:'ayse@gulus.example',company:'Gülüş',consent:true},KEY);return f.db.prepare("SELECT id FROM platform_bookings WHERE starts_at=? AND state='booked'").get(start).id;};
+  assert.deepEqual(await alerts(),[]);
+  // A meeting nine days ahead: told now, quiet after three days, told again when it is less than two days away.
+  const far=slots.find(at=>Date.parse(at)>Date.now()+9*DAY),first=await book(far,'Ayşe Kaya');
+  assert.deepEqual(await alerts(),[{kind:'new_booking',severity:'warning',count:1,at:far,href:CARD,keys:[`sales:booked:${first}`]}]);
+  assert.deepEqual(await alerts(Date.now()+4*DAY),[]);
+  const [near]=await alerts(Date.parse(far)-DAY);assert.equal(near.kind,'sales_follow_up');assert.equal(near.sales.bookings,1);assert.deepEqual(near.keys,[`sales:booking:${first}`],'another key, so email and phone tell it again');
+  // A meeting within a day is urgent, comes first and is counted once.
+  const soon=await book(slots[0],'Mehmet Er'),both=await alerts();
+  assert.equal(both.length,1,'a new booking is not also listed as an upcoming one');assert.equal(both[0].severity,'urgent');assert.equal(both[0].count,2);assert.equal(both[0].at,slots[0]);assert.deepEqual(both[0].keys,[`sales:booked:${soon}`,`sales:booked:${first}`]);
+  // The email carries the number, the time and the link, never who booked.
+  for(const [lang,words] of [['tr',/2 yeni randevu alındı/],['en',/2 new booking/]]){const mail=alertMessage(both,lang,{name:'QA',timezone:'Europe/Istanbul'},'https://ryzevo.example');assert.match(mail.text,words);assert.ok(mail.text.includes(`https://ryzevo.example${CARD}`));assert.doesNotMatch(mail.text,/Ayşe|Mehmet|Gülüş|gulus/);}
+  // Only members who may act on it; the list marks the same bookings as new.
+  assert.deepEqual(await alerts(Date.now(),await f.member('viewer')),[]);
+  assert.deepEqual(plain(await booking.read()).upcoming.map(item=>[item.name,item.isNew]),[['Mehmet Er',true],['Ayşe Kaya',true]]);
+  f.db.prepare('UPDATE platform_bookings SET created_at=? WHERE id=?').run(new Date(Date.now()-4*DAY).toISOString(),first);
+  assert.deepEqual(plain(await booking.cancel({id:soon})).upcoming.map(item=>[item.name,item.state,item.isNew]),[['Mehmet Er','cancelled',false],['Ayşe Kaya','booked',false]]);
+  assert.deepEqual(await alerts(),[],'a cancelled or older booking no longer alerts');
+}));
+
+test('the public “Book a meeting” button follows the booking page the administrator picked',withOrigin(async f=>{
+  const {readWelcomeBooking,saveWelcomeBooking}=load('welcome-booking.ts'),{bookingKeyIn,bookingPath}=load('prospect-workflow-types.ts');
+  const file=path.join(fs.mkdtempSync(path.join(os.tmpdir(),'welcome-booking-')),'data','welcome-booking.json'),read=async()=>plain((await readWelcomeBooking(f.db,file)).booking),pick=async link=>plain((await saveWelcomeBooking(f.db,link,'legacy-admin',file)).booking);
+  const booking=new ProspectBooking(f.db,f.scope,KEY),settings={durationMin:30,weekdays:[1],startHour:10,endHour:12,noticeHours:1,horizonDays:7},{link}=await booking.save({...settings,enabled:true}),key=bookingKeyIn(link);
+  assert.equal(await read(),null,'an open booking page does not get the button by itself');
+  for(const wrong of ['https://ryzevo.example/randevu',`${link}x`,'https://ryzevo.example/teklif#token=abc',undefined,42])await assert.rejects(pick(wrong),e=>e.status===400);
+  await assert.rejects(pick('rzb_'+'x'.repeat(24)),e=>e.status===409,'an unknown page');
+  // The card's link, the same link with a language, or the key alone.
+  for(const pasted of [link,` ${link}&lang=en `,key]){const picked=await pick(pasted);assert.equal(picked.project,'alpha');assert.equal(picked.open,true);assert.equal(await pick(''),null);assert.equal(await read(),null);}
+  assert.equal(bookingPath(key,'en'),`/randevu#k=${key}&lang=en`);assert.equal(bookingKeyIn(bookingPath(key,'tr')),key);
+  // The page is switched off: the button goes, the choice stays and it comes back with the page.
+  await pick(link);await booking.save({...settings,enabled:false});assert.deepEqual({...await read(),at:''},{project:'alpha',open:false,at:''});
+  await assert.rejects(pick(link),e=>e.status===409,'a closed page cannot be picked');
+  await booking.save({...settings,enabled:true});assert.equal((await read()).open,true);
+}));
+
+test('the public pages open without the button when nothing is picked, or the database is slow or down',async()=>{
+  const {welcomeBookingKey}=load('welcome-booking.ts'),folder=fs.mkdtempSync(path.join(os.tmpdir(),'welcome-none-')),saved=process.env.PLATFORM_DATABASE_PATH,error=console.error;
+  assert.equal(await welcomeBookingKey(async()=>'rzb_key'),'rzb_key');assert.equal(await welcomeBookingKey(()=>new Promise(()=>{}),20),null);
+  console.error=()=>{};try{assert.equal(await welcomeBookingKey(async()=>{throw new Error('down');}),null);}finally{console.error=error;}
+  process.env.PLATFORM_DATABASE_PATH=path.join(folder,'platform.sqlite');
+  try{assert.equal(await welcomeBookingKey(),null);assert.deepEqual(fs.readdirSync(folder),[],'without a choice the database is not opened');}finally{if(saved===undefined)delete process.env.PLATFORM_DATABASE_PATH;else process.env.PLATFORM_DATABASE_PATH=saved;}
+});
 
 test('proposals: drafted from the brief and findings, edited, shared through a link that moves the stage',withOrigin(async f=>{
   const proposals=new ProspectProposals(f.db,f.scope),id=approved(f,'Moda','https://moda.example'),reserved=()=>f.db.prepare("SELECT COUNT(*) n FROM platform_usage_reservations WHERE status='reserved'").get().n;

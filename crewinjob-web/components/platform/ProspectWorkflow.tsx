@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CalendarClock, Check, Copy, FileText, Link2, Loader2, Sparkles, X } from 'lucide-react';
 import { projectRequest } from '@/lib/platform/client';
 import Msg from '@/components/Msg';
@@ -9,14 +9,17 @@ const copyText = async (value: string) => { try { await navigator.clipboard.writ
 const DAYS: [number, string, string][] = [[1, 'Pzt', 'Mon'], [2, 'Sal', 'Tue'], [3, 'Çar', 'Wed'], [4, 'Per', 'Thu'], [5, 'Cum', 'Fri'], [6, 'Cmt', 'Sat'], [0, 'Paz', 'Sun']];
 const post = async <T,>(body: Record<string, unknown>) => await projectRequest<T>('/api/platform/prospects/workflow', { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(65000) });
 
-// The team's own booking page: when, how long, and the upcoming meetings booked through it.
-export function BookingPanel({ tr }: { tr: boolean }) {
+// The team's own booking page: the upcoming meetings booked through it, when and how long. open: an alert or the job
+// guide sent the member here, so the card is open and in view.
+export function BookingPanel({ tr, open = false }: { tr: boolean; open?: boolean }) {
   const t = (a: string, b: string) => tr ? a : b, locale = tr ? 'tr-TR' : 'en-GB';
   const [data, setData] = useState<BookingSnapshot | null>(null), [form, setForm] = useState<BookingSettings | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [copied, setCopied] = useState(false);
+  const card = useRef<HTMLDetailsElement>(null), loaded = Boolean(data);
   useEffect(() => { projectRequest<BookingSnapshot>('/api/platform/prospects/workflow').then(value => { setData(value); setForm(value.settings); }).catch(() => setData(null)); }, []);
+  useEffect(() => { if (open && loaded) card.current?.scrollIntoView({ block: 'start' }); }, [open, loaded]);
   if (!data || !form) return null;
   const run = async (body: Record<string, unknown>, message: string) => { if (busy) return; setBusy(true); setError(''); setNotice(''); try { const value = await post<BookingSnapshot>(body); setData(value); setForm(value.settings); setNotice(message); } catch (reason) { setError(reason instanceof Error ? reason.message : t('İstek tamamlanamadı.', 'Request failed.')); } finally { setBusy(false); } };
-  return <details className="studio-band sales-setup">
+  return <details ref={card} open={open} className="studio-band sales-setup booking-card">
     <summary><CalendarClock size={15} aria-hidden="true" /><strong>{t('Randevu sayfası', 'Booking page')}</strong><span className={data.settings.enabled ? 'sales-badge is-ok' : 'sales-badge'}>{data.settings.enabled ? t('Açık', 'On') : t('Kapalı', 'Off')}</span></summary>
     <div className="sales-setup-body">
       <p className="coach-muted">{t('Calendly gerekmeden kendi randevu sayfanız. Açıkken satış e-postalarında ve tekliflerde “Görüşme planla” bağlantısı olarak kullanılır; alınan randevu Takvim’e iş olarak düşer ve firma huni içinde “Görüşme” aşamasına geçer.', 'Your own booking page, no Calendly needed. When on, it is the “Book a meeting” link in sales emails and proposals; each booking becomes a Calendar task and moves the company to “Meeting”.')} {t('E-postadan veya tekliften açılınca sayfa firmaya yazdığınız dilde görünür; aşağıdaki görüşme adı yalnız projenin dilinde gösterilir.', 'Opened from an email or a proposal, the page is in the language you write to the company in; the meeting name below is shown only in the project’s language.')}</p>
@@ -24,6 +27,8 @@ export function BookingPanel({ tr }: { tr: boolean }) {
       {data.link && <div className="prospect-link-box"><input readOnly value={data.link} aria-label={t('Randevu sayfası bağlantısı', 'Booking page link')} onFocus={event => event.target.select()} />
         <button type="button" className="studio-secondary" onClick={() => void copyText(data.link!).then(ok => { setCopied(ok); setTimeout(() => setCopied(false), 1800); })}>{copied ? <Check size={14} /> : <Copy size={14} />}{t('Kopyala', 'Copy')}</button>
         <a className="studio-text-button" href={data.link} target="_blank" rel="noreferrer">{t('Aç', 'Open')}</a></div>}
+      {data.upcoming.length > 0 && <ul className="sources-visitors">{data.upcoming.map(item => <li key={item.id} className={item.state === 'cancelled' ? 'is-cancelled' : ''}><div><strong>{new Date(item.startsAt).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</strong> · {item.name}{item.company ? ` · ${item.company}` : ''}{item.isNew && <> <span className="sales-badge is-ok">{t('Yeni', 'New')}</span></>}<br /><span className="coach-muted prospect-contact-value">{item.email}</span>{item.note && <><br /><span className="coach-muted">{item.note}</span></>}</div>
+        {item.state === 'cancelled' ? <span className="coach-muted">{t('İptal edildi', 'Cancelled')}</span> : data.canWrite && <button type="button" className="studio-text-button" disabled={busy} onClick={() => { if (window.confirm(t('Bu randevu iptal edilsin mi? Kişiye siz haber vermelisiniz.', 'Cancel this booking? You need to tell the person yourself.'))) void run({ action: 'booking-cancel', id: item.id }, t('Randevu iptal edildi.', 'Booking cancelled.')); }}><X size={14} />{t('İptal et', 'Cancel')}</button>}</li>)}</ul>}
       {data.canManage ? <form className="prospect-form" onSubmit={event => { event.preventDefault(); void run({ action: 'booking-settings', ...form }, t('Randevu sayfası kaydedildi.', 'Booking page saved.')); }}>
         <label className="design-toggle"><input type="checkbox" checked={form.enabled} onChange={event => setForm({ ...form, enabled: event.target.checked })} />{t('Randevu sayfası açık', 'Booking page on')}</label>
         <div className="prospect-form-row"><label>{t('Görüşme adı', 'Meeting name')}<input maxLength={80} value={form.title} onChange={event => setForm({ ...form, title: event.target.value })} /></label>
@@ -35,8 +40,6 @@ export function BookingPanel({ tr }: { tr: boolean }) {
           <label>{t('Kaç gün ileriye', 'Days ahead')}<input type="number" min={3} max={60} value={form.horizonDays} onChange={event => setForm({ ...form, horizonDays: Number(event.target.value) })} /></label></div>
         <div className="coach-action-buttons"><button type="submit" className="studio-secondary" disabled={busy}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}{t('Kaydet', 'Save')}</button></div>
       </form> : <p className="coach-muted">{t('Randevu sayfasını onay yetkisi olan ekip üyeleri ayarlar.', 'Teammates with approval rights set up the booking page.')}</p>}
-      {data.upcoming.length > 0 && <ul className="sources-visitors">{data.upcoming.map(item => <li key={item.id} className={item.state === 'cancelled' ? 'is-cancelled' : ''}><div><strong>{new Date(item.startsAt).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</strong> · {item.name}{item.company ? ` · ${item.company}` : ''}<br /><span className="coach-muted prospect-contact-value">{item.email}</span>{item.note && <><br /><span className="coach-muted">{item.note}</span></>}</div>
-        {item.state === 'cancelled' ? <span className="coach-muted">{t('İptal edildi', 'Cancelled')}</span> : data.canWrite && <button type="button" className="studio-text-button" disabled={busy} onClick={() => { if (window.confirm(t('Bu randevu iptal edilsin mi? Kişiye siz haber vermelisiniz.', 'Cancel this booking? You need to tell the person yourself.'))) void run({ action: 'booking-cancel', id: item.id }, t('Randevu iptal edildi.', 'Booking cancelled.')); }}><X size={14} />{t('İptal et', 'Cancel')}</button>}</li>)}</ul>}
     </div>
   </details>;
 }

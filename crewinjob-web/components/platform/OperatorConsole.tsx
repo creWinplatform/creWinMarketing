@@ -8,6 +8,7 @@ import Msg from '@/components/Msg';
 import ServerSetupGuide from './ServerSetupGuide';
 import ManagedOperatorPanel from './ManagedOperator';
 import OperatorPasswordReset from './OperatorPasswordReset';
+import OperatorWelcomeBooking from './OperatorWelcomeBooking';
 import OperatorErrors from './OperatorErrors';
 import OperatorVersion from './OperatorVersion';
 
@@ -83,6 +84,7 @@ export default function OperatorConsole({ lang }: { lang: Locale }) {
         </li>; })}</ol>}
       <p className="operator-summary"><span className="operator-state ready">{tr ? `Süren deneme: ${funnel.trials.active}` : `Active trials: ${funnel.trials.active}`}</span><span className="operator-state off">{tr ? `Biten deneme: ${funnel.trials.ended}` : `Ended trials: ${funnel.trials.ended}`}</span><span className="operator-state warning">{tr ? `Pilot: ${funnel.trials.pilot}` : `Pilot: ${funnel.trials.pilot}`}</span></p>
     </div>}
+    <OperatorWelcomeBooking tr={tr} />
     <OperatorPasswordReset tr={tr} />
     <ManagedOperatorPanel tr={tr} />
   </section>;

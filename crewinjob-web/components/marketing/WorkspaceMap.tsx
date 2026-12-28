@@ -116,7 +116,8 @@ function curve(m: ModuleDef): string {
     : `M${x1} ${y1} C${x1} ${y1 + dy * 0.55}, ${x2} ${y2 - dy * 0.55}, ${x2} ${y2}`;
 }
 
-export default function WorkspaceMap({ lang = 'tr' }: { lang?: Lang }) {
+// booking: the “Book a meeting” link, only while the administrator's booking page is on.
+export default function WorkspaceMap({ lang = 'tr', booking }: { lang?: Lang; booking?: string | null }) {
   const t: T = (tr, en) => (lang === 'en' ? en : tr);
   const tx = (value: L) => value[lang];
   const [active, setActive] = useState<ModuleKey | null>(null);
@@ -236,7 +237,7 @@ export default function WorkspaceMap({ lang = 'tr' }: { lang?: Lang }) {
           : <h1 id="rm-title">Ürününe özel bir <span className="g">büyüme</span> çalışma alanı.</h1>}
         <p className="rm-lead">{t('AI destekli içeriklerini, kampanyalarını, SEO çalışmalarını ve ekibini aynı hedef etrafında buluştur. Bu harita senin çalışma alanın: ürünün ortada, her modül ona bağlı.', 'Bring your AI-assisted content, campaigns, SEO work and team together around one goal. This map is your workspace: your product sits at the center, and every module connects to it.')}</p>
         <label className="rm-name"><span>{t('Ürününün adı', 'Your product’s name')}</span><input id="rm-product-name" type="text" value={name} maxLength={24} placeholder={DEFAULT_NAME} autoComplete="off" spellCheck={false} onChange={e => changeName(e.target.value)} aria-describedby="rm-name-hint" /><small id="rm-name-hint">{t('Harita senin ürününle güncellenir. Yalnızca bu tarayıcıda kalır.', 'The map updates with your product. It stays in this browser only.')}</small></label>
-        <div className="rm-ctas"><a className="rm-btn rm-btn-lime" href="#flow">{t('Ürünü keşfet', 'Explore the product')}</a><a className="rm-btn rm-btn-line" href="/join">{t('Davetle katıl', 'Join by invite')} <ArrowUpRight size={16} /></a></div>
+        <div className={`rm-ctas${booking ? ' is-three' : ''}`}>{booking && <a className="rm-btn rm-btn-lime" href={booking}>{t('Görüşme ayarla', 'Book a meeting')} <ArrowUpRight size={16} /></a>}<a className={`rm-btn ${booking ? 'rm-btn-line' : 'rm-btn-lime'}`} href="#flow">{t('Ürünü keşfet', 'Explore the product')}</a><a className="rm-btn rm-btn-line" href="/join">{t('Davetle katıl', 'Join by invite')} <ArrowUpRight size={16} /></a></div>
         <p className="rm-hint"><i aria-hidden="true">↗</i><span>{t('Haritada bir düğüme tıkla; o modülün gerçek ekranına yakınlaş.', 'Click any node on the map to zoom into that module’s real screen.')}</span></p>
       </div></div>
 

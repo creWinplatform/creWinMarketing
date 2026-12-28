@@ -74,9 +74,9 @@ export class ProspectBooking extends Scoped {
   private async row() { return await this.db.prepare('SELECT * FROM platform_booking_settings WHERE organization_id=? AND project_id=?').get(...this.args()) as BookingRow | undefined; }
   async read(): Promise<BookingSnapshot> {
     await this.authorize();
-    const row = await this.row(), rows = await this.db.prepare("SELECT * FROM platform_bookings WHERE organization_id=? AND project_id=? AND starts_at>? ORDER BY starts_at LIMIT 50").all(...this.args(), new Date(Date.now() - DAY).toISOString()) as Json[];
+    const row = await this.row(), rows = await this.db.prepare("SELECT * FROM platform_bookings WHERE organization_id=? AND project_id=? AND starts_at>? ORDER BY starts_at LIMIT 50").all(...this.args(), new Date(Date.now() - DAY).toISOString()) as Json[], fresh = new Date(Date.now() - BOOKING_LIMITS.newDays * DAY).toISOString();
     const upcoming = rows.map((item): BookingView => { const contact = decryptCredentials<{ name: string; email: string; company: string; note: string }>(String(item.encrypted_contact), this.key, ...this.args(), `booking:${item.id}`);
-      return { id: String(item.id), startsAt: String(item.starts_at), endsAt: String(item.ends_at), ...contact, prospectId: item.prospect_id ? String(item.prospect_id) : null, state: item.state as BookingView['state'] }; });
+      return { id: String(item.id), startsAt: String(item.starts_at), endsAt: String(item.ends_at), ...contact, prospectId: item.prospect_id ? String(item.prospect_id) : null, state: item.state as BookingView['state'], isNew: item.state === 'booked' && String(item.created_at) >= fresh }; });
     return { settings: settingsOf(row), link: row?.enabled ? bookingLink(row.booking_key) : null, upcoming, canManage: await this.can('campaign.approve'), canWrite: await this.can('content.write') };
   }
   async save(raw: Json) {

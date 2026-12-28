@@ -14,6 +14,7 @@ import { logUnexpected } from '@/lib/platform/server-log';
 import { dismissErrorEvent, readErrorEvents } from '@/lib/platform/error-events';
 import { errorAlertConfiguration } from '@/lib/platform/error-alerts';
 import { versionSnapshot } from '@/lib/platform/build-info';
+import { readWelcomeBooking, saveWelcomeBooking } from '@/lib/platform/welcome-booking';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -40,6 +41,7 @@ export async function GET(request: NextRequest) {
   // browser back to the same place).
   if (view === 'setup') return NextResponse.json(await serverSetup(platformDatabase(), panelOrigin(request), process.env, Date.now(), setupExtra()), { headers });
   if (view === 'checklist') return NextResponse.json(goLiveChecklist(checklistFile()), { headers });
+  if (view === 'welcome-booking') return NextResponse.json(await readWelcomeBooking(platformDatabase()), { headers });
   if (view === 'errors') return NextResponse.json({ ...await readErrorEvents(platformDatabase()), alertEmail: Boolean(errorAlertConfiguration()) }, { headers });
   if (view === 'version') return NextResponse.json(await versionSnapshot(platformDatabase()), { headers });
   if (view === 'funnel') {
@@ -59,6 +61,11 @@ export async function POST(request: NextRequest) {
   // A forgotten password: a one-time temporary password for the user (shown only in this answer, never stored).
   if (body.action === 'reset-password') {
     try { return NextResponse.json(await operatorResetPassword(platformDatabase(), access.subject, (body as { identifier?: unknown }).identifier), { headers }); }
+    catch (error) { logUnexpected('api/platform/operator', error); return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'İşlem tamamlanamadı.' }, { status: error instanceof MarketingStoreError ? error.status : 500, headers }); }
+  }
+  // The booking page behind the “Book a meeting” button of the public pages (an empty link takes the button away).
+  if (body.action === 'welcome-booking') {
+    try { return NextResponse.json(await saveWelcomeBooking(platformDatabase(), (body as { link?: unknown }).link, access.subject), { headers }); }
     catch (error) { logUnexpected('api/platform/operator', error); return NextResponse.json({ error: error instanceof MarketingStoreError ? error.message : 'İşlem tamamlanamadı.' }, { status: error instanceof MarketingStoreError ? error.status : 500, headers }); }
   }
   if (body.action === 'error-dismiss') {

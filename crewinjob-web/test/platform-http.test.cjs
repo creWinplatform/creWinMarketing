@@ -140,6 +140,17 @@ test('monolith HTTP: login, provisioning, cross-scope denial, revocation and leg
     const b = await create('Beta');
     const alpha = await cookieFor('Alpha-owner', 'test-password-12-characters');
     const beta = await cookieFor('Beta-owner', 'test-password-12-characters');
+    // “Book a meeting” on the public pages: only the administrator picks it, and it shows only while that page is on.
+    const bookingDb=new (require('better-sqlite3'))(path.join(directory,'test.sqlite')),bookingKey='rzb_'+'k'.repeat(24);
+    try{
+      const pages=async()=>await Promise.all(['/welcome','/guide','/join'].map(async url=>(await (await request(url)).text()).split(`href="/randevu#k=${bookingKey}`).length-1)),pick=(cookie,link)=>request('/api/platform/operator',cookie,'POST',{action:'welcome-booking',link});
+      bookingDb.prepare("INSERT INTO platform_booking_settings VALUES(?,?,?,0,'Tanışma',30,'[1,2,3,4,5]',10,17,12,14,'fixture',?)").run(a.organizationId,a.projectId,bookingKey,new Date().toISOString());
+      const link=`https://ryzevo.example/randevu#k=${bookingKey}`;
+      assert.equal((await pick(alpha,link)).status,403);assert.equal((await pick(admin,'https://ryzevo.example')).status,400);assert.equal((await pick(admin,link)).status,409);assert.deepEqual(await pages(),[0,0,0]);
+      bookingDb.prepare('UPDATE platform_booking_settings SET enabled=1').run();const picked=await pick(admin,link);assert.equal(picked.status,200);assert.equal((await picked.json()).booking.project,'Alpha');
+      assert.ok((await pages()).every(count=>count>0));assert.equal((await (await request('/api/platform/operator?view=welcome-booking',admin)).json()).booking.open,true);
+      bookingDb.prepare('UPDATE platform_booking_settings SET enabled=0').run();assert.deepEqual(await pages(),[0,0,0]);assert.equal((await pick(admin,'')).status,200);
+    }finally{bookingDb.close();}
     assert.equal((await request('/api/platform/compass',admin)).status,403);
     const initialCompass=await request('/api/platform/compass',alpha);assert.equal(initialCompass.status,200);assert.match(initialCompass.headers.get('cache-control'),/no-store/);assert.equal((await initialCompass.json()).firstRun,true);
     assert.equal((await fetch(`${base}/api/platform/compass`,{method:'POST',headers:{Cookie:alpha,Origin:'https://evil.example','Content-Type':'application/json'},body:'{}'})).status,403);

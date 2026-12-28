@@ -34,6 +34,15 @@ It also shows active trials, ended trials and pilots.
 
 The funnel shows counts only. It contains no names, addresses or customer identifiers.
 
+### “Book a meeting” on the public pages
+
+Visitors without an invitation can book a meeting with the team. The button is on the landing page (header, phone menu, first screen, pilot section, footer), in the footer of the guide and legal pages, and on `/join` when it is opened without an invitation.
+- **Choosing the page:** in your own project, turn on B2B prospects → Sales settings → “Booking page” and copy its link. Paste it in the card “The meeting button on the public page”. Only the deployment administrator can do this. The page is never found from a project's website, because any customer could type our address there.
+- **When it shows:** only while that booking page is on. When it is off, or the database does not answer within 1.5 seconds, the public pages open without the button. The choice stays, so the button comes back with the page.
+- **Where the choice is kept:** `welcome-booking.json` next to the database, like the go-live checklist (no migration).
+- **Bookings:** each one is a task on that project's calendar and an alert on its overview straight away (see `SAAS-TEAM-ALERTS.md`). Ryzevo sends the visitor no email; the team does.
+- Code: `lib/platform/welcome-booking.ts`, `components/platform/OperatorWelcomeBooking.tsx`.
+
 ## Ready first week
 
 When the brief is approved:
@@ -57,4 +66,5 @@ The coach notice says how many starters are ready and links to the library. The 
 ## Tests
 
 - `test/platform-operator.test.cjs`
+- `test/platform-prospect-workflow.test.cjs` (the booking page and the public button)
 - `test/platform-coach-first-week.test.cjs`

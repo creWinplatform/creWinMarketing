@@ -15,6 +15,11 @@ The alerts are computed live from existing records. Each kind appears only to me
 | Connection expiring | An active social account grant ended or ends within 7 days. | `connections.manage` | Urgent if ended, otherwise warning |
 | Plan and payment | The paid period ends within 7 days or is in its grace period, with no later period paid; or the trial ends within 3 days. | `billing.manage` (owner) | Urgent in grace, otherwise warning |
 | Ad error | An ad plan has a provider error in the last 7 days. | `connections.manage` and `campaign.approve` | Warning |
+| New booking | A meeting was booked on the project's booking page in the last 3 days and is still ahead. | `content.write` | Urgent if the first meeting is within a day, otherwise warning |
+
+A booking is told at most twice. The first alert comes as soon as it is made, because the team has to email the visitor the details (Ryzevo does not). The second is the sales assistant's reminder, when the meeting is less than two days away and the booking is no longer new. The first alert's link opens the list of bookings in B2B prospects → Sales settings → “Booking page”.
+
+The card loads with the overview. It asks again when the member comes back to the browser tab, at most every two minutes.
 
 Viewers and analysts see no alerts. When nothing is open and email is off, the card is hidden.
 

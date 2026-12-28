@@ -1870,6 +1870,8 @@ export const MESSAGES_EN: Record<string, string> = {
   "Bu kişi projede içerik yazma yetkisi olan bir ekip üyesi değil.": "This person is not a teammate who can write content in the project.",
   "Bu kurumun web sitesi bilinmiyor; elle ekleyebilirsiniz.": "This organisation’s website is unknown; you can add it by hand.",
   "Bu randevu sayfası kapalı.": "This booking page is closed.",
+  "Bu randevu sayfası kapalı veya bulunamadı. Önce projede randevu sayfasını açın.": "This booking page is off or was not found. Turn it on in the project first.",
+  "Bu bir randevu sayfası bağlantısı değil. Projedeki “Randevu sayfası” kartından bağlantıyı kopyalayıp olduğu gibi yapıştırın.": "This is not a booking page link. Copy the link from the project’s “Booking page” card and paste it as it is.",
   "Bu saat artık uygun değil. Başka bir saat seçin.": "This time is no longer free. Pick another one.",
   "Bu teklif bağlantısı geçersiz, süresi dolmuş veya kapatılmış.": "This proposal link is invalid, has expired or was turned off.",
   "Bugün için randevu alınamıyor. Lütfen yarın tekrar deneyin.": "No bookings can be made today. Please try again tomorrow.",

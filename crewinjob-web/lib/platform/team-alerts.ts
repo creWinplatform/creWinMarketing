@@ -19,6 +19,7 @@ import { inboxSignal } from './inbox-signals';
 import { recentNegativeMentions } from './web-mentions';
 import { expertAttention } from './experts';
 import { outreachReady, salesAttention } from './prospect-outreach';
+import { BOOKING_CARD } from './prospect-workflow-types';
 import { iysAttention } from './iys';
 import { adWarnings } from './ad-alerts';
 import { fatiguedCreatives } from './ad-creative-stats';
@@ -136,6 +137,9 @@ export async function teamAlerts(db: Db, scope: Scope, now = Date.now()): Promis
   if (project?.productPack === 'standard' && await can('content.write') && await outreachReady(db)) {
     let sales: Awaited<ReturnType<typeof salesAttention>> | null = null; try { sales = await salesAttention(db, scope, now); } catch { sales = null; }
     const keys = sales ? [...sales.viewed.map(item => `sales:view:${item.prospect_id}:${item.views}`), ...sales.reminders.map(item => `sales:remind:${item.prospect_id}:${item.remind_at}`), ...sales.touches.map(item => `sales:touch:${item.prospect_id}:${item.at}`), ...sales.bookings.map(item => `sales:booking:${item.id}`), ...sales.stale.map(item => `sales:stale:${item.prospect_id}:${item.since}`), ...sales.nextSteps.map(item => `sales:next:${item.prospect_id}:${item.next_step_at}`), ...sales.followUps.map(item => `sales:followup:${item.prospect_id}:${item.next_due_at}`), ...sales.inbound.map(item => `sales:inbound:${item.id}`), ...(sales.paused ? [`sales:paused:${sales.paused.paused_at}`] : [])] : [];
+    // Meetings just booked on the team's page: the details go to the visitor by hand, so this has a line of its own.
+    const made = sales?.newBookings || [];
+    if (made.length) alerts.push({ kind: 'new_booking', severity: Date.parse(made[0].starts_at) - now < DAY ? 'urgent' : 'warning', count: made.length, at: made[0].starts_at, href: BOOKING_CARD, keys: made.map(item => `sales:booked:${item.id}`) });
     if (sales && keys.length) alerts.push({ kind: 'sales_follow_up', severity: sales.paused ? 'urgent' : 'warning', count: keys.length, at: sales.viewed[0]?.last_viewed_at || sales.paused?.paused_at || null, href: '/?tab=campaigns&campaignView=prospects', keys, sales: { viewed: sales.viewed.length, reminders: sales.reminders.length, touches: sales.touches.length, bookings: sales.bookings.length, stale: sales.stale.length, nextSteps: sales.nextSteps.length, followUps: sales.followUps.length, inbound: sales.inbound.length, paused: Boolean(sales.paused) } });
   }
   // Competitor websites that changed in the last week (title, headings, new pages, pricing).
@@ -186,6 +190,7 @@ export function alertMessage(alerts: TeamAlert[], lang: Lang, project: { name: s
       case 'ad_cpi': return tr ? `${n(alert.count)} yayındaki reklam planında son 7 günün yükleme başına maliyeti sınırın üstünde. Duraklatmayı değerlendirin.` : `${n(alert.count)} running ad plan(s) cost more per install than the cap over the last 7 days. Consider pausing.`;
       case 'web_negative': return tr ? `İnternette markanız hakkında ${n(alert.count)} olumsuz haber veya yazı bulundu (son 3 gün). Kontrol edin.` : `${n(alert.count)} negative news item(s) or post(s) about your brand were found on the web (last 3 days). Take a look.`;
       case 'sales_follow_up': return tr ? `Satış asistanında sizi bekleyen ${n(alert.count)} iş var (açılan mini analiz, yaklaşan randevu, hatırlatma veya takip zamanı gelen temas${alert.sales?.paused ? '; satış e-postaları durduruldu' : ''}).` : `${n(alert.count)} sales assistant item(s) are waiting for you (an opened mini analysis, an upcoming booking, a reminder or a touch due for follow-up${alert.sales?.paused ? '; sales emails are paused' : ''}).`;
+      case 'new_booking': return tr ? `${n(alert.count)} yeni randevu alındı (${alert.count > 1 ? 'ilki' : 'zamanı'}: ${time(alert.at)}). Randevu bilgilerini kişiye e-postayla siz gönderin; kim olduğu yalnız Ryzevo’daki randevu listesinde.` : `${n(alert.count)} new booking(s) (${alert.count > 1 ? 'the first is on' : 'time:'} ${time(alert.at)}). Email the person the details yourself; who booked is only in the booking list in Ryzevo.`;
       case 'expert_request': return tr ? `Uzman taleplerinde sizi bekleyen ${n(alert.count)} iş var (yeni talep, düzeltme veya onay bekleyen teslim).` : `${n(alert.count)} expert request item(s) are waiting for you (a new request, a change request or a delivery to review).`;
       case 'competitor_site': return tr ? `Rakip sitelerinde ${n(alert.count)} değişiklik var (başlık, yeni sayfa veya fiyat).` : `Competitor websites show ${n(alert.count)} change(s) (title, new pages or pricing).`;
       case 'weekly_pack': return tr ? `Koç bu haftanın ${n(alert.count)} taslağını hazırladı. Okuyup düzenleyin ve onaylayın; hiçbiri kendiliğinden yayınlanmaz.` : `The coach prepared ${n(alert.count)} draft(s) for this week. Read, edit and approve them; none is published on its own.`;

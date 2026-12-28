@@ -254,7 +254,7 @@
 .rm-nav-mobile{display:none;align-items:center;gap:8px}
 .ryz-map .rm-lang{min-height:40px;padding:8px 12px;font-size:.84rem;gap:6px;cursor:pointer;font-family:inherit}
 .rm-burger{display:none;background:var(--white);border:1px solid var(--line-2);color:var(--ink);border-radius:var(--rz-r-control);padding:9px 16px;font-weight:800;cursor:pointer}
-.rm-mobile{display:none;position:fixed;inset:0;z-index:39;background:var(--paper);padding:120px 24px 24px;flex-direction:column;gap:6px}
+.rm-mobile{display:none;position:fixed;inset:0;z-index:39;background:var(--paper);padding:120px 24px 24px;flex-direction:column;gap:6px;overflow-y:auto}
 .rm-mobile a{font-size:1.5rem;font-weight:800;padding:12px 0;border-bottom:1px solid var(--line)}
 .rm-mobile .rm-btn{margin-top:14px;font-size:1rem}
 .rm-menu-toggle:checked ~ .rm-mobile{display:flex}
@@ -273,6 +273,8 @@
 .rm-name input:focus{outline:0;border-color:var(--lime-deep);box-shadow:0 0 0 4px var(--lime-soft)}
 .rm-name small{grid-column:1/-1;font-size:.72rem;color:var(--muted)}
 .rm-ctas{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}
+/* "Görüşme ayarla" da varken üç düğme tek satıra sığsın (İngilizce etiketler daha uzun) */
+.rm-ctas.is-three{gap:10px}.rm-ctas.is-three .rm-btn{padding:13px 18px}
 .rm-hint{font-size:.82rem;line-height:1.45;color:var(--muted);display:flex;gap:10px;align-items:center;max-width:26rem;margin-top:20px}
 .rm-hint i{width:28px;height:28px;border-radius:50%;background:var(--lime);display:grid;place-items:center;color:var(--lime-ink);font-style:normal;font-weight:800;flex-shrink:0;animation:rm-pulse 2.4s ease-in-out infinite}
 @keyframes rm-pulse{0%,100%{box-shadow:0 0 0 0 rgba(186,243,49,.6)}60%{box-shadow:0 0 0 12px rgba(186,243,49,0)}}
@@ -528,6 +530,7 @@ html:not(.dark) .workspace-shell .bg-red-100.text-red-600{color:#b91c1c}
 /* Operator console (deployment administrator only). */
 .operator-console{display:grid;gap:18px}
 .operator-summary{display:flex;flex-wrap:wrap;gap:8px;margin:0}
+.operator-welcome-booking .operator-summary{align-items:center;margin:12px 0;font-size:13px}
 .operator-state{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:650;padding:2px 8px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
 .operator-state.ready{color:#3d5717}.operator-state.warning{color:#896018}.operator-state.missing{color:#b42318}.operator-state.off{color:var(--studio-muted)}
 .dark .operator-state.ready{color:#bdf153}.dark .operator-state.warning{color:#e4b65c}.dark .operator-state.missing{color:#fda29b}

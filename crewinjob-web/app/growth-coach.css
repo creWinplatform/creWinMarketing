@@ -140,6 +140,9 @@
   .coach-keywords td:first-child,.coach-keywords td:nth-child(2){grid-column:1/-1}
   .coach-keywords td:first-child{font-weight:600}
   .coach-keywords td:nth-child(n+3)::before{content:attr(data-label) ": ";color:var(--studio-muted)}
+  .coach-keywords.budget-table thead{position:static;width:auto;height:auto;clip:auto}.budget-table thead th:nth-child(n+2){display:none}
+  .coach-keywords.budget-table tr{grid-template-columns:repeat(3,minmax(0,1fr))}.coach-keywords.budget-table th{grid-column:1/-1;border:0;padding:0}
+  .coach-keywords.budget-table td:nth-child(n+2){grid-column:auto}.coach-keywords.budget-table td::before{content:attr(data-label);display:block;font-size:11px;color:var(--studio-muted)}
 }
 .coach-inline-button{display:inline-flex;min-height:28px;vertical-align:middle;margin-left:4px}
 .coach-source-note{color:var(--studio-muted)}
@@ -371,6 +374,7 @@
 .finder-quota{margin:0;font-size:12px}.finder-quota.is-blocked{color:#9a3412}
 /* Sales assistant: reaching out, replies and the pipeline */
 .sales-setup>summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:pointer;list-style:none;min-height:44px}.sales-setup>summary::-webkit-details-marker{display:none}
+.booking-card{scroll-margin-top:95px}.booking-card .sources-visitors .sales-badge{margin-left:4px}.booking-card .prospect-form>label.design-toggle{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--studio-ink)}.booking-card .prospect-form>label.design-toggle input{width:18px;height:18px;flex:none}
 .sales-setup-body{display:grid;gap:12px;margin-top:10px;min-width:0}
 .sales-badge{margin-left:auto;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;border:1px solid var(--studio-border)}
 .sales-badge.is-ok{background:#dcfce7;color:#14532d;border-color:#86efac}.sales-badge.is-warn{background:#ffedd5;color:#7c2d12;border-color:#fdba74}
@@ -499,7 +503,7 @@
 .managed-panel details>summary,.sales-inbound details>summary{cursor:pointer}
 .managed-panel details>summary{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .managed-sender p svg,.managed-panel summary svg,.sales-inbound p svg{display:inline-block;vertical-align:-2px;flex:none}
-.segment-card .coach-action-buttons .studio-secondary,.segment-form .coach-action-buttons .studio-secondary,.sales-domain .coach-action-buttons .studio-secondary,.segments-panel .finder-head .studio-secondary{flex:0 1 auto;justify-content:center}
+.segment-card .coach-action-buttons .studio-secondary,.segment-form .coach-action-buttons .studio-secondary,.sales-domain .coach-action-buttons .studio-secondary,.operator-console .coach-action-buttons .studio-secondary,.booking-card .coach-action-buttons .studio-secondary,.segments-panel .finder-head .studio-secondary{flex:0 1 auto;justify-content:center}
 .segments-hint{margin:0;font-size:12px}
 .finder-nosite{margin:4px 0;font-size:13px}
 /* The optional bridge to PortFifty (ProspectHandover) */
@@ -509,6 +513,3 @@
 .handover-switch{display:flex;align-items:center;gap:8px;min-height:44px;font-size:13px;font-weight:600;cursor:pointer}.handover-results{display:grid;gap:8px;min-width:0;font-size:13px;line-height:1.6;overflow-wrap:anywhere}.handover-results p{margin:0}
 .handover-stages{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}.handover-stages li{padding:3px 10px;border:1px solid var(--studio-border);border-radius:999px;font-size:12px}
 .handover-both{display:grid;gap:4px;padding:10px 12px;border:1px solid #fdba74;border-radius:var(--rz-r-control,8px);background:#fff7ed;color:#7c2d12}.dark .handover-both{border-color:#9a3412;background:#431407;color:#ffedd5}.network-file[aria-disabled=true]{opacity:.6;cursor:default}
-  .coach-keywords.budget-table thead{position:static;width:auto;height:auto;clip:auto}.budget-table thead th:nth-child(n+2){display:none}
-  .coach-keywords.budget-table tr{grid-template-columns:repeat(3,minmax(0,1fr))}.coach-keywords.budget-table th{grid-column:1/-1;border:0;padding:0}
-  .coach-keywords.budget-table td:nth-child(n+2){grid-column:auto}.coach-keywords.budget-table td::before{content:attr(data-label);display:block;font-size:11px;color:var(--studio-muted)}

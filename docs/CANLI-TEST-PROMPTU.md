@@ -51,7 +51,8 @@ Ryzevo, pazarlama uzmanı olmayan ekipler için bir yapay zekâ büyüme çalı�
 1. **Ana sayfa (`/`):**
    - Tanıtım sayfası açılmalı, giriş formu değil.
    - Başlıklar, Türkçe karakterler (İ, ı, ş, ğ, ç, ö, ü) ve görseller düzgün olmalı.
-   - CTA'lar yalnızca şunlar olmalı: "Ürünü keşfet", "Davetle katıl", "Giriş yap".
+   - CTA'lar yalnızca şunlar olmalı: "Ürünü keşfet", "Davetle katıl", "Giriş yap" ve yöneticinin seçtiği randevu sayfası açıkken "Görüşme ayarla".
+   - "Görüşme ayarla" görünüyorsa tıkla: boş saatlerin olduğu randevu sayfası açılmalı. Randevu alma; yalnız saatlerin geldiğine bak.
    - Sahte logo, müşteri yorumu, uydurma sayı veya fiyat iddiası olmamalı. Varsa bulgu olarak yaz.
 2. **Bağlantılar:** Ana sayfadaki her bağlantıyı ve düğmeyi tıkla. Kırık bağlantı (404/500) var mı?
 3. **Dil:** `/?lang=en` İngilizce açılıyor mu? Dil seçimi sayfalar arasında korunuyor mu?

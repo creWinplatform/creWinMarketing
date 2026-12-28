@@ -4,6 +4,8 @@ import Brand from '@/components/platform/Brand';
 import { LangToggle } from '@/lib/lang';
 import type { Lang } from '@/lib/i18n/shared';
 import { privacyReady, salesTermsReady } from '@/lib/platform/sales-terms';
+import { bookingPath } from '@/lib/platform/prospect-workflow-types';
+import { welcomeBookingKey } from '@/lib/platform/welcome-booking';
 import '@/app/doc-page.css';
 
 // Landing'in (.ryz-map) kabuğunda uzun metin sayfaları: kullanım rehberi ve satış sözleşmesi.
@@ -14,10 +16,11 @@ function BrandPair() {
   return (<><span className="rm-brand-l"><Brand /></span><span className="rm-brand-d"><Brand inverse /></span></>);
 }
 
-export default function DocShell({ lang, kicker, title, lead, meta, toc, notice, children }: {
+export default async function DocShell({ lang, kicker, title, lead, meta, toc, notice, children }: {
   lang: Lang; kicker: string; title: string; lead?: ReactNode; meta?: ReactNode; toc: DocSection[]; notice?: ReactNode; children: ReactNode;
 }) {
   const t = (tr: string, en: string) => (lang === 'en' ? en : tr);
+  const bookingKey = await welcomeBookingKey();
   return (
     <div className="ryz-map rd-page" lang={lang}>
       <a className="skip-link" href="#ryzevo-main">{t('İçeriğe geç', 'Skip to content')}</a>
@@ -50,6 +53,7 @@ export default function DocShell({ lang, kicker, title, lead, meta, toc, notice,
             <a href="/guide">{t('Kullanım rehberi', 'User guide')}</a>
             {salesTermsReady() && <a href="/legal/sales">{t('Satış sözleşmesi', 'Terms of sale')}</a>}
             {privacyReady() && <a href="/legal/privacy">{t('Aydınlatma metni', 'Privacy notice')}</a>}
+            {bookingKey && <a href={bookingPath(bookingKey, lang)}>{t('Görüşme ayarla', 'Book a meeting')}</a>}
             <a href="/join">{t('Davetle katıl', 'Join by invite')} <ArrowUpRight size={14} /></a>
           </nav></div>
           <div className="rm-copy"><span>© {new Date().getFullYear()} Ryzevo · ryzevo.com</span></div>

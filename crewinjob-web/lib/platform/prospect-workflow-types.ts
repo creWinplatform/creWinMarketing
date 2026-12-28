@@ -1,11 +1,17 @@
 // Sales assistant, after the first answer: the team's own booking page, a proposal draft with a shareable link, how
 // companies are shared out in the team, and the data-keeping rules. Pure data shared by the server and the browser.
 type Pair = [string, string];
-export const BOOKING_LIMITS = { durations: [15, 30, 45, 60] as const, perDay: 20, slots: 200, note: 500 } as const;
+// newDays: how long a booking counts as new in the team's alerts and in the booking list.
+export const BOOKING_LIMITS = { durations: [15, 30, 45, 60] as const, perDay: 20, slots: 200, note: 500, newDays: 3 } as const;
 export type BookingSettings = { enabled: boolean; title: string; durationMin: number; weekdays: number[]; startHour: number; endHour: number; noticeHours: number; horizonDays: number };
 export const DEFAULT_BOOKING: BookingSettings = { enabled: false, title: '', durationMin: 30, weekdays: [1, 2, 3, 4, 5], startHour: 10, endHour: 17, noticeHours: 12, horizonDays: 14 };
-export type BookingView = { id: string; startsAt: string; endsAt: string; name: string; email: string; company: string; note: string; prospectId: string | null; state: 'booked' | 'cancelled' };
+export type BookingView = { id: string; startsAt: string; endsAt: string; name: string; email: string; company: string; note: string; prospectId: string | null; state: 'booked' | 'cancelled'; isNew: boolean };
 export type BookingSnapshot = { settings: BookingSettings; link: string | null; upcoming: BookingView[]; canManage: boolean; canWrite: boolean };
+// A booking page's address on this server, opened in the visitor's language, and the key inside a pasted booking link.
+export const bookingPath = (key: string, language: 'tr' | 'en') => `/randevu#k=${key}&lang=${language}`;
+export const bookingKeyIn = (text: string) => /(?:^|[#&]k=)(rzb_[A-Za-z0-9_-]{24})(?=$|&)/.exec(text.trim())?.[1] || null;
+// The team's booking card (B2B prospects → Sales settings), opened from an alert or the job guide.
+export const BOOKING_CARD = '/?tab=campaigns&campaignView=prospects&section=booking';
 // The public booking page (no session).
 // consumer: the business sells to people (a clinic, salon or shop), so the page speaks of an appointment, not a meeting.
 export type PublicBooking = { title: string; project: string; website: string; durationMin: number; timezone: string; slots: string[]; language: 'tr' | 'en'; primary: string; accent: string; logo: string | null; consumer: boolean };

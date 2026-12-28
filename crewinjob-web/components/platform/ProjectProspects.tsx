@@ -48,6 +48,9 @@ export default function ProjectProspects({lang}:{lang:Locale}){
   const loadSegments=useCallback(()=>{projectRequest<SegmentsSnapshot>('/api/platform/prospects/segments').then(setSegments).catch(failed);},[failed]);
   const load=useCallback(()=>{setPartial(false);projectRequest<ProspectsSnapshot>('/api/platform/prospects').then(setData).catch(reason=>setError(reason.message));projectRequest<FinderSnapshot>('/api/platform/prospects/finder').then(setFinder).catch(failed);projectRequest<SalesSnapshot>('/api/platform/prospects/outreach').then(setSales).catch(failed);projectRequest<SourcesSnapshot>('/api/platform/prospects/sources').then(setSources).catch(failed);loadSegments();loadHandover();},[loadSegments,loadHandover,failed]);
   useEffect(()=>{load();},[load]);
+  // An alert or the job guide opens the booking card directly (BOOKING_CARD); the address then goes back to the screen's own.
+  const [bookingOpen,setBookingOpen]=useState(false);
+  useEffect(()=>{const url=new URL(window.location.href);if(url.searchParams.get('section')!=='booking')return;setSection('settings');setBookingOpen(true);url.searchParams.delete('section');window.history.replaceState({},'',url);},[]);
   const finderPost=async<T,>(key:string,body:Record<string,unknown>,message?:string):Promise<T|null>=>{if(busy)return null;setBusy(key);setError('');setNotice('');
     try{const value=await projectRequest<Record<string,unknown>>('/api/platform/prospects/finder',{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(65000)});const snapshot=('snapshot' in value?value.snapshot:value) as FinderSnapshot;setFinder(snapshot);
       if(body.action==='discover'){const found=Number(value.found),added=Number(value.added),noSite=Number(value.addedNoSite||0),without=Number(value.withoutWebsite);setNotice(tr?`${found} işletme bulundu; ${added} yeni firma aday listesine eklendi${noSite?` (${noSite} tanesi web sitesi olmayan)`:without?`, ${without} işletmenin web sitesi yok (eklemek için “Web sitesi olmayanları da ekle”yi işaretleyin)`:''}.`:`${found} businesses found; ${added} new companies added as candidates${noSite?` (${noSite} without a website)`:without?`, ${without} have no website (tick “Also add businesses without a website” to add them)`:''}.`);setFilter('candidate');setSection('list');}
@@ -143,7 +146,7 @@ export default function ProjectProspects({lang}:{lang:Locale}){
     {current==='network'&&sales&&<ProspectNetworkPanel tr={tr} onChanged={load}/>}
     {current==='settings'&&sales&&<ManagedSendingPanel tr={tr}/>}
     {current==='settings'&&sales&&<SalesSetupPanel tr={tr} data={sales} busy={busy} post={salesPost} open/>}
-    {current==='settings'&&sales&&<BookingPanel tr={tr}/>}
+    {current==='settings'&&sales&&<BookingPanel tr={tr} open={bookingOpen}/>}
     {current==='settings'&&handover&&<PortfiftySetting tr={tr} data={handover} busy={busy} post={handoverPost}/>}
     {current==='list'&&<>
     {adding&&<form className="studio-band prospect-form" onSubmit={event=>void add(event)}>

@@ -17,10 +17,11 @@ Ryzevo'nun arayüzü Türkçe (varsayılan) ve İngilizcedir. Bu belge terminolo
 2. **Ton:** Net, sakin, iddiasız. İngilizcede düz cümle ve sentence case kullanılır: başlıklarda yalnız ilk harf büyük ("Project settings", "Project Settings" değil). Özel adlar ve ürün adları (LinkedIn, Search Console, Amazon SES) olduğu gibi kalır.
 3. **Hitap:** Landing'deki Türkçe metin "sen" diye hitap eder ("Ürününü tanımla"), uygulama ekranları ise "siz" diye ("Projenizi seçin"). İngilizcede ikisi de "you" olur.
 4. **Yasak iddialar (marka brifi):** "autonomous", "fully automated", "guaranteed", "AI does it for you" gibi ifadeler kullanılmaz. Uydurma rakam, logo, yorum veya fiyat yazılmaz. Her çıkış bir insan kararıdır; metin bunu korumalıdır.
-5. **CTA'lar (landing):** yalnızca bu üçü kullanılır:
+5. **CTA'lar (landing):** yalnızca bunlar kullanılır:
    - Ürünü keşfet → **Explore the product**
    - Davetle katıl → **Join by invite**
    - Giriş yap → **Sign in**
+   - Görüşme ayarla → **Book a meeting** (yalnız yöneticinin seçtiği randevu sayfası açıkken görünür)
 6. **Veri yokluğu:** "Veri yok" → **No data**. Boş durumlar tahmin veya sıfır gibi sunulmaz ("Veri yok ≠ sıfır" → "No data ≠ zero").
 7. **Noktalama:** Üç nokta tek karakterdir (…). Ayraç olarak orta nokta (·) kullanılır. Ok işaretleri (→) iki dilde aynıdır.
 8. **Kullanıcı verisi çevrilmez:** Proje adı, görev başlığı, kampanya adı ve müşteri içerikleri olduğu gibi gösterilir. Plan adları (Launch, Growth, Team) ve dil adları ("Türkçe", "English") da ürün adı gibi sabittir.

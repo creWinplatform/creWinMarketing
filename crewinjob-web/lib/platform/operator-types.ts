@@ -13,5 +13,7 @@ export type FunnelSnapshot = {
   steps: { id: FunnelStep; reached: number; stalled: number }[];
   trials: { active: number; ended: number; pilot: number };
 };
+// The booking page behind the “Book a meeting” button of the public pages. open: the page is on, so the button shows.
+export type WelcomeBooking = { booking: { project: string; open: boolean; at: string } | null };
 // detail: what the provider's answer means, in plain words (never a setting value).
 export type ProbeResult = { id: 'gemini' | 'google' | 'meta'; ok: boolean; status: number | null; checkedAt: string; detail?: LocalizedText };
